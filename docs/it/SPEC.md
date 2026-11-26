@@ -1,9 +1,9 @@
-<!-- translated from docs/SPEC.md @ 234e0a50c7d9 -->
+<!-- translated from docs/SPEC.md @ 7418f93436ae -->
 # gs-mapedit: specifica dell'editor e piano di sviluppo
 
 *Questa è una traduzione del file inglese [SPEC.md](../SPEC.md); se i due differiscono, vale quello inglese.*
 
-Ambito: un editor di mappe per **Golden Sun: The Broken Seal** costruito sull'albero dei sorgenti di alchemy. Copre le **mappe locali** (città, dungeon, interni) e il **mondo esterno**. The Lost Age condivide il formato delle mappe locali, quindi arriverà più avanti con poco sforzo. Il motore del suo mondo esterno è ancora per lo più in assembly in alchemy.
+Ambito: un editor di mappe per **Golden Sun: The Broken Seal** e **Golden Sun: The Lost Age** costruito sull'albero dei sorgenti di alchemy. Copre le **mappe locali** (città, dungeon, interni) e il **mondo esterno** di entrambi i giochi. The Lost Age è arrivato con la 0.6.0, quando alchemy lo aveva tutto come sorgente; in cosa differisce è in `DEVELOPING.md` (Due giochi).
 
 L'editor legge e scrive solo i file sorgente di alchemy: TSV, PNG e zone ristrette di tabelle C/asm. Non tocca mai una ROM. Le prove dettagliate, con riferimenti file:riga, sono in `docs/research/` (`rendering.md`, `local-connections.md`, `overworld.md`). Questo file riporta le decisioni.
 
@@ -99,7 +99,7 @@ La lista di controllo è in `local-connections.md` §6:
 Avvertenze:
 - La mappa della schermata di pausa (`picture.png`) è una grafica separata, quindi va ridipinta a mano dopo le modifiche alle coste.
 - In TBS non ci sono varianti del mondo esterno per lingua.
-- Il mondo esterno di The Lost Age è diverso (2048 chunk, 32×32) e il suo motore è per lo più in assembly, quindi resta fuori dall'ambito finché alchemy non lo fa corrispondere.
+- Il mondo esterno di The Lost Age è diverso (2048 chunk, 32×32, quattro set grafici, le icone delle città in un'unica tabella); lì non si possono ancora aggiungere nuove icone.
 
 ## Piano di sviluppo
 

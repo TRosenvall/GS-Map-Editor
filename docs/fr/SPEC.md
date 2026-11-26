@@ -1,9 +1,9 @@
-<!-- translated from docs/SPEC.md @ 234e0a50c7d9 -->
+<!-- translated from docs/SPEC.md @ 7418f93436ae -->
 # gs-mapedit : spécification de l'éditeur et plan de construction
 
 *Ceci est une traduction du document anglais [SPEC.md](../SPEC.md) ; en cas de différence, c'est la version anglaise qui fait foi.*
 
-Périmètre : un éditeur de cartes pour **Golden Sun: The Broken Seal** construit sur l'arborescence source d'alchemy. Il couvre les **cartes locales** (villes, donjons, intérieurs) et le **monde extérieur**. The Lost Age partage le format des cartes locales, il viendra donc plus tard à faible coût. Son moteur de monde extérieur est encore surtout en assembleur dans alchemy.
+Périmètre : un éditeur de cartes pour **Golden Sun: The Broken Seal** et **Golden Sun: The Lost Age** construit sur l'arborescence source d'alchemy. Il couvre les **cartes locales** (villes, donjons, intérieurs) et le **monde extérieur** des deux jeux. The Lost Age est arrivé dans la 0.6.0, une fois qu'alchemy l'avait entièrement en source ; ses différences sont décrites dans `DEVELOPING.md` (Deux jeux).
 
 L'éditeur lit et écrit uniquement les fichiers source d'alchemy : TSV, PNG, et des régions étroites de tables en C/asm. Il ne touche jamais à une ROM. Les éléments de preuve détaillés, avec références fichier:ligne, se trouvent dans `docs/research/` (`rendering.md`, `local-connections.md`, `overworld.md`). Ce fichier énonce les décisions.
 
@@ -99,7 +99,7 @@ La liste de contrôle se trouve dans `local-connections.md` §6 :
 Mises en garde :
 - La carte de l'écran de pause (`picture.png`) est une illustration distincte, elle doit donc être repeinte à la main après des modifications de côtes.
 - Il n'y a pas de variantes du monde extérieur par langue dans TBS.
-- Le monde extérieur de The Lost Age est différent (2048 morceaux, 32×32) et son moteur est surtout en assembleur, il est donc hors périmètre jusqu'à ce qu'alchemy le reconstitue.
+- Le monde extérieur de The Lost Age est différent (2048 morceaux, 32×32, quatre jeux de graphismes, les icônes de ville dans une seule table) ; on ne peut pas encore y ajouter de nouvelles icônes.
 
 ## Plan de construction
 

@@ -1,4 +1,4 @@
-<!-- translated from docs/PRODUCT.md @ ba43885e09fb -->
+<!-- translated from docs/PRODUCT.md @ cff5d132b767 -->
 # gs-mapedit per i giocatori: piano di prodotto
 
 *Questa è una traduzione del file inglese [PRODUCT.md](../PRODUCT.md); se i due differiscono, vale quello inglese.*
@@ -74,4 +74,4 @@ Il livello del motore che esiste oggi resta la base. Questo comprende i formati 
 - **Portabilità della toolchain (Windows).** La build di alchemy presuppone una shell Unix. Questo potrebbe richiedere un'integrazione con WSL o un porting nativo dei suoi piccoli strumenti C.
 - **Cambiamenti a monte.** alchemy cambia ogni giorno. Fissare un commit, e subordinare gli aggiornamenti ai nostri controlli di andata e ritorno e di rendering completo più una build di prova.
 - **Portata del "significato".** Alcuni codici di collisione e tipi di evento sono ancora sconosciuti perfino ad alchemy. Gli sconosciuti restano visibili ma etichettati "sconosciuto (avanzato)".
-- **Posizione legale:** non distribuiamo mai ROM, risorse estratte o giochi compilati. I giocatori non forniscono nulla (The Broken Seal si compila dai sorgenti), e l'app scarica alchemy da sola.
+- **Posizione legale:** non distribuiamo mai ROM, risorse estratte o giochi compilati. I giocatori non forniscono nulla (entrambi i giochi si compilano dai sorgenti), e l'app scarica alchemy da sola.

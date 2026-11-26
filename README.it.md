@@ -1,15 +1,15 @@
-<!-- translated from README.md @ 275d60ad4e69 -->
+<!-- translated from README.md @ befa893a5380 -->
 # GS Map Editor
 
 [English](README.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · **Italiano** · [日本語](README.ja.md)
 
 _Questa è una traduzione del [README.md](README.md) in inglese; se le due versioni sono diverse, quella inglese è la più aggiornata._
 
-Crea la tua versione di **Golden Sun: The Broken Seal** senza scrivere codice. Ridipingi le città, nascondi forzieri, scrivi nuovi dialoghi, aggiungi persone e porte, rimodella la mappa del mondo, poi premi **▶ Gioca** e vai in giro nella tua modifica. Quando ne sei soddisfatto, esporta una piccola patch da condividere.
+Crea la tua versione di **Golden Sun: The Broken Seal** o di **Golden Sun: The Lost Age** senza scrivere codice. Ridipingi le città, nascondi forzieri, scrivi nuovi dialoghi, aggiungi persone e porte, rimodella la mappa del mondo, poi premi **▶ Gioca** e vai in giro nella tua modifica. Quando ne sei soddisfatto, esporta una piccola patch da condividere.
 
 L'editor lavora su [alchemy](https://github.com/PascalPixel/alchemy), un progetto che ricostruisce il gioco a partire da file sorgente leggibili. Compila il tuo gioco da quel sorgente sul tuo computer, quindi non ti serve una ROM per creare una mod.
 
-> **Anteprima: cerchiamo tester.** L'editor copre l'edizione inglese di The Broken Seal, su macOS e, come primo test, su Windows. È stato provato soprattutto su un solo Mac Intel, e la versione Windows non è mai stata eseguita su un vero PC Windows, quindi ogni segnalazione aiuta, anche "ha funzionato": [scaricalo](https://github.com/TRosenvall/GS-Map-Editor/releases), provalo e [raccontaci com'è andata](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Tieni un backup di ogni mod a cui tieni.
+> **Anteprima: cerchiamo tester.** L'editor copre le edizioni inglesi di The Broken Seal e The Lost Age, su macOS e, come primo test, su Windows. È stato provato soprattutto su un solo Mac Intel, e la versione Windows non è mai stata eseguita su un vero PC Windows, quindi ogni segnalazione aiuta, anche "ha funzionato": [scaricalo](https://github.com/TRosenvall/GS-Map-Editor/releases), provalo e [raccontaci com'è andata](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Tieni un backup di ogni mod a cui tieni.
 
 **Versione di alchemy:** questo editor è testato con il commit di alchemy [`a87775874b`](https://github.com/PascalPixel/alchemy/commit/a87775874b8209f3bdad62e882e324a1407b7826) (2026-11-26). La configurazione scarica esattamente quel commit. Alchemy cambia in fretta, quindi una copia più recente potrebbe non funzionare finché l'editor non si mette in pari. Quando una nuova versione dell'editor viene provata con un commit più recente, una copia configurata prima mostra **Aggiorna il codice sorgente…** nella barra in alto: salva le tue modifiche come backup, porta la copia a quel commit con la tua mod e costruisce il gioco per verificarla. Se qualcosa non si può trasferire, la copia torna esattamente com'era.
 
@@ -98,7 +98,7 @@ La prima volta l'editor si apre su una lista di controllo. Ci vogliono circa 15 
 2. **Gli strumenti per compilare il gioco:** già inclusi nell'app su Mac, e messi a posto dal programma di installazione su Windows.
 3. **Il codice sorgente del gioco:** scarica alchemy in `~/Documents/GSMapEditor/` (su Windows, `GSMapEditor` nella tua cartella home di Ubuntu). Se ne hai già una copia, scegli **Ne ho già una copia…** e seleziona la sua cartella.
 4. **Preparazione della compilazione:** configura i compilatori del gioco, una volta sola.
-5. **Una prima compilazione del gioco:** compila il gioco una volta.
+5. **Una prima compilazione del gioco:** compila entrambi i giochi una volta. Se avevi configurato una versione precedente dell'editor, questo passaggio ritorna una volta, per compilare The Lost Age.
 
 Poi premi **Apri l'editor**. Da quel momento l'app si apre direttamente nell'editor.
 
@@ -119,6 +119,10 @@ Poi premi **Apri l'editor**. Da quel momento l'app si apre direttamente nell'edi
 | **Centro** | La mappa. |
 | **Destra** | Il pannello dello strumento che stai usando. |
 | **Riga in basso** | Messaggi di stato. Mentre passi sopra con il mouse, dice cosa fa il punto sotto il cursore, per esempio "Forziere: Herb" o dove porta un'uscita, e quale casella è. I numeri delle caselle sono quelli che usano Controlla, le porte e i forzieri. |
+
+### Scegliere il gioco
+
+Il menu accanto al nome dell'editor dice quale gioco stai modificando: **The Broken Seal** o **The Lost Age**. Scegli l'altro e l'editor si riapre su quello, dopo qualche secondo. Ogni gioco ha i suoi luoghi, la sua mod e la sua cronologia di Annulla, e ▶ Gioca ed **Esporta mod…** lavorano sul gioco aperto. L'editor si riapre sull'ultimo gioco che hai usato.
 
 Spunta **Avanzate** nella barra in alto per mostrare numeri e codici grezzi e un pulsante **Compila** separato. Per le modifiche normali non ti servirà.
 
@@ -210,6 +214,8 @@ Premi **Forziere** (K).
 
 L'editor pensa al resto, compreso il flag che ricorda che un forziere è stato aperto o una pietra usata, così resta tale quando torni. Un luogo può contenere al massimo **10 forzieri e Psynergy Stone**. Gli altri punti da esaminare non contano nei 10.
 
+In **The Lost Age**, lo strumento Forziere mostra anche gli oggetti nascosti in giare, barili e nel terreno, e le tavolette di evocazione. Un forziere può anche contenere un **Mimic**. Una scena può contenerne al massimo **16** in tutto. Giare e barili non possono diventare una pietra o un Mimic, e le tavolette di evocazione non si possono cambiare.
+
 ## Eventi: persone, cartelli e messaggi
 
 Premi **Eventi** (E). Il pannello elenca a parole tutto ciò che succede in questo luogo: cosa dicono le persone, i pensieri letti con Mind Read, i cartelli, i messaggi al passaggio, i punti da esaminare e le aree di uscita. Le persone compaiono sulla mappa con il loro aspetto; passa sopra qualcuno con il mouse per vedere cosa dice. Gli script di scena sono descritti con parole semplici (spunta **Avanzate** per la descrizione completa). Le persone che aspettano fuori dalla mappa finché la storia non le porta qui non vengono disegnate; il pannello dice quante sono.
@@ -290,7 +296,7 @@ Premi **Sposta persone** (P).
 2. Trascinali sulla mappa. Tieni premuto ⇧ mentre li lasci per agganciarli agli 8 pixel più vicini.
 3. Salva.
 
-I punti di arrivo sono dove compare il gruppo quando entra in un luogo. Passa sopra una persona con il mouse per vedere chi è e cosa dice. Le persone che aspettano fuori dalla mappa finché la storia non le porta qui stanno insieme, di solito nell'angolo in alto a sinistra, disegnate una volta sola con un numero come "×6"; trascinane una fuori per posizionarla.
+I punti di arrivo sono dove compare il gruppo quando entra in un luogo. In The Lost Age la maggior parte appartiene al luogo stesso invece che a una scena, e il pannello li elenca come propri del luogo. Alcune persone in The Lost Age stanno su uno dei punti numerati del luogo invece che in una posizione propria; sono disegnate lì ma non si possono trascinare. Passa sopra una persona con il mouse per vedere chi è e cosa dice. Le persone che aspettano fuori dalla mappa finché la storia non le porta qui stanno insieme, di solito nell'angolo in alto a sinistra, disegnate una volta sola con un numero come "×6"; trascinane una fuori per posizionarla.
 
 ## Timbro: copia e incolla
 
@@ -354,6 +360,7 @@ Scegli la mappa del mondo in cima alla lista dei luoghi. Premi **← Luoghi** pe
 - Quando sposti una città, **sposta anche i suoi punti di arrivo** fa sì che, uscendo, tu compaia ancora accanto a essa. È attivo per impostazione predefinita.
 - Le modifiche si salvano mentre dipingi. **Annulla** toglie l'ultima pennellata e **Ripeti** la rimette.
 - La mappa della schermata di pausa è un'immagine separata, quindi non seguirà le tue modifiche, e le nuove icone non vi hanno un segno.
+- La mappa del mondo di **The Lost Age** è più grande e non ha versioni alternative. Le sue città e i suoi dungeon si possono spostare e far portare altrove, il che sposta anche i loro segni sulla mappa della schermata di pausa, ma non ancora aggiungere o togliere. Le parti della mappa che il gioco lascia vuote non si possono dipingere.
 
 ## Controlla: trovare i problemi
 
@@ -361,7 +368,7 @@ Premi **Controlla** per esaminare tutte le mappe alla ricerca dei problemi che l
 
 - porte che non portano da nessuna parte o portano a un punto di arrivo che non esiste;
 - forzieri che non si possono aprire, non hanno nulla definito, si riempiono di nuovo o condividono un flag di apertura;
-- più di 10 forzieri e pietre in un luogo;
+- più di 10 forzieri e pietre in un luogo (16 per scena in The Lost Age);
 - caselle che usano un blocco o un'altezza che il luogo non ha;
 - righe che hai scritto e che il font del gioco non sa disegnare;
 - luoghi i cui file sono danneggiati;
@@ -405,7 +412,7 @@ Il gioco modificato viene salvato in `~/Documents/GSMapEditor/Patched/`, e puoi 
 
 | Cosa | Dove |
 |---|---|
-| La tua mod | Dentro la cartella del sorgente del gioco, per impostazione predefinita `~/Documents/GSMapEditor/alchemy/` |
+| La tua mod | Dentro la cartella del sorgente del gioco, per impostazione predefinita `~/Documents/GSMapEditor/alchemy/` (i file di entrambi i giochi) |
 | Patch esportate | `~/Documents/GSMapEditor/Exports/` |
 | Giochi modificati con patch | `~/Documents/GSMapEditor/Patched/` |
 | Impostazioni dell'editor e la tua cronologia di Annulla | `~/Library/Application Support/GS Map Editor/` |
@@ -442,7 +449,8 @@ Su Windows e Linux, usa Ctrl al posto di ⌘ e Alt al posto di ⌥.
 
 ## Cosa non sa ancora fare
 
-- **The Lost Age**, e le edizioni diverse da quella inglese.
+- **Edizioni diverse da quella inglese.**
+- **The Lost Age:** nuove città e nuovi dungeon sulla mappa del mondo, e trascinare le persone che stanno su uno dei punti numerati di un luogo.
 - **Windows o Linux** come app pacchettizzata.
 - **Luoghi completamente nuovi:** non c'è un pulsante per aggiungerne uno.
 - **Battaglie e dati di gioco:** mostri, oggetti, negozi e musica non si possono modificare. Puoi scegliere quali dei gruppi di nemici del gioco compaiono in ogni posto, e quanto spesso, ma non creare gruppi nuovi.
@@ -467,7 +475,7 @@ Su Windows e Linux, usa Ctrl al posto di ⌘ e Alt al posto di ⌥.
 | "Questo luogo condivide la grafica con altri luoghi" | Importa funziona solo sui luoghi con una grafica propria. Il messaggio ne indica alcuni che puoi usare. |
 | "Quel blocco è stato ritirato" | La sua grafica è stata riutilizzata per un'immagine importata. Scegli un altro blocco. |
 | "Il gioco non ha spazio per altri forzieri" | Il gioco ha finito i flag di apertura liberi. Rimuovi un forziere che hai aggiunto. |
-| Nel gioco manca un forziere | Un luogo mostra solo i suoi primi 10 forzieri e pietre. Esegui **Controlla**. |
+| Nel gioco manca un forziere | Un luogo mostra solo i suoi primi 10 forzieri e pietre (16 in The Lost Age). Esegui **Controlla**. |
 | Controlla dice che una modifica "non è più compatibile" | Il sorgente del gioco è cambiato sotto quella modifica. Viene conservata ma lasciata fuori dal tuo gioco. |
 | Un luogo sembra diverso da come l'hai modificato | Forse sei in un'altra **Fase della storia**, e Gioca avvia una partita nuova, che mostra la versione iniziale. |
 | La configurazione si è interrotta a metà | Premi **Controlla di nuovo**, poi il pulsante del passaggio. Il log sotto la lista di controllo mostra cosa è successo. |

@@ -1,15 +1,15 @@
-<!-- translated from README.md @ 275d60ad4e69 -->
+<!-- translated from README.md @ befa893a5380 -->
 # GS Map Editor
 
 [English](README.md) · [Español](README.es.md) · **Deutsch** · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md)
 
 *Dies ist eine Übersetzung der englischen [README.md](README.md). Wenn die beiden voneinander abweichen, gilt die englische Fassung.*
 
-Mach deine eigene Version von **Golden Sun: The Broken Seal**, ohne Code zu schreiben. Male Städte neu, versteck Truhen, schreib neue Dialoge, füge Personen und Türen hinzu, gestalte die Weltkarte um, drück dann auf **▶ Spielen** und lauf in deiner Änderung herum. Wenn du zufrieden bist, exportierst du einen kleinen Patch zum Weitergeben.
+Mach deine eigene Version von **Golden Sun: The Broken Seal** oder **Golden Sun: The Lost Age**, ohne Code zu schreiben. Male Städte neu, versteck Truhen, schreib neue Dialoge, füge Personen und Türen hinzu, gestalte die Weltkarte um, drück dann auf **▶ Spielen** und lauf in deiner Änderung herum. Wenn du zufrieden bist, exportierst du einen kleinen Patch zum Weitergeben.
 
 Der Editor arbeitet mit [alchemy](https://github.com/PascalPixel/alchemy), einem Projekt, das das Spiel aus lesbaren Quelldateien neu aufbaut. Er baut dein Spiel aus diesem Quellcode auf deinem eigenen Computer, du brauchst also keine ROM, um eine Mod zu machen.
 
-> **Vorschau: Tester gesucht.** Der Editor deckt die englische Ausgabe von The Broken Seal ab, auf macOS und, als früher Test, auf Windows. Er wurde bisher hauptsächlich auf einem einzigen Intel-Mac getestet, und die Windows-Version lief noch nie auf einem echten Windows-PC, deshalb hilft jede Rückmeldung, auch „hat funktioniert“: [lade ihn herunter](https://github.com/TRosenvall/GS-Map-Editor/releases), probier ihn aus und [erzähl uns, wie es lief](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Mach eine Sicherungskopie von jeder Mod, die dir wichtig ist.
+> **Vorschau: Tester gesucht.** Der Editor deckt die englischen Ausgaben von The Broken Seal und The Lost Age ab, auf macOS und, als früher Test, auf Windows. Er wurde bisher hauptsächlich auf einem einzigen Intel-Mac getestet, und die Windows-Version lief noch nie auf einem echten Windows-PC, deshalb hilft jede Rückmeldung, auch „hat funktioniert“: [lade ihn herunter](https://github.com/TRosenvall/GS-Map-Editor/releases), probier ihn aus und [erzähl uns, wie es lief](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Mach eine Sicherungskopie von jeder Mod, die dir wichtig ist.
 
 **Alchemy-Version:** Dieser Editor ist mit dem alchemy-Commit [`a87775874b`](https://github.com/PascalPixel/alchemy/commit/a87775874b8209f3bdad62e882e324a1407b7826) (2026-11-26) getestet. Die Einrichtung lädt genau diesen Commit herunter. Alchemy ändert sich schnell, daher funktioniert eine neuere Kopie vielleicht erst, wenn der Editor nachgezogen hat. Wird eine neue Version des Editors mit einem neueren Commit getestet, zeigt eine früher eingerichtete Kopie oben **Quellcode aktualisieren…**: Das sichert deine Änderungen, bringt die Kopie samt deiner Mod auf diesen Commit und baut das Spiel, um sie zu prüfen. Lässt sich etwas nicht übernehmen, wird die Kopie genau so wiederhergestellt, wie sie war.
 
@@ -98,7 +98,7 @@ Der Editor öffnet sich beim ersten Mal mit einer Checkliste. Das dauert etwa 15
 2. **Die Werkzeuge zum Bauen des Spiels:** auf dem Mac schon in der App enthalten, unter Windows vom Installationsprogramm bereitgestellt.
 3. **Der Quellcode des Spiels:** lädt alchemy nach `~/Documents/GSMapEditor/` herunter (unter Windows nach `GSMapEditor` in deinem Ubuntu-Benutzerordner). Wenn du schon eine Kopie hast, wähl **Ich habe schon eine Kopie …** und such ihren Ordner aus.
 4. **Build wird vorbereitet:** richtet einmalig die Compiler des Spiels ein.
-5. **Ein erster Build des Spiels:** baut das Spiel einmal.
+5. **Ein erster Build des Spiels:** baut beide Spiele einmal. Wenn du eine frühere Version des Editors eingerichtet hast, kommt dieser Schritt einmal zurück, um The Lost Age zu bauen.
 
 Drück dann auf **Editor öffnen**. Danach öffnet sich die App direkt im Editor.
 
@@ -119,6 +119,10 @@ Drück dann auf **Editor öffnen**. Danach öffnet sich die App direkt im Editor
 | **Mitte** | Die Karte. |
 | **Rechts** | Der Bereich für das Werkzeug, das du gerade benutzt. |
 | **Untere Zeile** | Statusmeldungen. Wenn du mit der Maus darüberfährst, sagt sie, was die Stelle unter deinem Mauszeiger tut, etwa „Truhe: Herb“ oder wohin ein Ausgang führt, und welches Feld es ist. Die Feldnummern sind dieselben, die Prüfen, Türen und Truhen verwenden. |
+
+### Das Spiel wählen
+
+Das Menü neben dem Namen des Editors zeigt, welches Spiel du bearbeitest: **The Broken Seal** oder **The Lost Age**. Wähl das andere, und der Editor öffnet sich nach ein paar Sekunden neu damit. Jedes Spiel hat seine eigenen Orte, seine eigene Mod und seinen eigenen Rückgängig-Verlauf, und ▶ Spielen und **Mod exportieren …** arbeiten mit dem Spiel, das offen ist. Der Editor öffnet sich wieder mit dem Spiel, das du zuletzt benutzt hast.
 
 Setz in der oberen Leiste das Häkchen bei **Erweitert**, um rohe Zahlen und Codes und einen eigenen Knopf **Bauen** anzuzeigen. Fürs normale Bearbeiten brauchst du das nicht.
 
@@ -210,6 +214,8 @@ Drück auf **Truhe** (K).
 
 Den Rest erledigt der Editor, auch das Flag, das sich merkt, dass eine Truhe geöffnet oder ein Stein benutzt wurde, sodass es so bleibt, wenn du zurückkommst. Ein Ort kann höchstens **10 Truhen und Psynergie-Steine** haben. Andere Stellen zum Untersuchen zählen nicht zu den 10.
 
+In **The Lost Age** zeigt das Truhen-Werkzeug auch die Gegenstände, die in Krügen, Fässern und im Boden versteckt sind, und die Beschwörungstafeln. Eine Truhe kann außerdem einen **Mimic** enthalten. Eine Szene kann davon zusammen höchstens **16** haben. Krüge und Fässer können kein Stein und kein Mimic werden, und Beschwörungstafeln lassen sich nicht ändern.
+
 ## Ereignisse: Personen, Schilder und Nachrichten
 
 Drück auf **Ereignisse** (E). Der Bereich listet in Worten alles auf, was an diesem Ort passiert: was Personen sagen, Gedanken für Mind Read, Schilder, Tritt-Nachrichten, Dinge zum Untersuchen und Ausgangsbereiche. Personen erscheinen auf der Karte als sie selbst; fahr mit der Maus über jemanden, um zu sehen, was er sagt. Szenenskripte werden in einfachen Worten beschrieben (setz das Häkchen bei **Erweitert** für die vollständige Beschreibung). Personen, die außerhalb der Karte warten, bis die Geschichte sie herbringt, werden nicht gezeichnet; der Bereich sagt, wie viele es sind.
@@ -290,7 +296,7 @@ Drück auf **Personen verschieben** (P).
 2. Zieh sie auf der Karte. Halte beim Loslassen ⇧ gedrückt, um sie auf die nächsten 8 Pixel einrasten zu lassen.
 3. Speichere.
 
-Ankunftspunkte sind die Stellen, an denen die Gruppe erscheint, wenn sie einen Ort betritt. Fahr mit der Maus über eine Person, um zu sehen, wer sie ist und was sie sagt. Personen, die außerhalb der Karte warten, bis die Geschichte sie herbringt, stehen zusammen, meist in der oberen linken Ecke, einmal gezeichnet mit einer Zahl wie „×6“; zieh eine heraus, um sie zu platzieren.
+Ankunftspunkte sind die Stellen, an denen die Gruppe erscheint, wenn sie einen Ort betritt. In The Lost Age gehören die meisten zum Ort selbst statt zu einer Szene, und der Bereich führt sie als die eigenen des Orts auf. Einige Personen in The Lost Age stehen auf einer der nummerierten Stellen des Orts statt an einer eigenen Position; sie werden dort gezeichnet, lassen sich aber nicht ziehen. Fahr mit der Maus über eine Person, um zu sehen, wer sie ist und was sie sagt. Personen, die außerhalb der Karte warten, bis die Geschichte sie herbringt, stehen zusammen, meist in der oberen linken Ecke, einmal gezeichnet mit einer Zahl wie „×6“; zieh eine heraus, um sie zu platzieren.
 
 ## Stempel: kopieren und einfügen
 
@@ -354,6 +360,7 @@ Wähl die Weltkarte ganz oben in der Ortsliste. Drück auf **← Orte**, um zur�
 - Wenn du eine Stadt verschiebst, sorgt **auch die Ankunftspunkte mitnehmen** dafür, dass du beim Verlassen neben ihr erscheinst. Es ist standardmäßig eingeschaltet.
 - Änderungen werden beim Malen gespeichert. **Rückgängig** nimmt den letzten Pinselstrich zurück, und **Wiederholen** stellt ihn wieder her.
 - Die Karte im Pausenbildschirm ist ein eigenes Bild und folgt deinen Änderungen deshalb nicht; neue Symbole bekommen dort keine Markierung.
+- Die Weltkarte von **The Lost Age** ist größer und hat keine alternativen Fassungen. Ihre Städte und Dungeons lassen sich verschieben und woandershin führen lassen, was auch ihre Markierungen auf der Pausenkarte verschiebt, aber noch nicht hinzufügen oder entfernen. Teile der Karte, die das Spiel leer lässt, lassen sich nicht bemalen.
 
 ## Prüfen: Probleme finden
 
@@ -361,7 +368,7 @@ Drück auf **Prüfen**, um alle Karten auf Probleme zu untersuchen, die deine Ä
 
 - Türen, die nirgendwohin führen oder zu einem Ankunftspunkt, den es nicht gibt;
 - Truhen, die sich nicht öffnen lassen, für die nichts festgelegt ist, die sich wieder füllen oder die sich ein „Geöffnet“-Flag teilen;
-- mehr als 10 Truhen und Steinen an einem Ort;
+- mehr als 10 Truhen und Steinen an einem Ort (16 pro Szene in The Lost Age);
 - Feldern, die einen Block oder eine Höhe nutzen, die der Ort nicht hat;
 - Zeilen, die du geschrieben hast und die die Schrift des Spiels nicht darstellen kann;
 - Orten, deren Dateien beschädigt sind;
@@ -405,7 +412,7 @@ Das gepatchte Spiel wird in `~/Documents/GSMapEditor/Patched/` gespeichert, und 
 
 | Was | Wo |
 |---|---|
-| Deine Mod | Im Quellcode-Ordner des Spiels, standardmäßig `~/Documents/GSMapEditor/alchemy/` |
+| Deine Mod | Im Quellcode-Ordner des Spiels, standardmäßig `~/Documents/GSMapEditor/alchemy/` (die Dateien beider Spiele) |
 | Exportierte Patches | `~/Documents/GSMapEditor/Exports/` |
 | Gepatchte Spiele | `~/Documents/GSMapEditor/Patched/` |
 | Editor-Einstellungen und dein Rückgängig-Verlauf | `~/Library/Application Support/GS Map Editor/` |
@@ -442,7 +449,8 @@ Unter Windows und Linux nimmst du Strg statt ⌘ und Alt statt ⌥.
 
 ## Was er noch nicht kann
 
-- **The Lost Age** und andere Ausgaben als die englische.
+- **Andere Ausgaben als die englische.**
+- **The Lost Age:** neue Städte und Dungeons auf der Weltkarte und das Ziehen von Personen, die auf einer der nummerierten Stellen eines Orts stehen.
 - **Windows oder Linux** als fertig gepackte App.
 - **Ganz neue Orte:** Es gibt keinen Knopf, um einen hinzuzufügen.
 - **Kämpfe und Spieldaten:** Monster, Gegenstände, Läden und Musik lassen sich nicht bearbeiten. Du kannst wählen, welche der Gegnergruppen des Spiels wo auftauchen und wie oft, aber keine neuen Gruppen machen.
@@ -467,7 +475,7 @@ Unter Windows und Linux nimmst du Strg statt ⌘ und Alt statt ⌥.
 | „Dieser Ort teilt seine Grafiken mit anderen Orten“ | Importieren funktioniert nur an Orten mit eigenen Grafiken. Die Meldung nennt einige, die du nutzen kannst. |
 | „Dieser Block wurde ausgemustert“ | Seine Grafik wurde für ein importiertes Bild wiederverwendet. Wähl einen anderen Block. |
 | „Im Spiel ist kein Platz für weitere Truhen“ | Dem Spiel sind die freien „Geöffnet“-Flags ausgegangen. Entfern eine Truhe, die du hinzugefügt hast. |
-| Eine Truhe fehlt im Spiel | Ein Ort zeigt nur seine ersten 10 Truhen und Steine. Führ **Prüfen** aus. |
+| Eine Truhe fehlt im Spiel | Ein Ort zeigt nur seine ersten 10 Truhen und Steine (16 in The Lost Age). Führ **Prüfen** aus. |
 | Prüfen sagt, eine Änderung „passt nicht mehr“ | Der Quellcode des Spiels hat sich unter dieser Änderung geändert. Sie wird aufbewahrt, bleibt aber aus deinem Spiel draußen. |
 | Ein Ort sieht anders aus, als du ihn bearbeitet hast | Vielleicht bist du in einem anderen **Story-Abschnitt**, und Spielen startet ein neues Spiel, das die frühe Version zeigt. |
 | Die Einrichtung ist mittendrin fehlgeschlagen | Drück auf **Noch mal prüfen** und dann auf den Knopf des Schritts. Das Protokoll unter der Checkliste zeigt, was passiert ist. |

@@ -1,15 +1,15 @@
-<!-- translated from README.md @ 275d60ad4e69 -->
+<!-- translated from README.md @ befa893a5380 -->
 # GS Map Editor
 
 [English](README.md) · [Español](README.es.md) · [Deutsch](README.de.md) · **Français** · [Italiano](README.it.md) · [日本語](README.ja.md)
 
 *Ceci est une traduction du guide anglais [README.md](README.md). Si les deux diffèrent, c'est la version anglaise qui fait foi.*
 
-Créez votre propre version de **Golden Sun: The Broken Seal** sans écrire de code. Repeignez des villes, cachez des coffres, écrivez de nouveaux dialogues, ajoutez des personnages et des portes, remodelez la carte du monde, puis appuyez sur **▶ Jouer** et promenez-vous dans votre modification. Quand vous en êtes satisfait, exportez un petit patch à partager.
+Créez votre propre version de **Golden Sun: The Broken Seal** ou de **Golden Sun: The Lost Age** sans écrire de code. Repeignez des villes, cachez des coffres, écrivez de nouveaux dialogues, ajoutez des personnages et des portes, remodelez la carte du monde, puis appuyez sur **▶ Jouer** et promenez-vous dans votre modification. Quand vous en êtes satisfait, exportez un petit patch à partager.
 
 L'éditeur s'appuie sur [alchemy](https://github.com/PascalPixel/alchemy), un projet qui reconstruit le jeu à partir de fichiers source lisibles. Il compile votre jeu à partir de cette source sur votre propre ordinateur : vous n'avez donc pas besoin de ROM pour créer un mod.
 
-> **Avant-première : testeurs recherchés.** L'éditeur couvre l'édition anglaise de The Broken Seal, sur macOS et, à titre de premier essai, sur Windows. Il a surtout été testé sur un seul Mac Intel, et la version Windows n'a jamais tourné sur un vrai PC Windows : chaque retour compte, y compris « ça a marché » : [téléchargez-le](https://github.com/TRosenvall/GS-Map-Editor/releases), essayez-le et [dites-nous comment ça s'est passé](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Gardez une sauvegarde de tout mod auquel vous tenez.
+> **Avant-première : testeurs recherchés.** L'éditeur couvre les éditions anglaises de The Broken Seal et de The Lost Age, sur macOS et, à titre de premier essai, sur Windows. Il a surtout été testé sur un seul Mac Intel, et la version Windows n'a jamais tourné sur un vrai PC Windows : chaque retour compte, y compris « ça a marché » : [téléchargez-le](https://github.com/TRosenvall/GS-Map-Editor/releases), essayez-le et [dites-nous comment ça s'est passé](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Gardez une sauvegarde de tout mod auquel vous tenez.
 
 **Version d'alchemy :** cet éditeur est testé avec le commit d'alchemy [`a87775874b`](https://github.com/PascalPixel/alchemy/commit/a87775874b8209f3bdad62e882e324a1407b7826) (2026-11-26). L'installation télécharge exactement ce commit. Alchemy évolue vite : une copie plus récente risque de ne pas fonctionner tant que l'éditeur ne l'a pas rattrapée. Quand une nouvelle version de l'éditeur est testée avec un commit plus récent, une copie installée auparavant affiche **Mettre à jour la source du jeu…** dans la barre du haut : vos changements sont sauvegardés, la copie passe à ce commit avec votre mod, et le jeu est construit pour la vérifier. Si quelque chose ne peut pas être reporté, la copie est remise exactement comme avant.
 
@@ -98,7 +98,7 @@ La première fois, l'éditeur s'ouvre sur une liste d'étapes. Cela prend enviro
 2. **Les outils pour compiler le jeu :** déjà inclus dans l'application sur Mac, et mis en place par l'installateur sous Windows.
 3. **La source du jeu :** télécharge alchemy dans `~/Documents/GSMapEditor/` (sous Windows, `GSMapEditor` dans votre dossier personnel Ubuntu). Si vous en avez déjà une copie, choisissez **J'en ai déjà une copie…** et sélectionnez son dossier.
 4. **Préparation de la compilation :** installe les compilateurs du jeu, une seule fois.
-5. **Une première compilation du jeu :** compile le jeu une fois.
+5. **Une première compilation du jeu :** compile les deux jeux une fois. Si vous aviez installé une version précédente de l'éditeur, cette étape revient une fois, pour compiler The Lost Age.
 
 Appuyez ensuite sur **Ouvrir l'éditeur**. Par la suite, l'application s'ouvre directement sur l'éditeur.
 
@@ -119,6 +119,10 @@ Appuyez ensuite sur **Ouvrir l'éditeur**. Par la suite, l'application s'ouvre d
 | **Milieu** | La carte. |
 | **Droite** | Le panneau de l'outil que vous utilisez. |
 | **Ligne du bas** | Les messages d'état. Quand vous survolez la carte, elle indique ce que fait la case sous votre curseur, par exemple « Coffre : Herb » ou la destination d'une sortie, et de quelle case il s'agit. Les numéros de case sont ceux qu'utilisent Vérifier, les portes et les coffres. |
+
+### Choisir le jeu
+
+Le menu à côté du nom de l'éditeur indique quel jeu vous modifiez : **The Broken Seal** ou **The Lost Age**. Choisissez l'autre et l'éditeur se rouvre dessus, après quelques secondes. Chaque jeu garde ses propres lieux, son mod et son historique d'annulation, et ▶ Jouer et **Exporter le mod…** agissent sur le jeu ouvert. L'éditeur se rouvre sur le dernier jeu utilisé.
 
 Cochez **Avancé** dans la barre du haut pour afficher les nombres et codes bruts et un bouton **Compiler** séparé. Vous n'en aurez pas besoin pour une utilisation normale.
 
@@ -210,6 +214,8 @@ Appuyez sur **Coffre** (K).
 
 L'éditeur s'occupe du reste, y compris du drapeau qui retient qu'un coffre a été ouvert ou une pierre utilisée, pour que cela reste ainsi quand vous revenez. Un lieu peut contenir au maximum **10 coffres et Pierres de Psynergie**. Les autres endroits à fouiller ne comptent pas dans les 10.
 
+Dans **The Lost Age**, l'outil Coffre montre aussi les objets cachés dans les jarres, les tonneaux et le sol, ainsi que les tablettes d'invocation. Un coffre peut aussi contenir un **Mimic**. Une scène peut en contenir au maximum **16** en tout. Les jarres et les tonneaux ne peuvent pas devenir une pierre ni un Mimic, et les tablettes d'invocation ne peuvent pas être modifiées.
+
 ## Événements : personnages, panneaux et messages
 
 Appuyez sur **Événements** (E). Le panneau liste en toutes lettres tout ce qui se passe dans ce lieu : ce que disent les personnages, les pensées lues avec Mind Read, les panneaux, les messages de passage, les fouilles et les zones de sortie. Les personnages apparaissent sur la carte tels qu'ils sont ; survolez quelqu'un pour voir ce qu'il dit. Les scripts de scène sont décrits en mots simples (cochez **Avancé** pour la description complète). Les personnages qui attendent hors de la carte jusqu'à ce que l'histoire les amène ne sont pas dessinés ; le panneau indique combien il y en a.
@@ -290,7 +296,7 @@ Appuyez sur **Déplacer les personnages** (P).
 2. Faites-les glisser sur la carte. Maintenez ⇧ en relâchant pour les aligner sur les 8 pixels les plus proches.
 3. Enregistrez.
 
-Les points d'arrivée sont les endroits où le groupe apparaît en entrant dans un lieu. Survolez un personnage pour voir qui il est et ce qu'il dit. Les personnages qui attendent hors de la carte jusqu'à ce que l'histoire les amène sont regroupés, en général dans le coin supérieur gauche, dessinés une seule fois avec un nombre comme « ×6 » ; faites-en glisser un pour le placer.
+Les points d'arrivée sont les endroits où le groupe apparaît en entrant dans un lieu. Dans The Lost Age, la plupart appartiennent au lieu lui-même plutôt qu'à une scène, et le panneau les présente comme ceux du lieu. Quelques personnages de The Lost Age se tiennent sur l'une des cases numérotées du lieu au lieu d'une position propre ; ils y sont dessinés mais ne peuvent pas être déplacés. Survolez un personnage pour voir qui il est et ce qu'il dit. Les personnages qui attendent hors de la carte jusqu'à ce que l'histoire les amène sont regroupés, en général dans le coin supérieur gauche, dessinés une seule fois avec un nombre comme « ×6 » ; faites-en glisser un pour le placer.
 
 ## Tampon : copier et coller
 
@@ -354,6 +360,7 @@ Choisissez la carte du monde en haut de la liste des lieux. Appuyez sur **← Li
 - Quand vous déplacez une ville, **déplacer aussi ses points d'arrivée** fait que vous réapparaissez à côté d'elle en la quittant. C'est activé par défaut.
 - Les modifications sont enregistrées pendant que vous peignez. **Annuler** défait le dernier trait, et **Rétablir** le remet.
 - La carte de l'écran de pause est une image séparée : elle ne suivra pas vos modifications, et les nouvelles icônes n'y ont pas de repère.
+- La carte du monde de **The Lost Age** est plus grande et n'a pas de versions alternatives. Ses villes et donjons peuvent être déplacés et redirigés ailleurs, ce qui déplace aussi leurs repères sur la carte de l'écran de pause, mais pas encore ajoutés ni supprimés. Les parties de la carte que le jeu laisse vides ne peuvent pas être peintes.
 
 ## Vérifier : trouver les problèmes
 
@@ -361,7 +368,7 @@ Appuyez sur **Vérifier** pour passer en revue toutes les cartes à la recherche
 
 - les portes qui ne mènent nulle part ou vers un point d'arrivée qui n'existe pas ;
 - les coffres qui ne peuvent pas être ouverts, qui n'ont rien de défini, qui se remplissent à nouveau ou qui partagent un drapeau « ouvert » ;
-- plus de 10 coffres et pierres dans un lieu ;
+- plus de 10 coffres et pierres dans un lieu (16 par scène dans The Lost Age) ;
 - les cases qui utilisent un bloc ou une hauteur que le lieu n'a pas ;
 - les répliques que vous avez écrites et que la police du jeu ne sait pas dessiner ;
 - les lieux dont les fichiers ont été endommagés ;
@@ -405,7 +412,7 @@ Le jeu patché est enregistré dans `~/Documents/GSMapEditor/Patched/`, et vous 
 
 | Quoi | Où |
 |---|---|
-| Votre mod | Dans le dossier de la source du jeu, par défaut `~/Documents/GSMapEditor/alchemy/` |
+| Votre mod | Dans le dossier de la source du jeu, par défaut `~/Documents/GSMapEditor/alchemy/` (les fichiers des deux jeux) |
 | Patchs exportés | `~/Documents/GSMapEditor/Exports/` |
 | Jeux patchés | `~/Documents/GSMapEditor/Patched/` |
 | Réglages de l'éditeur et votre historique d'annulation | `~/Library/Application Support/GS Map Editor/` |
@@ -442,7 +449,8 @@ Sous Windows et Linux, utilisez Ctrl pour ⌘ et Alt pour ⌥.
 
 ## Ce qu'il ne sait pas encore faire
 
-- **The Lost Age**, et les éditions autres que l'anglaise.
+- **Les éditions autres que l'anglaise.**
+- **The Lost Age :** de nouvelles villes et de nouveaux donjons sur la carte du monde, et déplacer les personnages qui se tiennent sur les cases numérotées d'un lieu.
 - **Windows ou Linux** en tant qu'application empaquetée.
 - **Des lieux entièrement nouveaux :** il n'y a pas de bouton pour en ajouter un.
 - **Les combats et les données du jeu :** les monstres, les objets, les boutiques et la musique ne peuvent pas être modifiés. Vous pouvez choisir lesquels des groupes d'ennemis du jeu apparaissent à chaque endroit, et à quelle fréquence, mais pas créer de nouveaux groupes.
@@ -467,7 +475,7 @@ Sous Windows et Linux, utilisez Ctrl pour ⌘ et Alt pour ⌥.
 | « Ce lieu partage ses graphismes avec d'autres lieux » | L'import ne fonctionne que sur les lieux qui ont leurs propres graphismes. Le message en cite quelques-uns que vous pouvez utiliser. |
 | « Ce bloc a été retiré » | Ses graphismes ont été réutilisés pour une image importée. Choisissez un autre bloc. |
 | « Le jeu n'a plus de place pour d'autres coffres » | Le jeu n'a plus de drapeaux « ouvert » libres. Supprimez un coffre que vous avez ajouté. |
-| Un coffre manque dans le jeu | Un lieu n'affiche que ses 10 premiers coffres et pierres. Lancez **Vérifier**. |
+| Un coffre manque dans le jeu | Un lieu n'affiche que ses 10 premiers coffres et pierres (16 dans The Lost Age). Lancez **Vérifier**. |
 | Vérifier dit qu'une modification « ne correspond plus » | La source du jeu a changé sous cette modification. Elle est conservée mais laissée de côté dans votre jeu. |
 | Un lieu a l'air différent de ce que vous avez modifié | Vous êtes peut-être sur une autre **Étape de l'histoire**, et Jouer lance une nouvelle partie, qui montre la version du début. |
 | L'installation a échoué en cours de route | Appuyez sur **Vérifier à nouveau**, puis sur le bouton de l'étape. Le journal sous la liste d'étapes montre ce qui s'est passé. |
