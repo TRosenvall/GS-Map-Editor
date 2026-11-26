@@ -37,6 +37,7 @@ from gsmap.scene_cells import room_changes
 from gsmap.sceneedit import scene_tables
 from gsmap.chests import ChestEditor
 from gsmap.doors import DoorEditor
+from gsmap.events import AT_SCENE_POINT
 from gsmap.checks import Checker
 from gsmap.encounters import Encounters
 from gsmap import atlas as atlasmod
@@ -306,6 +307,19 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
 
     def map_scenes(n):
         info = project.maps[n]
+        points = map_entrances.read_points(info) if layout.MAP_POINTS else {}
+
+        def scene_point_people(rows):
+            # People standing on a scene point (The Lost Age): x is the point's
+            # number. The page draws them at the point and doesn't drag them.
+            out = []
+            for r in rows:
+                if r.get("flags", 0) & AT_SCENE_POINT:
+                    at = points.get(r["x"])
+                    r = {**r, "point": r["x"], "px": at[0] if at else 0, "pz": at[1] if at else 0}
+                out.append(r)
+            return out
+
         rows = info.gmaps_rows()
         ov = Overrides(project.root)
         out = []
@@ -327,10 +341,13 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 if only.get(t["kind"]) is not None and name not in only[t["kind"]]:
                     continue  # another room's
                 over = ov.get(o.id, name)
+                rows = over["rows"] if over else o.rows(name)
+                if t["kind"] == "placements" and layout.MAP_POINTS:
+                    rows = scene_point_people(rows)
                 tables.append({
                     "symbol": name, "kind": t["kind"], "editable": t["editable"],
                     "overridden": over is not None,
-                    "rows": over["rows"] if over else o.rows(name),
+                    "rows": rows,
                 })
             if map_entrances.entrances_path(info):
                 # The map's own arrival points, those the scene's C doesn't list.
@@ -847,6 +864,9 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         if path.endswith("/revert"):
                             ov.remove(ovl, sym)
                         else:
+                            # What the page was told about people on scene points isn't table data.
+                            body["rows"] = [{k: v for k, v in r.items() if k not in ("point", "px", "pz")}
+                                            if isinstance(r, dict) else r for r in body["rows"]]
                             try:
                                 validate_rows(t["kind"], body["rows"])
                             except (ValueError, KeyError, TypeError) as e:

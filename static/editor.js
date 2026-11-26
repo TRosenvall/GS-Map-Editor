@@ -1527,6 +1527,7 @@ function actorNumber(rows, i) {
 }
 
 function pointPx(t, r) {  // map pixels on the ground -> window pixels, as drawn
+  if (r.point != null) return entityXY(r.px, r.pz);  // stands on a scene point (The Lost Age)
   const sh = t.kind === 'placements' ? 16 : 0;
   return entityXY(r.x >> sh, r.z >> sh);
 }
@@ -1539,7 +1540,7 @@ function drawPoints(ctx) {
   rowsOf(t).forEach((r, i) => {
     if ((t.kind === 'entrances' ? r.entrance : r.sprite) < 0) return;
     const [x, y] = pointPx(t, r), cx = x * z, cy = y * z, rad = 5 * z;
-    const off = t.kind === 'placements' && r.x === 0 && r.z === 0;
+    const off = t.kind === 'placements' && r.point == null && r.x === 0 && r.z === 0;
     if (off) { if (waiting++) return; corner = [cx, cy, 0]; }
     ctx.lineWidth = 2;
     if (t.kind === 'entrances') {
@@ -1625,6 +1626,8 @@ function startPointDrag(e) {
     const [x, y] = pointPx(t, r), d = Math.hypot(x - mx, y - my);
     if (d < bd) { bd = d; best = i; }
   });
+  if (best != null && rowsOf(t)[best].point != null)  // The Lost Age: placed at a numbered spot of the map
+    return status(`<span class="warn">${T('This person stands on one of the place\'s numbered spots, so they can\'t be dragged.')}</span>`);
   if (best != null) S.pointDrag = { t, i: best, x: e.clientX, y: e.clientY };
 }
 
@@ -1688,7 +1691,7 @@ function renderTable() {
       const who = pl ? (S.names.spriteById[r.sprite]?.name || T('sprite {n}', { n: r.sprite })) : '';
       html += `<tr><td>${pl ? `<img src="/api/asset/sprite/${r.sprite}.png" style="height:20px;vertical-align:middle" data-hide-broken> ${esc(who)}` : r.entrance}</td>
         <td class="adv">${pl ? actorNumber(rows, i) : hexIn(r.requiredFlag < 0 ? null : r.requiredFlag) || '–'}</td>
-        <td>${pl ? r.x >> 16 : r.x}</td><td>${pl ? r.z >> 16 : r.z}</td><td class="adv">${hexIn(r.facing)}</td></tr>`;
+        <td>${r.point != null ? r.px : pl ? r.x >> 16 : r.x}</td><td>${r.point != null ? r.pz : pl ? r.z >> 16 : r.z}</td><td class="adv">${hexIn(r.facing)}</td></tr>`;
     });
     html += `</table><div class="note">${T('Drag them with Move people (P); hold ⇧ to snap to 8 px. Grey people are placed by the story, so they can’t be dragged.')}</div>`;
   } else {
