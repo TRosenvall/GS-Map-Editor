@@ -1,9 +1,9 @@
-<!-- translated from docs/SPEC.md @ 234e0a50c7d9 -->
+<!-- translated from docs/SPEC.md @ 7418f93436ae -->
 # gs-mapedit: エディターの仕様とビルド計画
 
 *これは英語版 [SPEC.md](../SPEC.md) の翻訳です。内容が異なる場合は英語版が最新です。*
 
-範囲: alchemy のソースツリーの上に作られた、**Golden Sun: The Broken Seal** 用のマップエディター。**ローカルマップ**（町、ダンジョン、屋内）と **地上世界** を扱います。The Lost Age はローカルマップの形式が共通なので、後から少ない手間で対応できます。その地上世界のエンジンは、alchemy ではまだほとんどがアセンブリです。
+範囲: alchemy のソースツリーの上に作られた、**Golden Sun: The Broken Seal** と **Golden Sun: The Lost Age** 用のマップエディター。両方のゲームの **ローカルマップ**（町、ダンジョン、屋内）と **地上世界** を扱います。The Lost Age は、alchemy がそのすべてをソースとして持つようになった 0.6.0 で加わりました。違いは `DEVELOPING.md`（2つのゲーム）にあります。
 
 エディターは alchemy のソースファイルだけを読み書きします。TSV、PNG、そして C／asm のテーブルの限られた範囲です。ROM には決して触れません。file:line 参照付きの詳しい根拠は `docs/research/`（`rendering.md`、`local-connections.md`、`overworld.md`）にあります。このファイルは決定事項を述べます。
 
@@ -99,7 +99,7 @@
 注意点:
 - ポーズ画面の地図（`picture.png`）は別の絵なので、海岸線を編集した後は手で描き直す必要があります。
 - TBS には言語ごとの地上世界の違いはありません。
-- The Lost Age の地上世界は異なり（2048 チャンク、32×32）、エンジンもほとんどがアセンブリなので、alchemy がそれをマッチさせるまでは範囲外です。
+- The Lost Age の地上世界は異なり（2048 チャンク、32×32、4つのグラフィックセット、町アイコンは1つのテーブル）、そこではまだ新しいアイコンを追加できません。
 
 ## ビルド計画
 

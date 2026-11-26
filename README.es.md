@@ -1,15 +1,15 @@
-<!-- translated from README.md @ 275d60ad4e69 -->
+<!-- translated from README.md @ befa893a5380 -->
 # GS Map Editor
 
 [English](README.md) · **Español** · [Deutsch](README.de.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md)
 
 _Esta es una traducción del [README.md](README.md) en inglés. Si las dos versiones difieren, la inglesa es la vigente._
 
-Haz tu propia versión de **Golden Sun: The Broken Seal** sin escribir código. Vuelve a pintar pueblos, esconde cofres, escribe diálogos nuevos, añade personas y puertas, cambia la forma del mapa del mundo y luego pulsa **▶ Jugar** y recorre tu cambio. Cuando estés contento con él, exporta un pequeño parche para compartirlo.
+Haz tu propia versión de **Golden Sun: The Broken Seal** o **Golden Sun: The Lost Age** sin escribir código. Vuelve a pintar pueblos, esconde cofres, escribe diálogos nuevos, añade personas y puertas, cambia la forma del mapa del mundo y luego pulsa **▶ Jugar** y recorre tu cambio. Cuando estés contento con él, exporta un pequeño parche para compartirlo.
 
 El editor funciona sobre [alchemy](https://github.com/PascalPixel/alchemy), un proyecto que reconstruye el juego a partir de archivos de código fuente legibles. Compila tu juego desde ese código en tu propio ordenador, así que no necesitas una ROM para hacer un mod.
 
-> **Versión preliminar: se buscan testers.** El editor cubre la edición inglesa de The Broken Seal, en macOS y, como prueba temprana, en Windows. Se ha probado sobre todo en un solo Mac con Intel, y la versión de Windows nunca se ha ejecutado en un PC con Windows de verdad, así que cada informe ayuda, incluido "me funcionó": [descárgalo](https://github.com/TRosenvall/GS-Map-Editor/releases), pruébalo y [cuéntanos qué tal fue](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Guarda una copia de seguridad de cualquier mod que te importe.
+> **Versión preliminar: se buscan testers.** El editor cubre las ediciones inglesas de The Broken Seal y The Lost Age, en macOS y, como prueba temprana, en Windows. Se ha probado sobre todo en un solo Mac con Intel, y la versión de Windows nunca se ha ejecutado en un PC con Windows de verdad, así que cada informe ayuda, incluido "me funcionó": [descárgalo](https://github.com/TRosenvall/GS-Map-Editor/releases), pruébalo y [cuéntanos qué tal fue](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Guarda una copia de seguridad de cualquier mod que te importe.
 
 **Versión de alchemy:** este editor está probado con el commit de alchemy [`a87775874b`](https://github.com/PascalPixel/alchemy/commit/a87775874b8209f3bdad62e882e324a1407b7826) (2026-11-26). La instalación descarga exactamente ese commit. Alchemy cambia rápido, así que puede que una copia más nueva no funcione hasta que el editor se ponga al día. Cuando una nueva versión del editor se prueba con un commit más nuevo, una copia instalada antes muestra **Actualizar el código fuente…** en la barra superior: guarda tus cambios como copia de seguridad, lleva la copia a ese commit con tu mod y construye el juego para comprobarlo. Si algo no se puede trasladar, la copia vuelve a quedar exactamente como estaba.
 
@@ -98,7 +98,7 @@ La primera vez, el editor se abre en una lista de pasos. Tarda unos 15 minutos, 
 2. **Las herramientas para compilar el juego:** ya vienen incluidas con la app en un Mac, y el instalador las pone en su sitio en Windows.
 3. **El código fuente del juego:** descarga alchemy en `~/Documents/GSMapEditor/` (en Windows, `GSMapEditor` en tu carpeta personal de Ubuntu). Si ya tienes una copia, elige **Ya tengo una copia…** y escoge su carpeta.
 4. **Preparando la compilación:** prepara los compiladores del juego, una sola vez.
-5. **Una primera compilación del juego:** compila el juego una vez.
+5. **Una primera compilación del juego:** compila los dos juegos una vez. Si instalaste una versión anterior del editor, este paso vuelve una vez, para compilar The Lost Age.
 
 Luego pulsa **Abrir el editor**. A partir de entonces, la app se abre directamente en el editor.
 
@@ -119,6 +119,10 @@ Luego pulsa **Abrir el editor**. A partir de entonces, la app se abre directamen
 | **Centro** | El mapa. |
 | **Derecha** | El panel de la herramienta que estás usando. |
 | **Línea inferior** | Mensajes de estado. Al pasar el cursor, dice qué hace el sitio que hay debajo, como "Cofre: Herb" o adónde lleva una salida, y qué casilla es. Los números de casilla son los mismos que usan Revisar, las puertas y los cofres. |
+
+### Elegir el juego
+
+El menú junto al nombre del editor dice qué juego estás editando: **The Broken Seal** o **The Lost Age**. Elige el otro y el editor se vuelve a abrir con él, tras unos segundos. Cada juego guarda sus propios lugares, su mod y su historial de Deshacer, y ▶ Jugar y **Exportar mod…** funcionan con el juego que está abierto. El editor se vuelve a abrir con el último juego que usaste.
 
 Marca **Avanzado** en la barra superior para mostrar números y códigos en bruto y un botón **Compilar** aparte. No lo necesitarás para editar normalmente.
 
@@ -210,6 +214,8 @@ Pulsa **Cofre** (K).
 
 El editor se ocupa del resto, incluida la marca que recuerda que un cofre se ha abierto o una piedra se ha usado, para que siga así cuando vuelvas. Un lugar puede tener como máximo **10 cofres y Piedras de Psinergía**. Los demás sitios que examinar no cuentan para el límite de 10.
 
+En **The Lost Age**, la herramienta Cofre también muestra los objetos escondidos en jarrones, barriles y en el suelo, y las tablillas de invocación. Un cofre también puede contener un **Mímico**. Una escena puede tener como máximo **16** de estos en total. Los jarrones y los barriles no pueden convertirse en una piedra ni en un Mímico, y las tablillas de invocación no se pueden cambiar.
+
 ## Eventos: personas, letreros y mensajes
 
 Pulsa **Eventos** (E). El panel muestra, en palabras, todo lo que pasa en este lugar: lo que dice la gente, los pensamientos de Mind Read, letreros, mensajes al pisar, cosas que examinar y zonas de salida. Las personas se ven en el mapa tal como son; pasa el cursor sobre alguien para ver lo que dice. Los scripts de escena se describen con palabras sencillas (marca **Avanzado** para ver la descripción completa). Las personas que esperan fuera del mapa hasta que la historia las trae no se dibujan; el panel dice cuántas hay.
@@ -290,7 +296,7 @@ Pulsa **Mover personas** (P).
 2. Arrástralos por el mapa. Mantén ⇧ al soltar para ajustar a los 8 píxeles más cercanos.
 3. Guarda.
 
-Los puntos de llegada son donde aparece el grupo al entrar en un lugar. Pasa el cursor sobre una persona para ver quién es y qué dice. Las personas que esperan fuera del mapa hasta que la historia las trae están juntas, normalmente en la esquina superior izquierda, dibujadas una sola vez con un número como "×6"; arrastra una fuera para colocarla.
+Los puntos de llegada son donde aparece el grupo al entrar en un lugar. En The Lost Age, la mayoría pertenecen al propio lugar y no a una escena, y el panel los muestra como propios del lugar. Unas pocas personas de The Lost Age están en uno de los sitios numerados del lugar en vez de en una posición propia; se dibujan ahí, pero no se pueden arrastrar. Pasa el cursor sobre una persona para ver quién es y qué dice. Las personas que esperan fuera del mapa hasta que la historia las trae están juntas, normalmente en la esquina superior izquierda, dibujadas una sola vez con un número como "×6"; arrastra una fuera para colocarla.
 
 ## Sello: copiar y pegar
 
@@ -354,6 +360,7 @@ Elige el mapa del mundo arriba del todo de la lista de lugares. Pulsa **← Luga
 - Cuando mueves un pueblo, **mover también sus puntos de llegada** hace que sigas apareciendo junto a él al salir. Está activado por defecto.
 - Los cambios se guardan mientras pintas. **Deshacer** quita el último trazo, y **Rehacer** lo devuelve.
 - El mapa de la pantalla de pausa es una imagen aparte, así que no seguirá tus cambios, y los iconos nuevos no tienen marca en él.
+- El mapa del mundo de **The Lost Age** es más grande y no tiene versiones alternativas. Sus pueblos y mazmorras se pueden mover y hacer que lleven a otro sitio, lo que también mueve sus marcas en el mapa de la pantalla de pausa, pero aún no se pueden añadir ni quitar. Las partes del mapa que el juego deja vacías no se pueden pintar.
 
 ## Revisar: encontrar problemas
 
@@ -361,7 +368,7 @@ Pulsa **Revisar** para repasar todos los mapas en busca de problemas que causar�
 
 - puertas que no llevan a ninguna parte o que llevan a un punto de llegada que no existe;
 - cofres que no se pueden abrir, que no tienen nada definido, que se vuelven a llenar o que comparten una marca de "abierto";
-- más de 10 cofres y piedras en un lugar;
+- más de 10 cofres y piedras en un lugar (16 por escena en The Lost Age);
 - casillas que usan un bloque o una altura que el lugar no tiene;
 - líneas que escribiste y que la fuente del juego no puede dibujar;
 - lugares cuyos archivos se han dañado;
@@ -405,7 +412,7 @@ El juego parcheado se guarda en `~/Documents/GSMapEditor/Patched/`, y puedes pul
 
 | Qué | Dónde |
 |---|---|
-| Tu mod | Dentro de la carpeta del código fuente del juego, por defecto `~/Documents/GSMapEditor/alchemy/` |
+| Tu mod | Dentro de la carpeta del código fuente del juego, por defecto `~/Documents/GSMapEditor/alchemy/` (los archivos de los dos juegos) |
 | Parches exportados | `~/Documents/GSMapEditor/Exports/` |
 | Juegos parcheados | `~/Documents/GSMapEditor/Patched/` |
 | Ajustes del editor y tu historial de Deshacer | `~/Library/Application Support/GS Map Editor/` |
@@ -442,7 +449,8 @@ En Windows y Linux, usa Ctrl en lugar de ⌘ y Alt en lugar de ⌥.
 
 ## Lo que todavía no puede hacer
 
-- **The Lost Age**, ni ediciones que no sean la inglesa.
+- **Ediciones que no sean la inglesa.**
+- **The Lost Age:** pueblos y mazmorras nuevos en el mapa del mundo, y arrastrar a las personas que están en uno de los sitios numerados de un lugar.
 - **Windows o Linux** como app empaquetada.
 - **Lugares totalmente nuevos:** no hay ningún botón para añadir uno.
 - **Combates y datos del juego:** no se pueden editar los monstruos, los objetos, las tiendas ni la música. Puedes elegir cuáles de los grupos de enemigos del juego aparecen en cada sitio, y con qué frecuencia, pero no crear grupos nuevos.
@@ -467,7 +475,7 @@ En Windows y Linux, usa Ctrl en lugar de ⌘ y Alt en lugar de ⌥.
 | "Este lugar comparte sus gráficos con otros lugares" | Importar solo funciona en lugares con gráficos propios. El mensaje nombra algunos que puedes usar. |
 | "Ese bloque se retiró" | Sus gráficos se reutilizaron para una imagen importada. Elige otro bloque. |
 | "El juego no tiene espacio para más cofres" | El juego se ha quedado sin marcas de "abierto" libres. Quita un cofre que hayas añadido. |
-| Falta un cofre en el juego | Un lugar solo muestra sus primeros 10 cofres y piedras. Ejecuta **Revisar**. |
+| Falta un cofre en el juego | Un lugar solo muestra sus primeros 10 cofres y piedras (16 en The Lost Age). Ejecuta **Revisar**. |
 | Revisar dice que una edición "ya no encaja" | El código fuente del juego cambió por debajo de esa edición. Se conserva, pero queda fuera de tu juego. |
 | Un lugar se ve distinto de lo que editaste | Puede que estés en otra **Etapa de la historia**, y Jugar empieza una partida nueva, que muestra la versión del principio. |
 | La instalación falló a mitad | Pulsa **Revisar de nuevo** y luego el botón del paso. El registro bajo la lista de pasos muestra lo que pasó. |

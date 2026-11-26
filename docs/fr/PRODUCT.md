@@ -1,4 +1,4 @@
-<!-- translated from docs/PRODUCT.md @ ba43885e09fb -->
+<!-- translated from docs/PRODUCT.md @ cff5d132b767 -->
 # gs-mapedit pour les joueurs : plan produit
 
 *Ceci est une traduction du document anglais [PRODUCT.md](../PRODUCT.md) ; en cas de différence, c'est la version anglaise qui fait foi.*
@@ -74,4 +74,4 @@ La couche moteur qui existe aujourd'hui reste la fondation. Elle couvre les form
 - **Portabilité de la chaîne d'outils (Windows).** La compilation d'alchemy suppose un shell Unix. Cela peut nécessiter une intégration WSL ou un portage natif de ses petits outils C.
 - **Évolution en amont.** alchemy change tous les jours. Épingler un commit, et conditionner les mises à jour à nos vérifications d'aller-retour et de rendu complet ainsi qu'à une compilation de test.
 - **Portée du « sens ».** Certains codes de collision et types d'événements restent inconnus même d'alchemy. Les inconnus restent visibles mais étiquetés « inconnu (avancé) ».
-- **Position juridique :** nous ne livrons jamais de ROM, de ressources extraites ni de jeux compilés. Les joueurs ne fournissent rien (The Broken Seal se compile à partir des sources), et l'application télécharge alchemy elle-même.
+- **Position juridique :** nous ne livrons jamais de ROM, de ressources extraites ni de jeux compilés. Les joueurs ne fournissent rien (les deux jeux se compilent à partir des sources), et l'application télécharge alchemy elle-même.

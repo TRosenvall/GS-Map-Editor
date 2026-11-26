@@ -1,9 +1,9 @@
-<!-- translated from docs/SPEC.md @ 234e0a50c7d9 -->
+<!-- translated from docs/SPEC.md @ 7418f93436ae -->
 # gs-mapedit: especificación del editor y plan de construcción
 
 *Esta es una traducción del documento en inglés [SPEC.md](../SPEC.md); si los dos difieren, el inglés es el actualizado.*
 
-Alcance: un editor de mapas para **Golden Sun: The Broken Seal** construido sobre el árbol de código fuente de alchemy. Abarca los **mapas locales** (pueblos, mazmorras, interiores) y el **mapa del mundo**. The Lost Age comparte el formato de mapa local, así que vendrá después con poco coste. Su motor del mapa del mundo sigue siendo sobre todo ensamblador en alchemy.
+Alcance: un editor de mapas para **Golden Sun: The Broken Seal** y **Golden Sun: The Lost Age** construido sobre el árbol de código fuente de alchemy. Abarca los **mapas locales** (pueblos, mazmorras, interiores) y el **mapa del mundo** de los dos juegos. The Lost Age llegó en la 0.6.0, cuando alchemy ya lo tenía todo como código fuente; en qué difiere está en `DEVELOPING.md` (Dos juegos).
 
 El editor lee y escribe solo los archivos fuente de alchemy: TSV, PNG y zonas acotadas de tablas en C/asm. Nunca toca una ROM. Las pruebas detalladas, con referencias file:line, están en `docs/research/` (`rendering.md`, `local-connections.md`, `overworld.md`). Este archivo enuncia las decisiones.
 
@@ -99,7 +99,7 @@ La lista de comprobación está en `local-connections.md` §6:
 Salvedades:
 - El mapa de la pantalla de pausa (`picture.png`) es arte aparte, así que hay que repintarlo a mano después de editar la costa.
 - No hay variantes del mapa del mundo por idioma en TBS.
-- El mapa del mundo de The Lost Age es distinto (2048 trozos, 32×32) y su motor es sobre todo ensamblador, así que queda fuera del alcance hasta que alchemy lo reproduzca.
+- El mapa del mundo de The Lost Age es distinto (2048 trozos, 32×32, cuatro conjuntos de gráficos, los iconos de pueblo en una sola tabla); ahí aún no se pueden añadir iconos nuevos.
 
 ## Plan de construcción
 

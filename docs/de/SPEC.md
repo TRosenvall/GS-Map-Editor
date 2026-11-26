@@ -1,9 +1,9 @@
-<!-- translated from docs/SPEC.md @ 234e0a50c7d9 -->
+<!-- translated from docs/SPEC.md @ 7418f93436ae -->
 # gs-mapedit: Editor-Spezifikation und Bauplan
 
 *Dies ist eine Übersetzung der englischen [SPEC.md](../SPEC.md). Wenn sich die beiden unterscheiden, ist die englische Fassung aktuell.*
 
-Umfang: ein Karteneditor für **Golden Sun: The Broken Seal**, aufgebaut auf alchemys Quellbaum. Er deckt **lokale Karten** (Städte, Dungeons, Innenräume) und die **Oberwelt** ab. The Lost Age teilt das Format der lokalen Karten, kommt also später mit geringem Aufwand dazu. Seine Oberwelt-Engine ist in alchemy noch größtenteils Assembly.
+Umfang: ein Karteneditor für **Golden Sun: The Broken Seal** und **Golden Sun: The Lost Age**, aufgebaut auf alchemys Quellbaum. Er deckt **lokale Karten** (Städte, Dungeons, Innenräume) und die **Oberwelt** beider Spiele ab. The Lost Age kam mit 0.6.0 dazu, als alchemy alles davon als Quellcode hatte; wie es sich unterscheidet, steht in `DEVELOPING.md` (Zwei Spiele).
 
 Der Editor liest und schreibt nur alchemys Quelldateien: TSV, PNG und eng begrenzte Bereiche von C/asm-Tabellen. Er fasst nie ein ROM an. Ausführliche Belege mit file:line-Verweisen stehen in `docs/research/` (`rendering.md`, `local-connections.md`, `overworld.md`). Diese Datei hält die Entscheidungen fest.
 
@@ -99,7 +99,7 @@ Die Checkliste steht in `local-connections.md` §6:
 Einschränkungen:
 - Die Karte im Pausenmenü (`picture.png`) ist eigene Grafik und muss nach Änderungen an der Küste von Hand neu gemalt werden.
 - In TBS gibt es keine sprachspezifischen Oberwelt-Varianten.
-- Die Oberwelt von The Lost Age ist anders (2048 Chunks, 32×32), und ihre Engine ist größtenteils Assembly, also liegt sie außerhalb des Umfangs, bis alchemy sie matcht.
+- Die Oberwelt von The Lost Age ist anders (2048 Chunks, 32×32, vier Grafiksets, Stadtsymbole in einer Tabelle); neue Symbole lassen sich dort noch nicht hinzufügen.
 
 ## Bauplan
 

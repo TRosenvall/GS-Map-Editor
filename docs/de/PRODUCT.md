@@ -1,4 +1,4 @@
-<!-- translated from docs/PRODUCT.md @ ba43885e09fb -->
+<!-- translated from docs/PRODUCT.md @ cff5d132b767 -->
 # gs-mapedit für Spieler: Produktplan
 
 *Dies ist eine Übersetzung der englischen [PRODUCT.md](../PRODUCT.md). Wenn sich die beiden unterscheiden, ist die englische Fassung aktuell.*
@@ -74,4 +74,4 @@ Die Engine-Schicht, die es heute gibt, bleibt das Fundament. Dazu gehören die D
 - **Portierbarkeit der Toolchain (Windows).** alchemys Build setzt eine Unix-Shell voraus. Das könnte eine WSL-Integration oder eine native Portierung seiner kleinen C-Werkzeuge erfordern.
 - **Änderungen upstream.** alchemy ändert sich täglich. Einen Commit festlegen und Updates von unseren Round-Trip- und Alles-rendern-Prüfungen plus einem Test-Build abhängig machen.
 - **Umfang der „Bedeutung“.** Manche Kollisionscodes und Ereignisarten sind selbst alchemy noch unbekannt. Unbekanntes bleibt sichtbar, aber als „unbekannt (erweitert)“ beschriftet.
-- **Rechtliche Haltung:** Wir liefern nie ROMs, extrahierte Assets oder gebaute Spiele aus. Spieler liefern nichts (The Broken Seal wird aus dem Quellcode gebaut), und die App lädt alchemy selbst herunter.
+- **Rechtliche Haltung:** Wir liefern nie ROMs, extrahierte Assets oder gebaute Spiele aus. Spieler liefern nichts (beide Spiele werden aus dem Quellcode gebaut), und die App lädt alchemy selbst herunter.
