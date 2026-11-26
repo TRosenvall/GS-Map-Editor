@@ -237,6 +237,7 @@ def _source_steps(root):
                 "action": None if src else tr("Download")})
     boot = src and all(os.path.exists(os.path.join(root, p)) for p in
                        ("tools/out/compilers/xgcc", "tools/out/compilers/as", "tools/out/compiler-runtime/libgcc.a"))
+    boot = boot and not compilers_stale(root)
     out.append({"id": "bootstrap", "title": tr("Preparing the build"), "ok": bool(boot),
                 "detail": tr("Built.") if boot else
                 tr("Done once. Takes several minutes and shows a lot of scrolling text; that's normal."),
@@ -246,6 +247,22 @@ def _source_steps(root):
                 "detail": tr("Done: the editor is ready.") if rom else tr("Makes the game once, to check everything works."),
                 "action": None if rom or not boot else tr("Build")})
     return out
+
+
+def compilers_stale(root):
+    """Whether the built compilers are older than their source's commit:
+    alchemy's compiler rule has no prerequisites, so a copy whose compiler
+    source moved on (an update before 0.6.0) kept compilers too old for The
+    Lost Age."""
+    if "tla" not in layout.games(root):
+        return False  # The Broken Seal builds with them
+    try:
+        built = os.path.getmtime(os.path.join(root, "tools/out/compilers/xgcc"))
+        p = subprocess.run(["git", "-C", os.path.join(root, "alchemy-gcc"), "log", "-1", "--format=%ct"],
+                           capture_output=True, text=True, timeout=30)
+        return p.returncode == 0 and p.stdout.strip().isdigit() and built < int(p.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def missing_packages():
@@ -355,7 +372,9 @@ def start(action, root, workspace=None):
             ["mv", partial, dest],
         ]), dest
     if action == "bootstrap":
-        return Job(tr("Compilers"), [["make", "bootstrap"]], cwd=root), None
+        # From scratch: alchemy's compiler rule never rebuilds compilers that exist.
+        return Job(tr("Compilers"), [["rm", "-rf", "tools/out/compilers", "tools/out/compiler-runtime"],
+                                     ["make", "bootstrap"]], cwd=root), None
     if action == "build":
         return Job(tr("First build"), [["make", "-j4", *layout.editions(root)]], cwd=root), None
     raise ValueError(f"unknown step {action}")
