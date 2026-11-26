@@ -277,8 +277,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # ---- encounter zones
 with tempfile.TemporaryDirectory() as etmp:
-    copy_files(etmp, (enc.ZONES, enc.RULES, *enc.RULE_NAMES, enc.SCENE_RULES, enc.FORMATIONS, enc.ENEMY_IDS, layout.FLAG_NAMES, "games/tbs/text/en.po"))
-    zones_path = os.path.join(etmp, enc.ZONES)
+    copy_files(etmp, (layout.ENCOUNTER_ZONES, layout.ENCOUNTER_RULES, *layout.ENCOUNTER_RULE_NAMES, layout.SCENE_ENCOUNTER_RULES, layout.FORMATIONS, layout.ENEMY_IDS, layout.FLAG_NAMES, "games/tbs/text/en.po"))
+    zones_path = os.path.join(etmp, layout.ENCOUNTER_ZONES)
     original = read(zones_path)
     e = enc.Encounters(etmp)
     last = max(e.editable_zones())
@@ -305,7 +305,7 @@ with tempfile.TemporaryDirectory() as etmp:
     write(zones_path, original)
 
     # A name the editor can't look up would shift every rule after it.
-    rules_path = os.path.join(etmp, enc.RULES)
+    rules_path = os.path.join(etmp, layout.ENCOUNTER_RULES)
     rules = read(rules_path)
     known = enc.Encounters(etmp).rules
     check("the world's battle rules read as the game has them", len(known) == 32 and known[0]["zone"] == 7, known[:1])

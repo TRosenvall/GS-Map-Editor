@@ -43,18 +43,30 @@ def free_port():
         return s.getsockname()[1]
 
 
-def start_editor():
-    """Start the editor's server on the configured checkout; returns its URL."""
-    if APP["editor_url"]:
+def start_editor(game=None):
+    """Start the editor's server on the configured checkout, for `game` (or
+    the one opened last); returns its URL. Another game starts a new server
+    and stops the old one once the page has moved."""
+    if APP["editor_url"] and game is None:
         return APP["editor_url"]
     import server  # noqa: E402  (imports the project code only when it's needed)
+    from gsmap import layout
     from gsmap.project import Project
+    layout.select(game or setupmod.load_settings().get("game", "tbs"))
     project = Project(APP["root"])
     port = free_port()
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), server.make_handler(project, TOKEN))
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), server.make_handler(project, TOKEN, switch_game=switch_game))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    old, APP["editor_httpd"] = APP.get("editor_httpd"), httpd
+    if old:
+        threading.Timer(5, old.shutdown).start()
     APP["editor_url"] = f"http://127.0.0.1:{port}/?token={TOKEN}"
     return APP["editor_url"]
+
+
+def switch_game(game):
+    """The editor page asked for the other game."""
+    return start_editor(game)
 
 
 def safe_checks():

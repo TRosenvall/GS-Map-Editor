@@ -125,8 +125,8 @@ def _drop_unused_text(root, base):
 def _restore_zones(root, base, zones):
     """Put these encounter zones back from the original game, the others left as
     they are: one file holds the world map's battles and every place's. How many changed."""
-    from .encounters import ZONES, restore_zones
-    shown = _git(root, "show", f"{base}:{ZONES}")
+    from .encounters import restore_zones
+    shown = _git(root, "show", f"{base}:{layout.ENCOUNTER_ZONES}")
     if shown.returncode != 0 or not zones:
         return 0
     # None: the original's zones can't be matched to these (a different

@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import signal
+import sys
 import subprocess
 import threading
 import traceback
@@ -132,7 +133,15 @@ def host_allowed(headers, local_only=True):
     return headers.get("Host", "").rsplit(":", 1)[0] in LOCAL_HOSTS
 
 
-def make_handler(project, token=None, local_only=True):
+def game_script():
+    """The page's view of which game is open (prepended to the strings script)."""
+    return (f"const GAME = {json.dumps(layout.GAME)}, EDITION = {json.dumps(layout.EDITION)}, "
+            f"GAMES = {json.dumps(list(layout.GAMES))};\n")
+
+
+def make_handler(project, token=None, local_only=True, switch_game=None):
+    """switch_game(game): open the other game; returns where the page goes next
+    (the app starts a new server; the command line restarts this one)."""
     # A walking graph is several MB (walk.py): keep the places last walked.
     cache = Cache(limits={"walk": 8})
     state = {"scenes": None}
@@ -145,7 +154,9 @@ def make_handler(project, token=None, local_only=True):
 
     fsio.recover(project.root)  # an action the editor died during
 
-    history = os.path.join(setupmod.SUPPORT, "history", hashlib.sha1(os.path.abspath(project.root).encode()).hexdigest()[:12])
+    # Each game keeps its own Undo history (The Broken Seal's under the name it always had).
+    history_key = os.path.abspath(project.root) + ("" if layout.GAME == "tbs" else f":{layout.GAME}")
+    history = os.path.join(setupmod.SUPPORT, "history", hashlib.sha1(history_key.encode()).hexdigest()[:12])
 
     def forget_loaded():
         """Files went back to an earlier state: drop what was read from them."""
@@ -384,7 +395,7 @@ def make_handler(project, token=None, local_only=True):
                 planes[plane] = None
         w, h = info.size
         family = tilesetmod.block_family(project, info)
-        marker_path, marker_table = project.load_markers(info)
+        marker_path, marker_table = project.load_markers(info) if project.has_markers(info) else (None, None)
         grid_path = info.grid_path()
         return {
             "number": n,
@@ -419,10 +430,10 @@ def make_handler(project, token=None, local_only=True):
             "own_tileset": tilesetmod.own_tileset(project, info),
             "markers": [
                 {"index": i, "x": r[0], "z": r[1], "id": r[2]}
-                for i, r in enumerate(marker_table.rows)
+                for i, r in enumerate(marker_table.rows if marker_table else [])
                 if tuple(r[:3]) != (0xFF, 0xFF, 0xFF)
             ],
-            "markers_editable": len(project.marker_users(marker_path)) == 1,
+            "markers_editable": bool(marker_path) and len(project.marker_users(marker_path)) == 1,
             "grids": planes,
             # layers the game shows faintly, as light glows (see Project.blend)
             "blend": project.blend(info),
@@ -494,7 +505,7 @@ def make_handler(project, token=None, local_only=True):
                 return
             try:
                 if path == "/i18n-strings.js":
-                    return self.send_bytes(i18n.script().encode(), "text/javascript; charset=utf-8")
+                    return self.send_bytes((game_script() + i18n.script()).encode(), "text/javascript; charset=utf-8")
                 if path == "/api/history":
                     return self.send_json({"last": shown(fsio.last_saved(history)), "next": shown(fsio.next_redo(history))})
                 if path == "/api/maps/own-tileset":
@@ -753,6 +764,22 @@ def make_handler(project, token=None, local_only=True):
                     with write_lock:  # not halfway through a save
                         state["update"] = update.Update(project.root, on_done=forget_update)
                     return self.send_json({"ok": True})
+                if path == "/api/game":
+                    game = body.get("game")
+                    if game not in layout.GAMES:
+                        return self.send_json({"error": "unknown game"}, 400)
+                    if game == layout.GAME:
+                        return self.send_json({"ok": True, "go": "/"})
+                    if not switch_game:
+                        return self.send_json({"error": tr("This copy of the editor can't switch games.")}, 409)
+                    job = state.get("update")
+                    if (job and not job.done) or (state.get("export") and not state["export"]["done"]):
+                        return self.send_json({"error": tr("Wait for the running job to finish first.")}, 409)
+                    with write_lock:  # not halfway through a save
+                        settings = setupmod.load_settings()
+                        settings["game"] = game
+                        setupmod.save_settings(settings)
+                        return self.send_json({"ok": True, "go": switch_game(game)})
                 if path == "/api/language":
                     try:
                         i18n.choose(body.get("lang"))
@@ -1161,6 +1188,8 @@ def main():
         "--host", default="127.0.0.1",
         help="address to listen on; 0.0.0.0 for every network interface",
     )
+    ap.add_argument("--game", choices=layout.GAMES,
+                    help="tbs (The Broken Seal) or tla (The Lost Age); default: the last one opened")
     ap.add_argument(
         "--token",
         help="access token; generated automatically when --host is not loopback",
@@ -1168,6 +1197,7 @@ def main():
     args = ap.parse_args()
     local = args.host in ("127.0.0.1", "localhost", "::1")
     token = args.token or (None if local else secrets.token_urlsafe(16))
+    layout.select(args.game or setupmod.load_settings().get("game", "tbs"))
     problems = preflight.check(args.root)
     if problems:
         print(f"{args.root} doesn't match what this editor expects:", *problems, sep="\n  ")
@@ -1179,7 +1209,16 @@ def main():
     print(f"open http://{shown}:{args.port}{suffix}", flush=True)
     if not local:
         print("listening beyond this machine: anyone with the token can use the editor")
-    ThreadingHTTPServer((args.host, args.port), make_handler(project, token, local_only=local)).serve_forever()
+    def switch_game(game):
+        # Start this server over for the other game, once the answer is sent.
+        argv = [a for i, a in enumerate(sys.argv) if a != "--game" and (i == 0 or sys.argv[i - 1] != "--game")]
+        argv = [a for a in argv if not a.startswith("--game=")]
+        if token and "--token" not in argv:
+            argv += ["--token", token]  # the same address keeps working
+        threading.Timer(0.3, lambda: os.execv(sys.executable, [sys.executable] + argv + ["--game", game])).start()
+        return suffix
+
+    ThreadingHTTPServer((args.host, args.port), make_handler(project, token, local_only=local, switch_game=switch_game)).serve_forever()
 
 
 if __name__ == "__main__":
