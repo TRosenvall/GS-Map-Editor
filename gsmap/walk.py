@@ -10,6 +10,12 @@ game's own rules (alchemy's games/tbs/src/field):
   one of sixteen functions (field_terrain.c), with two tables (terrain_tables.c).
 - A ledge (252) is hopped down, a climbing spot (253) climbed, a gap (254)
   jumped two cells forward (field/README.md, "Cells that act on their own").
+  The Lost Age marks them in each cell's flags instead (grid_shape.tsv,
+  enum MapCellAttribute: 0x20 ledge, 0x40 climbable, 0x80 jump), pushed
+  against from the flagged cell (Field_RunPushCell): a ledge hops 16 pixels
+  south (Actor_JumpDownLedge), a jump lands two cells ahead on flat or plainly
+  sloped ground within a step (Field_TryJumpForward), and its heights have
+  sixteen functions of their own (layout.TERRAIN_HEIGHTS).
 - Talking reaches the nearest person within 32 pixels and 48 above or below
   (field/README.md, "Talking"). Two people bump when they come within their
   radii less 2 pixels each: 8 for a standard sprite, so 12 apart.
@@ -89,9 +95,10 @@ def _tdiv(a, b):
     return q if (a >= 0) == (b > 0) else -q
 
 
-def height_at(row, x, y, lerp, index):
+def height_at(row, x, y, lerp, index, game=None):
     """Ground height (16.16 pixels) at pixel (x, y) of a cell whose shape row is
-    [kind, s0, s1, s2] as unsigned bytes. Follows field_terrain.c line for line."""
+    [kind, s0, s1, s2] as unsigned bytes. Follows field_terrain.c line for line
+    (The Lost Age: field_tile_animation.c, Terrain_Get*Height)."""
     if not row:
         return 0
     kind = row[0] & 15
@@ -100,6 +107,15 @@ def height_at(row, x, y, lerp, index):
 
     def f(v):
         return v * (1 << 19)  # a sample is 8 pixels
+
+    if (game or layout.TERRAIN_HEIGHTS) == "tla" and kind in (10, 11, 14, 15):
+        if kind == 10:  # the sample table transposed
+            return f(s[index[y + (x << 4)]])
+        if kind == 11:  # transposed and mirrored
+            return f(s[index[(y << 4) - x + 15]])
+        if kind == 14:  # split top step: a step along x above y 8, sample 2 below
+            return f(s[2] if y >= 8 else s[0] if x < 8 else s[1])
+        return f(s[0] if y < 8 else s[1] if x < 8 else s[2])  # split bottom step
 
     if kind in (0, 14, 15):
         return f(s[0])
@@ -186,8 +202,12 @@ class Walk:
         self.col = [row[:] for row in project.load_grid(info, "collision").cells]
         self.blocks = project.resolve_placeholders(project.load_grid(info, "metatile").cells)
         self.shp = [row[:] for row in project.load_grid(info, "shape").cells]
+        # The Lost Age's ledges, climbing spots and jumps: each cell's flags.
+        self.walk_flags = layout.WALK_FLAGS
+        self.flg = [row[:] for row in project.load_grid(info, "flags").cells] if self.walk_flags else None
         for e in edits or ():
-            grid = {"collision": self.col, "shape": self.shp, "block": self.blocks}.get(e.get("plane"))
+            grid = {"collision": self.col, "shape": self.shp, "block": self.blocks,
+                    "flags": self.flg}.get(e.get("plane"))
             if grid is not None:
                 grid[int(e["y"])][int(e["x"])] = int(e["value"])
         # {grid cell: layer} of every layer marker; one onto a layer whose
@@ -203,6 +223,7 @@ class Walk:
             raise ValueError(f"new heights should be a list of rows, not {shapes!r}")
         self.rows += [shape_row(r) for r in shapes or ()]
         self.lerp, self.index = _tables(project.root)
+        self.game = layout.TERRAIN_HEIGHTS
         self.events = events
         self.entrances = entrances
         self.slide = {e["trigger"] for e in events
@@ -251,7 +272,7 @@ class Walk:
     def _shape_heights(self, v):
         """height_at over every pixel of a cell of shape v, row-major."""
         row = self.rows[v] if v < len(self.rows) else None
-        heights = self._heights[v] = [height_at(row, px, pz, self.lerp, self.index)
+        heights = self._heights[v] = [height_at(row, px, pz, self.lerp, self.index, self.game)
                                       for pz in range(16) for px in range(16)]
         return heights
 
@@ -261,6 +282,15 @@ class Walk:
             gx, gz = self.grid_cell(x, z, layer)
             return blocks[gz][gx] & 0xFFF == 0
         return blank
+
+    def marked(self, what, x, z, layer=0):
+        """Whether the cell under (x, z) is a ledge, climbing spot or jump
+        (what: "ledge", "climb", "jump"): its cell behavior (252, 253, 254) or,
+        in The Lost Age, its flags."""
+        if self.walk_flags:
+            gx, gz = self.grid_cell(x, z, layer)
+            return bool(self.flg[gz][gx] & self.walk_flags[what])
+        return self.behavior(x, z, layer) == {"ledge": LEDGE, "climb": CLIMB, "jump": GAP}[what]
 
     def ground_px(self, x, z, layer=0):
         return self.ground(x, z, layer) / FIXED
@@ -333,6 +363,9 @@ class Walk:
                     at((tx, tz), "walk")
                 continue
             # The field's own cells answer a push the probes refused.
+            if self.walk_flags:
+                self._flag_moves(x, z, tx, tz, dx, dz, L, g, at)
+                continue
             if (dx, dz) == SOUTH and LEDGE in (here, ahead):
                 g = self.ground(x, z, L)
                 for k in range(2, 10):
@@ -355,6 +388,45 @@ class Walk:
                 if self.inside(lx, lz) and self.behavior(lx, lz, L) != WALL:
                     at((lx, lz), "jump")
         return out
+
+    def _flag_moves(self, x, z, tx, tz, dx, dz, L, g, at):
+        """The Lost Age's pushes from a flagged cell (Field_RunPushCell), from
+        lattice point (x, z) at height g going (dx, dz) toward (tx, tz)."""
+        inside, wall = self.inside, lambda px, pz: self.behavior(px, pz, L) == WALL
+        here = lambda what: self.marked(what, x, z, L)
+        ahead = lambda what: self.inside(tx, tz) and self.marked(what, tx, tz, L)
+        cx, cz = (x // 16) * 16 + 8, (z // 16) * 16 + 8  # the cell's middle, where hops and jumps start
+        if (dx, dz) == SOUTH and here("ledge"):
+            # Actor_JumpDownLedge: 16 pixels south of where it stands, then falls.
+            lx, lz = cx, z + 16
+            if inside(lx, lz) and not wall(lx, lz) and self.ground(lx, lz, L) < g:
+                at((lx, lz), "hop")
+        if (dx, dz) in (NORTH, SOUTH) and (here("climb") and ahead("climb")):
+            # Field_ClimbUp / Field_ClimbDown, then along the climbable cells.
+            for k in range(1, 40):
+                lx, lz = x, z + GRID * dz * k
+                if not inside(lx, lz) or wall(lx, lz):
+                    break
+                if not self.marked("climb", lx, lz, L) and k > 1:
+                    at((lx, lz), "climb")
+                    break
+        if here("jump") or self.behavior(x, z, L) == GAP:
+            # Field_TryJumpForward: the cell ahead not too high, the one beyond
+            # flat or a plain slope (MapGrid_BlocksJump) within a step; landing
+            # on CELL_BEHAVIOR_JUMP_FORWARD (254) jumps again.
+            fx, fz, lx, lz = cx + 16 * dx, cz + 16 * dz, cx + 32 * dx, cz + 32 * dz
+            if not (inside(fx, fz) and inside(lx, lz)):
+                return
+            if not wall(fx, fz) and self.ground(fx, fz, L) - g > STEP_UP:
+                return
+            if not wall(lx, lz) and -STEP_DOWN <= self.ground(lx, lz, L) - g <= STEP_UP and self._kind(lx, lz, L) <= 2:
+                at((lx, lz), "jump")
+
+    def _kind(self, x, z, layer=0):
+        """The terrain kind (shape row's low four bits) of the cell under (x, z)."""
+        gx, gz = self.grid_cell(x, z, layer)
+        v = self.shp[gz][gx]
+        return (self.rows[v][0] & 15) if v < len(self.rows) else 0
 
     def _build(self):
         nodes, edges, slide_ends = self._graph()
@@ -415,6 +487,7 @@ class Walk:
         # a graph made from the same ones is reused. Shared: treat it as read-only.
         key = (tuple(self.origins), frozenset(self.markers.items()), self.x0, self.z0, self.w, self.h, frozenset(self.slide),
                tuple(map(tuple, self.rows)), tuple(map(tuple, self.col)), tuple(map(tuple, self.shp)),
+               tuple(map(tuple, self.flg)) if self.flg else None, self.game,
                tuple(self.lerp), tuple(self.index))
         with _GRAPHS_LOCK:
             hit = _GRAPHS.get(key)
@@ -456,7 +529,7 @@ class Walk:
         cols = {(gx + d) % 128 for gx, _ in changed for d in range(-3, 4)}
         rows = {(gz + d) % 128 for _, gz in changed for d in range(-3, 4)}
         near = {((gx + i) % 128, (gz + j) % 128) for gx, gz in changed for i in range(-3, 4) for j in range(-3, 4)}
-        far = {LEDGE, CLIMB, *self.slide}  # cells whose moves follow a row or column
+        far = {LEDGE, CLIMB, *self.slide}  # cells whose moves follow a row or column (TLA's flags: _starts_far)
         out = dict(edges)
         for n in [*nodes, *(n for n in edges if len(n) == 3)]:
             gx, gz = self.grid_cell(*n)
@@ -475,9 +548,12 @@ class Walk:
     def _starts_far(self, n, far):
         """Whether layer-0 point n, or a cell a step from it, is one of `far`."""
         x, z = n
-        if self.behavior(x, z) in far:
+
+        def is_far(px, pz):
+            return self.behavior(px, pz) in far or (self.walk_flags is not None and self.marked("climb", px, pz))
+        if is_far(x, z):
             return True
-        return any(self.inside(x + GRID * dx, z + GRID * dz) and self.behavior(x + GRID * dx, z + GRID * dz) in far
+        return any(self.inside(x + GRID * dx, z + GRID * dz) and is_far(x + GRID * dx, z + GRID * dz)
                    for dx, dz in DIRS)
 
     def _other_layers(self, edges, slide_ends):
@@ -881,7 +957,7 @@ def flat_shapes(project, info):
     """{height in pixels: shape id} of the flat shapes this map has, first one each."""
     out = {}
     for i, r in enumerate(project.shape_rows(info)):
-        if (r[0] & 15) in (0, 14, 15) and r[1] * 8 not in out:
+        if (r[0] & 15) in ((0,) if layout.TERRAIN_HEIGHTS == "tla" else (0, 14, 15)) and r[1] * 8 not in out:
             out[r[1] * 8] = i
     return out
 

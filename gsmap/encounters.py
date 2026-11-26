@@ -12,6 +12,11 @@ Read from alchemy (games/tbs/src):
   include/enemy_ids.h  enum EnemyId, one per enemy row in order; their names
                  are the MsgEnemyName messages of en.po, one per row.
 
+The Lost Age (games/tla) has the same files, with regions named in an enum
+inside the rules file and read as a cell's region % 20, the ship's own rules
+(gWorldMap_ShipEncounterRules), environments up to 12, places' rules with two
+zones, and zones that leave out .rate or .level.
+
 Editing rewrites a zone's initializer in encounter_zones.c in the file's own
 layout; zones nobody changes keep their text byte for byte.
 """
@@ -29,9 +34,11 @@ from .messages import Messages
 # FORMATIONS and ENEMY_IDS (per game).
 MAX_GROUPS = 8   # ENCOUNTER_GROUP_COUNT
 FIELDS = {"rate", "level", "formations", "weights"}  # struct EncounterZone, as this editor reads and writes it
-FORESTS = {2, 6}  # BATTLE_ENVIRONMENT_FOREST, BATTLE_ENVIRONMENT_SNOW_FOREST
+# Battle environments (forests: layout.BATTLE_FORESTS). 8 on are The Lost Age's
+# (field/map_grid.h, enum BattleEnvironment).
 ENVIRONMENTS = {0: N_("no backdrop"), 1: N_("grassland"), 2: N_("forest"), 3: N_("desert"), 4: N_("beach"),
-                5: N_("snowfield"), 6: N_("snowy forest"), 7: N_("shallows")}
+                5: N_("snowfield"), 6: N_("snowy forest"), 7: N_("shallows"), 8: N_("open sea"),
+                9: N_("snowy sea"), 10: N_("deep sea"), 11: N_("blizzard"), 12: N_("blizzard forest")}
 
 
 def _read(root, rel):
@@ -149,8 +156,16 @@ class Encounters:
                 "formations": f, "weights": w + [0] * (len(f) - len(w))}
 
     def _rules(self):
+        """gWorldMap_EncounterRules, then (The Lost Age) the ship's rules,
+        each {region, environment, flag, zone, ship}."""
         text = _strip_comments(_read(self.root, layout.ENCOUNTER_RULES))
-        start, end = _array_body(text, "gWorldMap_EncounterRules")
+        out = self._rule_rows(text, "gWorldMap_EncounterRules")
+        if layout.SHIP_ENCOUNTER_RULES:
+            out += [dict(r, ship=True) for r in self._rule_rows(text, layout.SHIP_ENCOUNTER_RULES)]
+        return out
+
+    def _rule_rows(self, text, array):
+        start, end = _array_body(text, array)
         # Plain numbers, or (alchemy from 2026-11-13) one {region, environment,
         # flag, zone} per rule with regions and environments by name.
         names = None
@@ -171,14 +186,17 @@ class Encounters:
             region, env, flag, zone = values[i:i + 4]
             if region == -1:
                 break
-            out.append({"region": region, "environment": env, "flag": flag, "zone": zone})
+            out.append({"region": region, "environment": env, "flag": flag, "zone": zone, "ship": False})
         return out
 
     def _scene_rules(self):
         """gScene_EncounterRules: [{scene (name), entrance, flag, shift, zone}]. On
         entering, the first rule for the scene and arrival point that its flag
         doesn't turn off gives the zones (Encounter_SelectMapZones): encounter
-        ground A (walkability 240) takes the zone, or with shift ordinary ground."""
+        ground A (walkability 240) takes the zone, or with shift ordinary ground.
+        In The Lost Age a rule names two zones: ordinary ground's (a rule with
+        shift 1 here) and the second zone, of cells flagged MAP_CELL_SECOND_ZONE
+        (a rule with `second`)."""
         try:
             text = _read(self.root, layout.SCENE_ENCOUNTER_RULES)
         except OSError:
@@ -201,8 +219,14 @@ class Encounters:
 
         out = []
         for m in re.finditer(r"^\s*encounter_rule\s+(\w+),\s*(-?\w+),\s*(-?\w+),\s*(\d+),\s*(\d+)", text, re.M):
-            out.append({"scene": m.group(1), "entrance": int(m.group(2), 0), "flag": flag(m.group(3)),
-                        "shift": int(m.group(4)), "zone": int(m.group(5))})
+            rule = {"scene": m.group(1), "entrance": int(m.group(2), 0), "flag": flag(m.group(3))}
+            if layout.SCENE_RULE_TWO_ZONES:
+                ground, second = int(m.group(4)), int(m.group(5))
+                out.append(dict(rule, shift=1, zone=ground))
+                if second:
+                    out.append(dict(rule, shift=0, zone=second, second=True))
+            else:
+                out.append(dict(rule, shift=int(m.group(4)), zone=int(m.group(5))))
         return out
 
     def _zone_view(self, zid):
@@ -225,7 +249,8 @@ class Encounters:
             if r["flag"] != -1:
                 when.append(tr("until {flag} is set", flag=flag_label(r["flag"]) if flag_label else hex(r["flag"])))
             out.append(dict(self._zone_view(r["zone"]),
-                            where=tr("Anywhere you walk") if r["shift"] else tr("On encounter ground A"),
+                            where=tr("On second-zone ground") if r.get("second")
+                            else tr("Anywhere you walk") if r["shift"] else tr("On encounter ground A"),
                             when=", ".join(when),
                             shared=[scene_label(s) if scene_label else s for s in others]))
         # The same zone listed once, with every condition it comes under.
@@ -303,8 +328,10 @@ class Encounters:
             zones = []
             for zid, z in reg["zones"].items():
                 zone = self.zones[zid]
-                forest = all(e in FORESTS for e in z["environments"])
-                zones.append({"zone": zid, "where": tr("Forests") if forest else tr("Open ground"),
+                forest = all(e in layout.BATTLE_FORESTS for e in z["environments"])
+                ship = all(r["ship"] for r in self.rules if r["region"] == region and r["zone"] == zid)
+                zones.append({"zone": zid, "where": tr("Aboard the ship") if ship else tr("Forests") if forest
+                              else tr("Open ground"),
                               "environments": [translate(ENVIRONMENTS.get(e, N_("any"))) for e in z["environments"]],
                               "rate": zone["rate"], "level": zone["level"],
                               "groups": [{"formation": f, "weight": w, "label": self.formation_label(f)}

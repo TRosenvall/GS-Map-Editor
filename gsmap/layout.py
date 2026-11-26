@@ -95,6 +95,18 @@ def _bind(game):
     WORLD_CELLS = (f"{SRC}/map/default/cell_tiles.tsv", f"{SRC}/map/default/cell_pictures.tsv")
     WORLD_COLLISION = (f"{SRC}/map/default/collision.tsv", f"{SRC}/map/default/collision.txt")
     WORLD_GRAPHICS = f"{SRC}/graphics/world_map"
+    # The world's shape (gsmap.world): chunks of 16x16 cells per side, and
+    # where layer 1's chunks start (chunk c's overlay is c + WORLD_LAYER1).
+    WORLD_CHUNKS, WORLD_LAYER1 = 16, 320
+    WORLD_REGION_MASK = 0x7F       # a cell word's bits 24 up: its terrain kind (encounter region)
+    WORLD_STEP_LAST = 239          # step codes 1 to this lead somewhere
+    WORLD_ENCOUNTER_REGIONS = None  # battles read the region as it is
+    WORLD_PLACES = None            # town icons are gWorldMapActorPlacements rows
+    # Graphics sets: (ground tiles, overlay tiles, palette, attributes table or
+    # None for WORLD_COLLISION); a chunk is drawn in set B where it's snowy.
+    WORLD_SETS = {"a": (("tiles_a", "tiles_b"), ("tiles_c", "tiles_d"), "palette_a", None),
+                  "b": (("tiles_f", "tiles_g"), ("tiles_h", "tiles_i"), "palette_b", None)}
+    WORLD_REGION_SETS = None       # TLA: region // 10 -> set
 
     # Art cut at runtime
     ITEM_ICON_LIST = f"{SRC}/graphics/ui/menu_icons/list.tsv"  # since 2026-11-25: a row per picture, `gItemIcons\t<name>` -> <name>.png beside it
@@ -168,6 +180,23 @@ def _bind(game):
         # (Field_ApplyEntrance, field/field_sequence_run.c), beside the scene
         # block contents.tsv names; points.tsv beside it holds the scene points.
         MAP_ENTRANCES, MAP_POINTS = "entrances.tsv", "points.tsv"
+        # The world map: 32x32 chunks, layer 1 at c + 1024, no alternates. A
+        # cell word is block (0-15), step code (16-23), region (24-29), landing
+        # (30), beach (31). The cells' tiles are default/cells.tsv (16 numbers
+        # a row, 4 per block) and their walkability default/attributes.tsv
+        # (bytes, 16 a row). gWorldMap_GraphicsResources (field/facing.c) picks
+        # a set by region // 10: tiles 1-2 ground, 3-4 overlay, own attributes.
+        WORLD_CELLS = (f"{SRC}/map/default/cells.tsv",)
+        WORLD_COLLISION = (f"{SRC}/map/default/attributes.tsv",)
+        WORLD_CHUNKS, WORLD_LAYER1 = 32, 1024
+        WORLD_REGION_MASK = 0x3F
+        WORLD_STEP_LAST = 230          # CELL_BEHAVIOR_EVENT_LAST
+        WORLD_ENCOUNTER_REGIONS = 20   # battles read region % 20 (field_sequence_encounter.c)
+        # gWorldMapPlaces: row i is the icon raising step trigger 100 + i, and the pause-map marker.
+        WORLD_PLACES = f"{SRC}/field/world_map_places.s"
+        WORLD_SETS = {s: ((f"tiles_{s}1", f"tiles_{s}2"), (f"tiles_{s}3", f"tiles_{s}4"), f"palette_{s}",
+                          None if s == "a" else f"{SRC}/graphics/world_map/attr_{s}.tsv") for s in "abcd"}
+        WORLD_REGION_SETS = {2: "b", 3: "d", 4: "c"}  # tropical, blizzard, snowfield (field_world_map.c)
 
     # Battles (gsmap.encounters)
     ENCOUNTER_ZONES = f"{SRC}/field/encounter_zones.c"
@@ -179,9 +208,29 @@ def _bind(game):
     SCENE_ENCOUNTER_RULES = f"{SRC}/field/encounter_rules.s"  # gScene_EncounterRules: places' zones
     FORMATIONS = f"{SRC}/battle/formations.c"
     ENEMY_IDS = f"{INCLUDE}/enemy_ids.h"
+    SHIP_ENCOUNTER_RULES = None        # gWorldMap_ShipEncounterRules' array, where the game has one
+    BATTLE_FORESTS = (2, 6)            # BATTLE_ENVIRONMENT_FOREST, _SNOW_FOREST
+    # gScene_EncounterRules' last two numbers: TBS a shift (1: anywhere) and a
+    # zone; TLA ordinary ground's zone and the second zone (MAP_CELL_SECOND_ZONE).
+    SCENE_RULE_TWO_ZONES = False
 
     # Walking (gsmap.walk)
     TERRAIN_TABLES = f"{SRC}/field/terrain_tables.c"
+    # Which sixteen height functions (field_terrain.c / field_tile_animation.c)
+    # and where ledges, climbing spots and gaps are marked: TBS cell behaviors
+    # 252, 253, 254; TLA the flags plane's 0x20, 0x40, 0x80 (MapCellAttribute).
+    TERRAIN_HEIGHTS = game
+    WALK_FLAGS = None
+
+    if game == "tla":
+        # The rules name their regions in an enum inside the rules file, the
+        # environments in field/map_grid.h, a zone in the file or event_commands.h.
+        ENCOUNTER_RULE_NAMES = (ENCOUNTER_RULES, f"{INCLUDE}/field/map_grid.h",
+                                f"{INCLUDE}/field/event_commands.h", f"{INCLUDE}/flags.h")
+        SHIP_ENCOUNTER_RULES = "gWorldMap_ShipEncounterRules"
+        BATTLE_FORESTS = (2, 6, 12)    # and BATTLE_ENVIRONMENT_BLIZZARD_FOREST
+        SCENE_RULE_TWO_ZONES = True
+        WALK_FLAGS = {"ledge": 0x20, "climb": 0x40, "jump": 0x80}
 
     # Build output: the English edition.
     EDITION = f"{game}-en"
