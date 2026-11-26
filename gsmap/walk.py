@@ -211,8 +211,18 @@ class Walk:
         self._before = {}  # arrival lattice point -> (reach, standing) with no one in the way
         self._standable = {}  # lattice point -> whether standing() keeps it
         self._cells = None  # what cells() gives
-        self.changes = tuple(tuple(c) for c in changes or ())
+        self.changes = tuple(self._placed(tuple(c)) for c in changes or ())
         self._build()
+
+    def _placed(self, change):
+        """A cell set outright (scene_cells.room_changes) is in cells of its
+        layer's window: in grid cells, as copies are."""
+        if not isinstance(change[6], tuple):
+            return change
+        _, layer, value = change[6]
+        ox, oz = self.origins[layer] if 0 <= layer < len(self.origins) else (0, 0)
+        gx, gz = (ox + change[0]) % 128, (oz + change[1]) % 128
+        return (gx, gz, 1, 1, gx, gz, ("set", layer, value))
 
     # ---- the map, in map pixels ------------------------------------------------------
 
@@ -380,8 +390,10 @@ class Walk:
                 break
             applied += more
             col, shp = self.col, self.shp
-            self.col, self.shp = _changed(col, applied), _changed(shp, applied)
-            blank = self._blank(_changed(self.blocks, [c for c in applied if c[6:7] == (True,)]))
+            # Picture copies change only what shows; a cell set outright, only its behavior.
+            underfoot = [c for c in applied if c[6] != "picture"]
+            self.col, self.shp = _changed(col, underfoot, sets=True), _changed(shp, underfoot)
+            blank = self._blank(_changed(self.blocks, [c for c in applied if c[6] is True or c[6] == "picture"]))
             try:
                 _, after, after_ends = self._graph(base=(edges, col, shp))
                 after = {n: [] if self.behavior(*n) in stops or blank(*n) else [mv for mv in moves if not blank(*mv[0])]
@@ -849,10 +861,15 @@ class Walk:
         return {"height": height, "cells": edits, "count": len(edits)} if edits else None
 
 
-def _changed(grid, changes):
-    """A copy of a 128x128 grid plane with every cell copy made, in order."""
+def _changed(grid, changes, sets=False):
+    """A copy of a 128x128 grid plane with every cell copy made, in order, and
+    with `sets` the cells set outright too (they set the behavior plane)."""
     out = [row[:] for row in grid]
-    for sx, sy, w, h, dx, dy, *_ in changes:
+    for sx, sy, w, h, dx, dy, *rest in changes:
+        if rest and isinstance(rest[0], tuple):
+            if sets and 0 <= dx < 128 and 0 <= dy < 128:
+                out[dy][dx] = rest[0][2]
+            continue
         for j in range(h):
             for i in range(w):
                 if 0 <= sx + i < 128 and 0 <= sy + j < 128 and 0 <= dx + i < 128 and 0 <= dy + j < 128:

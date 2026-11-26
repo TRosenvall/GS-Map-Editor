@@ -47,10 +47,11 @@ def _messages(root):
         return None
 
 
-def _message_block(msgs, symbol, count):
+def _message_block(msgs, symbol, count, through=False):
     """Text of up to `count` messages from a linker symbol, game commands
     removed. The next symbol is another block (item rows outrun the item names,
-    and the enemies' follow them)."""
+    and the enemies' follow them), unless `through`: The Lost Age's character
+    names run on past a label of their own (MsgFieldJenna)."""
     if not msgs:
         return []
     base = next((n for n, e in msgs.entries.items() if e["ctx"] == symbol), None)
@@ -59,7 +60,7 @@ def _message_block(msgs, symbol, count):
     out = []
     for n in range(base, base + count):
         e = msgs.entries.get(n)
-        if not e or (n > base and e["ctx"] not in (None, "message")):
+        if not e or (n > base and not through and e["ctx"] not in (None, "message")):
             break
         out.append(re.sub(r"\{[^}]*\}", "", e["text"]).strip())
     return out
@@ -229,7 +230,7 @@ class Names:
         self.items = _read_items(root, msgs)
         self.sprites = _read_sprites(root)
         self.places = _read_places(root, msgs)
-        self.characters = _message_block(msgs, "MsgCharacterName", 7)
+        self.characters = _message_block(msgs, "MsgCharacterName", layout.CHARACTERS, through=True)
         self.free_chest_flags = _load("flags.json")["free_chest_flags"]
         # Names the mod gives its own scenes (games/tbs/src/mod/names.json).
         mod_names = os.path.join(root, layout.MOD, "names.json")

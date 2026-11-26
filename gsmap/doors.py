@@ -31,9 +31,8 @@ from .sceneedit import EVENTS_END, EXITS_END, SceneEditor
 
 EVENT_EXIT, EVENT_TOUCH = 0x1, 0x2
 ANY_KIND = 0xFF
-# The cell codes a new door or event spot may take: low codes, then 239
-# downward, since chests take 100..239 for their markers from 100 upward.
-FREE_CODES = tuple(range(1, 100)) + tuple(range(239, 99, -1))
+# The cell codes a new door or event spot may take, and the ones events answer:
+# layout.FREE_CODES and layout.EVENT_CODES, per game.
 
 
 _FILE_CACHE = {}  # scene .c path -> (mtime, defined table symbols, {function: kinds}, docs, text)
@@ -131,7 +130,7 @@ def _source_text(path):
 def script_docs(tbs, overlay):
     """{function address: (name, its /// comment)} for an overlay's functions."""
     docs = {}
-    for path in _scene_files(tbs, overlay.tables):
+    for path in _scene_files(tbs, overlay):
         docs.update(_FILE_CACHE[path][3])
     return {addr & ~1: (name, docs.get(name, "")) for name, (addr, _, typ) in overlay.symbols.items()
             if typ == "FUNC"}
@@ -163,9 +162,60 @@ def sources_generation(tbs):
     return _GENERATION.get(tbs, 0)
 
 
-def _scene_files(tbs, table_names):
-    """Scene sources defining any of these tables."""
-    names = set(table_names)
+_OVERLAY_SCRIPTS = {}  # overlay.ld path -> (mtime, {overlay name: [its C sources]})
+
+
+def _included(path, out):
+    """path, then the scene files it includes (shared/scene_entrances_default.c,
+    shared/*.h), each once, scanned."""
+    if path in out or not os.path.exists(path):
+        return
+    out.append(path)
+    _scan(path)
+    for inc in re.findall(r'^#include "([^"]+)"', _FILE_CACHE[path][4], re.M):
+        _included(os.path.normpath(os.path.join(os.path.dirname(path), inc)), out)
+
+
+def overlay_sources(tbs):
+    """{overlay name: [C sources]} from the overlays' linker script, where each
+    overlay's block names its objects: `#elif defined(OVERLAY_Daila)` then
+    `SCENE(daila)`, or its statements written out. None when the game's table
+    names say which source an overlay is (layout.OVERLAY_SCRIPT unset)."""
+    if not layout.OVERLAY_SCRIPT:
+        return None
+    root = tbs[:-len(layout.SRC)]
+    script = os.path.join(root, layout.OVERLAY_SCRIPT)
+    try:
+        stamp = os.path.getmtime(script)
+    except OSError:
+        return {}
+    hit = _OVERLAY_SCRIPTS.get(script)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    with open(script, encoding="utf-8") as f:
+        text = f.read()
+    out = {}
+    blocks = re.split(r"^#(?:el)?if\s+defined\(OVERLAY_(\w+)\)\s*$", text, flags=re.M)
+    for name, body in zip(blocks[1::2], blocks[2::2]):
+        files = [f"{layout.SRC}/scene/{m}.c" for m in re.findall(r"^\s*SCENE(?:_WITH_BSS)?\((\w+)\)", body, re.M)]
+        files += [m + ".c" for m in re.findall(rf'"\*/({re.escape(layout.SRC)}/(?:scene|debug)/[\w/]+)\.o"', body)]
+        paths = []
+        for rel in dict.fromkeys(f for f in files if not f.endswith("/entry.c")):
+            _included(os.path.join(root, rel), paths)
+        out[name] = paths
+    _OVERLAY_SCRIPTS[script] = (stamp, out)
+    return out
+
+
+def _scene_files(tbs, overlay):
+    """The scene sources of an overlay: those its linker script block names
+    (The Lost Age), else those defining any of its tables. `overlay` may be
+    the tables' names alone."""
+    by_overlay = overlay_sources(tbs)
+    if by_overlay is not None and hasattr(overlay, "name"):
+        _sources(tbs)
+        return by_overlay.get(overlay.name, [])
+    names = set(getattr(overlay, "tables", overlay))
     return [p for p in _sources(tbs) if _FILE_CACHE[p][1] & names]
 
 
@@ -177,7 +227,7 @@ def _script_index(path):
 def script_exit_kinds(tbs, overlay):
     """{function address: exit kinds it asks for} for an overlay's scene scripts."""
     by_name = {}
-    for path in _scene_files(tbs, overlay.tables):
+    for path in _scene_files(tbs, overlay):
         by_name.update(_script_index(path))
     return {addr & ~1: sorted(by_name[name]) for name, (addr, _, typ) in overlay.symbols.items()
             if typ == "FUNC" and name in by_name}
@@ -221,7 +271,7 @@ class DoorEditor(SceneEditor):
         if key in overlay.memo:
             return overlay.memo[key]
         by_name = {}
-        for path in _scene_files(self.project.tbs, overlay.tables):
+        for path in _scene_files(self.project.tbs, overlay):
             for name, kinds in _script_index(path).items():
                 by_name[name] = kinds
         out = {}
@@ -271,8 +321,17 @@ class DoorEditor(SceneEditor):
             return {"kind": kind, "scene": first["scene"], "entrance": 0, "flag": None, "fallback": True}
         return None
 
+    def scene_map(self, scene_id):
+        """The map a scene loads (a MapInfo), or None."""
+        sc = next((s for s in self.scenes.scenes if s["id"] == scene_id), None)
+        key = self.project.row_to_map().get(sc["layered_row"]) if sc else None
+        return self.project.maps.get(key)
+
     def entrances(self, scene_id):
-        """[{entrance, x, z}] arrival points of a scene (pixels), first row per number."""
+        """[{entrance, x, z}] arrival points of a scene (pixels), first row per
+        number. Where the map keeps arrival points of its own (The Lost Age's
+        entrances.tsv), its numbers the scene's C doesn't list come from there,
+        as Field_ApplyEntrance finds them; those are marked "map": True."""
         sc = next(s for s in self.scenes.scenes if s["id"] == scene_id)
         o = self.scenes.overlay(sc["overlay"])
         ov = self._read_overrides()
@@ -283,12 +342,26 @@ class DoorEditor(SceneEditor):
                 if r["entrance"] >= 0 and r["entrance"] not in seen:
                     seen.add(r["entrance"])
                     out.append({"entrance": r["entrance"], "x": r["x"], "z": r["z"]})
+        if layout.MAP_ENTRANCES:
+            from .map_entrances import read_entrances
+            info = self.scene_map(scene_id)
+            for e in read_entrances(info) if info else ():
+                if e["entrance"] not in seen:
+                    seen.add(e["entrance"])
+                    out.append({"entrance": e["entrance"], "x": e["x"], "z": e["z"], "map": True})
         return sorted(out, key=lambda e: e["entrance"])
+
+    def c_entrance_numbers(self, scene_id):
+        """The arrival numbers the scene's own C tables list (they win over the map's)."""
+        sc = next(s for s in self.scenes.scenes if s["id"] == scene_id)
+        o = self.scenes.overlay(sc["overlay"])
+        return {r["entrance"] for _, _, rows in self._tables([o], self._read_overrides(), "entrances", need=False,
+                                                              scene_ids={scene_id}) for r in rows if r["entrance"] >= 0}
 
     def list(self, info):
         """{scene id: [{code, kind, cells, scene, entrance, label}]} for the
         map's doors (codes with an EVENT_EXIT event), per scene."""
-        cells = {v: c for v, c in self._window_cells(info).items() if 1 <= v <= 239}
+        cells = {v: c for v, c in self._window_cells(info).items() if v in layout.EVENT_CODES}
         ov = self._read_overrides()
         out = {}
         for sc in self.scenes.for_rows(info.gmaps_rows()):
@@ -381,17 +454,17 @@ class DoorEditor(SceneEditor):
         if not (0 <= x < 128 and 0 <= z < 128):
             raise ValueError(tr("that cell is outside the map"))
         here = col[z][x]
-        if 1 <= here <= 239:
+        if here in layout.EVENT_CODES:
             raise ValueError(tr("Something already happens on that square (a door, chest or event). Pick another."))
         overlays = self._overlays(info, scene_id)
         ov = Overrides(p.root)
         events = self._tables(overlays, ov, "events", scene_ids={scene_id})
         exits = self._tables(overlays, ov, "exits", scene_ids={scene_id})
-        # A code from FREE_CODES, free in every overlay that can load this map:
+        # A code from layout.FREE_CODES, free in every overlay that can load this map:
         # other scenes on it would otherwise react to the cell.
         every = self._overlays(info)
         taken = self._taken_codes(every, self._tables(every, ov, "events"))
-        code = next((c for c in FREE_CODES if c not in taken), None)
+        code = next((c for c in layout.FREE_CODES if c not in taken), None)
         if code is None:
             raise ValueError(tr("This place has no room for more doors."))
         # A kind no exit, exit event or region of the overlay uses; high kinds,

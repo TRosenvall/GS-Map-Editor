@@ -160,6 +160,7 @@ Saved scene edits carry a fingerprint of the table they were made for. A table r
 - `python3 tests/edits.py`: saves block, walkability and height edits on a copy of real maps and checks they read back, with nothing else changed, and that heights made in the editor are added to `shapes.tsv` only when painted, reusing an identical row.
 - `python3 tests/legacy_maps.py`: converting old-layout map files (`map.txt`, `cell_pictures.tsv`, `map.inc`) into the table files, as Update does, and merging chest rows.
 - `python3 tests/i18n.py`: every message the code shows is translated in every language, and each translation keeps its `{placeholders}`, HTML tags and keys (⌘ ⇧ ⌥ ▶).
+- `python3 tests/tla_scenes.py`: The Lost Age's scenes: every scene's tables, events, doors, arrival points, room cell changes and walk load; Daila, Madra, Lemuria and Magma Rock agree with their C (doors to the right arrival points, people's lines, people on scene points); a map's own `entrances.tsv` saves back byte for byte. Give it a copy (`--quick` skips the walks).
 - `python3 tests/roundtrip.py`: loads and re-saves every map grid, cell and shape table, chest list and the world map's blocks, in either layout (on 9bf56b6993, 1,235 files with the debug-room mod and 1,223 on a plain checkout; 721 on an old-layout checkout). All must come out byte-identical. This guarantees that saving a map only changes what you edited.
 
 ### Languages
