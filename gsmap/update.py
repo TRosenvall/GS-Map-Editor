@@ -43,7 +43,7 @@ import time
 
 from . import layout, legacy_maps, preflight
 from .i18n import tr
-from .setup import ALCHEMY_PIN, ALCHEMY_URL, GIT_LIMITS, RUNNING, SUPPORT, build_env
+from .setup import ALCHEMY_PIN, ALCHEMY_URL, GIT_LIMITS, RUNNING, SUPPORT, build_env, compilers_stale
 
 BACKUP_REFS = "refs/gs-map-editor/"
 # The editor's own commits stay in this copy; they never go anywhere.
@@ -221,7 +221,7 @@ class Update:
             for line in p.stdout:
                 self.say(line.rstrip("\n"))
             if p.wait() != 0:
-                raise Stop(tr("{command} failed.", command=" ".join(cmd[:3])))
+                raise Stop(tr("{command} failed.", command=" ".join(cmd)))
         finally:
             RUNNING.discard(p)
 
@@ -487,7 +487,9 @@ class Update:
         # Build state from the old version that would confuse the new one.
         self.cleared = True
         self._clear_build_state()
-        if self._compilers(ALCHEMY_PIN) != self.old_compilers:
+        # New compiler source, or compilers built before their source's last
+        # commit (an older setup), which The Lost Age can't build with.
+        if self._compilers(ALCHEMY_PIN) != self.old_compilers or compilers_stale(root):
             self.say(tr("The new version has new compilers: building them (several minutes)…"))
             self.bootstrapped = True
             self._rebuild_compilers()
