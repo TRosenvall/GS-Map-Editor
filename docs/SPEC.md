@@ -1,6 +1,6 @@
 # gs-mapedit: editor spec and build plan
 
-Scope: a map editor for **Golden Sun: The Broken Seal** built on alchemy's source tree. It covers **local maps** (towns, dungeons, interiors) and the **overworld**. The Lost Age shares the local map format, so it comes later at low cost. Its overworld engine is still mostly assembly in alchemy.
+Scope: a map editor for **Golden Sun: The Broken Seal** and **Golden Sun: The Lost Age** built on alchemy's source tree. It covers **local maps** (towns, dungeons, interiors) and the **overworld** of both games. The Lost Age arrived in 0.6.0, once alchemy had all of it as source; how it differs is in `DEVELOPING.md` (Two games).
 
 The editor reads and writes only alchemy's source files: TSV, PNG, and narrow regions of C/asm tables. It never touches a ROM. Detailed evidence, with file:line references, is in `docs/research/` (`rendering.md`, `local-connections.md`, `overworld.md`). This file states the decisions.
 
@@ -96,7 +96,7 @@ The checklist is in `local-connections.md` §6:
 Caveats:
 - The pause-screen map (`picture.png`) is separate art, so it needs repainting by hand after coastline edits.
 - There are no per-language overworld variants in TBS.
-- The Lost Age's overworld differs (2048 chunks, 32×32) and its engine is mostly assembly, so it's out of scope until alchemy matches it.
+- The Lost Age's overworld differs (2048 chunks, 32×32, four graphics sets, town icons in one table); new icons can't be added there yet.
 
 ## Build plan
 

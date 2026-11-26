@@ -2,11 +2,11 @@
 
 **English** · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md)
 
-Make your own version of **Golden Sun: The Broken Seal** without writing code. Repaint towns, hide chests, write new dialogue, add people and doors, reshape the world map, then press **▶ Play** and walk around in your change. When you're happy with it, export a small patch to share.
+Make your own version of **Golden Sun: The Broken Seal** or **Golden Sun: The Lost Age** without writing code. Repaint towns, hide chests, write new dialogue, add people and doors, reshape the world map, then press **▶ Play** and walk around in your change. When you're happy with it, export a small patch to share.
 
 The editor works on [alchemy](https://github.com/PascalPixel/alchemy), a project that rebuilds the game from readable source files. It builds your game from that source on your own computer, so you don't need a ROM to make a mod.
 
-> **Preview: testers wanted.** The editor covers the English edition of The Broken Seal, on macOS and, as an early test, Windows. It has mostly been tested on one Intel Mac, and the Windows version has never run on a real Windows PC, so every report helps, including "it worked": [download it](https://github.com/TRosenvall/GS-Map-Editor/releases), try it, and [tell us how it went](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Keep a backup of any mod you care about.
+> **Preview: testers wanted.** The editor covers the English editions of The Broken Seal and The Lost Age, on macOS and, as an early test, Windows. It has mostly been tested on one Intel Mac, and the Windows version has never run on a real Windows PC, so every report helps, including "it worked": [download it](https://github.com/TRosenvall/GS-Map-Editor/releases), try it, and [tell us how it went](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Keep a backup of any mod you care about.
 
 **Alchemy version:** this editor is tested with alchemy commit [`a87775874b`](https://github.com/PascalPixel/alchemy/commit/a87775874b8209f3bdad62e882e324a1407b7826) (2026-11-26). Setup downloads exactly that commit. Alchemy changes quickly, so a newer copy may not work until the editor catches up. When a new version of the editor is tested with a newer commit, a copy it set up earlier shows **Update game source…** in the top bar: it saves your changes as a backup, moves the copy to that commit with your mod, and builds the game to check it. If anything can't be carried over, the copy is put back exactly as it was.
 
@@ -95,7 +95,7 @@ The editor opens on a checklist the first time. It takes around 15 minutes, most
 2. **The tools for building the game:** already included with the app on a Mac, and put in place by the installer on Windows.
 3. **The game's source:** downloads alchemy into `~/Documents/GSMapEditor/` (on Windows, `GSMapEditor` in your Ubuntu home folder). If you already have a copy, choose **I already have a copy…** and pick its folder.
 4. **Preparing the build:** sets up the game's compilers, once.
-5. **A first build of the game:** builds the game once.
+5. **A first build of the game:** builds both games once. If you set up an earlier version of the editor, this step comes back once, to build The Lost Age.
 
 Then press **Open the editor**. After this, the app opens straight into the editor.
 
@@ -116,6 +116,10 @@ Then press **Open the editor**. After this, the app opens straight into the edit
 | **Middle** | The map. |
 | **Right** | The panel for the tool you're using. |
 | **Bottom line** | Status messages. As you hover, it says what the spot under your cursor does, such as "Chest: Herb" or where an exit leads, and which square it is. Square numbers are the ones Check, doors and chests use. |
+
+### Choosing the game
+
+The menu next to the editor's name says which game you're editing: **The Broken Seal** or **The Lost Age**. Pick the other one and the editor reopens on it, after a few seconds. Each game keeps its own places, mod and Undo history, and ▶ Play and **Export mod…** work on the game that's open. The editor reopens on the game you used last.
 
 Tick **Advanced** in the top bar to show raw numbers and codes and a separate **Build** button. You won't need it for normal editing.
 
@@ -207,6 +211,8 @@ Press **Chest** (K).
 
 The editor handles the rest, including the flag that remembers a chest has been opened or a stone used, so it stays that way when you come back. A place can hold at most **10 chests and Psynergy Stones**. Other search spots don't count toward the 10.
 
+In **The Lost Age**, the Chest tool also shows the items hidden in jars, barrels and the ground, and the summon tablets. A chest can hold a **Mimic** as well. A scene can hold at most **16** of these together. Jars and barrels can't become a stone or a Mimic, and summon tablets can't be changed.
+
 ## Events: people, signs and messages
 
 Press **Events** (E). The panel lists everything that happens in this place, in words: what people say, Mind Read thoughts, signs, step messages, searches and exit areas. People show on the map as themselves; hover over someone to see what they say. Scene scripts are described in plain words (tick **Advanced** for the full description). People who wait off the map until the story brings them in aren't drawn; the panel says how many there are.
@@ -287,7 +293,7 @@ Press **Move people** (P).
 2. Drag them on the map. Hold ⇧ as you let go to snap to the nearest 8 pixels.
 3. Save.
 
-Arrival points are where the party appears on entering a place. Hover over a person to see who they are and what they say. People waiting off the map until the story brings them in sit together, usually in the top-left corner, drawn once with a count such as "×6"; drag one out to place them.
+Arrival points are where the party appears on entering a place. In The Lost Age most of them belong to the place itself rather than a scene, and the panel lists them as the place's own. A few people in The Lost Age stand on one of the place's numbered spots instead of a position of their own; they're drawn there but can't be dragged. Hover over a person to see who they are and what they say. People waiting off the map until the story brings them in sit together, usually in the top-left corner, drawn once with a count such as "×6"; drag one out to place them.
 
 ## Stamp: copy and paste
 
@@ -351,6 +357,7 @@ Choose the world map at the top of the place list. Press **← Places** to go ba
 - When you move a town, **move its arrival points too** keeps you appearing next to it when you leave. It's on by default.
 - Changes save as you paint. **Undo** takes back the last stroke, and **Redo** puts it back.
 - The pause-screen map is a separate picture, so it won't follow your changes, and new icons get no marker on it.
+- **The Lost Age's** world map is bigger and has no alternate versions. Its towns and dungeons can be moved and pointed somewhere else, which moves their pause-screen markers too, but not added or removed yet. Parts of the map the game leaves empty can't be painted.
 
 ## Check: finding problems
 
@@ -358,7 +365,7 @@ Press **Check** to look over every map for problems your changes would cause. Ea
 
 - doors that lead nowhere or to an arrival point that doesn't exist;
 - chests that can't be opened, have nothing defined, fill up again, or share an "opened" flag;
-- more than 10 chests and stones in a place;
+- more than 10 chests and stones in a place (16 per scene in The Lost Age);
 - squares using a block or height the place doesn't have;
 - lines you wrote that the game's font can't draw;
 - places whose files have been damaged;
@@ -402,7 +409,7 @@ The patched game is saved in `~/Documents/GSMapEditor/Patched/`, and you can pre
 
 | What | Where |
 |---|---|
-| Your mod | Inside the game source folder, by default `~/Documents/GSMapEditor/alchemy/` |
+| Your mod | Inside the game source folder, by default `~/Documents/GSMapEditor/alchemy/` (both games' files) |
 | Exported patches | `~/Documents/GSMapEditor/Exports/` |
 | Patched games | `~/Documents/GSMapEditor/Patched/` |
 | Editor settings and your Undo history | `~/Library/Application Support/GS Map Editor/` |
@@ -439,7 +446,8 @@ On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 
 ## What it can't do yet
 
-- **The Lost Age**, and editions other than English.
+- **Editions other than English.**
+- **The Lost Age:** new towns and dungeons on the world map, and dragging people who stand on a place's numbered spots.
 - **Windows or Linux** as a packaged app.
 - **Brand new places:** there's no button for adding one.
 - **Battles and game data:** monsters, items, shops and music can't be edited. You can choose which of the game's groups of enemies appear where, and how often, but not make new groups.
@@ -464,7 +472,7 @@ On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 | "This place shares its art with other places" | Import only works on places with their own art. The message names some you can use. |
 | "That block was retired" | Its art was reused for an imported picture. Pick another block. |
 | "The game has no room for more chests" | The game has run out of free "opened" flags. Remove a chest you've added. |
-| A chest is missing in the game | A place shows only its first 10 chests and stones. Run **Check**. |
+| A chest is missing in the game | A place shows only its first 10 chests and stones (16 in The Lost Age). Run **Check**. |
 | Check says an edit "no longer fits" | The game's source changed under that edit. It's kept but left out of your game. |
 | A place looks different from what you edited | You may be on another **Story stage**, and Play starts a fresh game, which shows the early version. |
 | Setup failed part way | Press **Check again**, then the step's button. The log under the checklist shows what happened. |

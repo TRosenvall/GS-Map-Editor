@@ -71,4 +71,4 @@ The engine layer that exists today stays the foundation. That covers the file fo
 - **Toolchain portability (Windows).** alchemy's build assumes a Unix shell. This may need WSL integration or a native port of its small C tools.
 - **Upstream churn.** alchemy changes daily. Pin a commit, and gate updates on our round-trip and render-all checks plus a test build.
 - **Scope of "meaning".** Some collision codes and event kinds are still unknown even to alchemy. Unknowns stay visible but labelled "unknown (advanced)".
-- **Legal posture:** we never ship ROMs, extracted assets or built games. Players supply nothing (The Broken Seal builds from source), and the app downloads alchemy itself.
+- **Legal posture:** we never ship ROMs, extracted assets or built games. Players supply nothing (both games build from source), and the app downloads alchemy itself.
