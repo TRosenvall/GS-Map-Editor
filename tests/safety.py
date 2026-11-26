@@ -678,10 +678,16 @@ check("names: items, places, sprites and characters read from the checkout",
       names.item_name(1) != "item 1" and names.place(4) != "scene 4" and names.characters
       and not names.sprites[0]["name"].startswith("Sprite "))
 data_dir = os.path.join(os.path.dirname(__file__), "..", "gsmap", "data")
-shipped = "".join(open(os.path.join(data_dir, f), encoding="utf-8").read() for f in sorted(os.listdir(data_dir)))
-game_words = {it["name"] for it in names.items.values() if not it["unused"]}
-game_words |= {p["area_name"] for p in names.places.values() if p.get("area_name")}
-game_words |= set(names.characters)
+shipped = "".join(open(os.path.join(d, f), encoding="utf-8").read()
+                  for d, _, files in sorted(os.walk(data_dir)) for f in sorted(files) if f.endswith(".json"))
+game_words = set()
+for g in layout.games(source):  # both games' words, The Lost Age's too where the checkout has it
+    layout.select(g)
+    gn = names if g == "tbs" else Names(source)
+    game_words |= {it["name"] for it in gn.items.values() if not it["unused"]}
+    game_words |= {p["area_name"] for p in gn.places.values() if p.get("area_name")}
+    game_words |= set(gn.characters)
+layout.select("tbs")
 found = sorted(w for w in game_words if len(w) > 4 and w in shipped)
 check("names: no game names in gsmap/data", not found, found[:5])
 missing = Names(os.path.join(tempfile.gettempdir(), "gsmapedit-no-such-checkout"))

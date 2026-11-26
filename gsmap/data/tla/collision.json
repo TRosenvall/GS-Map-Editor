@@ -1,0 +1,166 @@
+{
+"ranges": [
+{
+"lo": 0,
+"hi": 0,
+"name": "Floor",
+"category": "walk",
+"editor": "brush",
+"color": "#00000000",
+"meaning": "Plain ground you can walk on."
+},
+{
+"lo": 1,
+"hi": 230,
+"name": "Scene trigger (exit/touch/search)",
+"category": "trigger",
+"editor": "trigger",
+"color": "#ffcc00",
+"meaning": "A spot that runs something when stepped on: an exit or a scene event. What it does depends on the place."
+},
+{
+"lo": 231,
+"hi": 231,
+"name": "Cloak spot",
+"category": "move",
+"editor": "brush",
+"color": "#66aaff",
+"meaning": "Walkable; Cloak hides the leader here."
+},
+{
+"lo": 232,
+"hi": 232,
+"name": "Sand spot",
+"category": "move",
+"editor": "brush",
+"color": "#66aaff",
+"meaning": "Sand lets the leader move here as sand."
+},
+{
+"lo": 233,
+"hi": 233,
+"name": "Cyclone spot",
+"category": "move",
+"editor": "brush",
+"color": "#66aaff",
+"meaning": "A spot the Cyclone acts on."
+},
+{
+"lo": 234,
+"hi": 234,
+"name": "Cyclone carry spot",
+"category": "move",
+"editor": "brush",
+"color": "#66aaff",
+"meaning": "The Cyclone carries the leader to this spot."
+},
+{
+"lo": 235,
+"hi": 235,
+"name": "Cyclone lift spot",
+"category": "move",
+"editor": "brush",
+"color": "#66aaff",
+"meaning": "The Cyclone lifts the leader onto this spot."
+},
+{
+"lo": 236,
+"hi": 236,
+"name": "Hover spot",
+"category": "move",
+"editor": "brush",
+"color": "#66aaff",
+"meaning": "Hover holds the leader up over this spot."
+},
+{
+"lo": 237,
+"hi": 241,
+"name": "Unused",
+"category": "unknown",
+"editor": "don't-touch",
+"color": null,
+"meaning": "Nothing in the game reads it, and no map uses it."
+},
+{
+"lo": 242,
+"hi": 242,
+"name": "Empty jar (search spot)",
+"category": "search",
+"editor": "brush",
+"color": "#aa66ff",
+"meaning": "Searching it finds nothing: an empty jar. Usually a wall too, through its height."
+},
+{
+"lo": 243,
+"hi": 243,
+"name": "Empty barrel (search spot)",
+"category": "search",
+"editor": "brush",
+"color": "#aa66ff",
+"meaning": "Searching it finds nothing: an empty barrel. Usually a wall too, through its height."
+},
+{
+"lo": 244,
+"hi": 244,
+"name": "Empty wooden box (search spot)",
+"category": "search",
+"editor": "brush",
+"color": "#aa66ff",
+"meaning": "Searching it finds nothing: an empty box. Usually a wall too, through its height."
+},
+{
+"lo": 245,
+"hi": 245,
+"name": "Empty grave (search spot)",
+"category": "search",
+"editor": "brush",
+"color": "#aa66ff",
+"meaning": "Searching it finds nothing: an empty grave. Usually a wall too, through its height."
+},
+{
+"lo": 246,
+"hi": 246,
+"name": "Empty books (search spot)",
+"category": "search",
+"editor": "brush",
+"color": "#aa66ff",
+"meaning": "Searching it finds nothing: books. Usually a wall too, through its height."
+},
+{
+"lo": 247,
+"hi": 247,
+"name": "Empty well (search spot)",
+"category": "search",
+"editor": "brush",
+"color": "#aa66ff",
+"meaning": "Searching it finds nothing: an empty well. Usually a wall too, through its height."
+},
+{
+"lo": 248,
+"hi": 253,
+"name": "Unused",
+"category": "unknown",
+"editor": "don't-touch",
+"color": null,
+"meaning": "Nothing in the game reads it, and no map uses it."
+},
+{
+"lo": 254,
+"hi": 254,
+"name": "Jump gap (jump forward)",
+"category": "move",
+"editor": "brush",
+"color": "#66ffcc",
+"meaning": "Push against it for a moment and the leader jumps over it, if the far side allows landing."
+},
+{
+"lo": 255,
+"hi": 255,
+"name": "Wall",
+"category": "block",
+"editor": "brush",
+"color": "#ff000080",
+"meaning": "Blocks walking, whatever the height."
+}
+]
+}

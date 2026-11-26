@@ -132,9 +132,15 @@ def from_html():
 
 def from_data():
     """The walkability brushes' names and meanings (gsmap/names.py translates them)."""
-    with open(os.path.join(ROOT, "gsmap", "data", "collision.json"), encoding="utf-8") as f:
-        ranges = json.load(f)["ranges"]
-    return {r[k]: "gsmap/data/collision.json" for r in ranges for k in ("name", "meaning") if r.get(k)}
+    out = {}
+    for rel in ("gsmap/data/collision.json", "gsmap/data/tla/collision.json"):  # each game's
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+            ranges = json.load(f)["ranges"]
+        for r in ranges:
+            for k in ("name", "meaning"):
+                if r.get(k):
+                    out.setdefault(r[k], rel)
+    return out
 
 
 def messages():

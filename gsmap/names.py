@@ -26,7 +26,11 @@ SEARCH_CHEST_CONTROL = 19  # SEARCH(1): control & 0x1ff
 
 
 def _load(name):
-    with open(os.path.join(DATA, name), encoding="utf-8") as f:
+    """A data file: the open game's own (data/tla/...) where it has one."""
+    path = os.path.join(DATA, layout.GAME, name)
+    if layout.GAME == "tbs" or not os.path.exists(path):
+        path = os.path.join(DATA, name)
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
