@@ -592,12 +592,12 @@ with tempfile.TemporaryDirectory() as tmp:
 # ---- the world map's battles: a zone rewritten as it was stays byte for byte
 from gsmap import encounters as enc  # noqa: E402
 with tempfile.TemporaryDirectory() as etmp:
-    for rel in (enc.ZONES, enc.RULES, *enc.RULE_NAMES, enc.SCENE_RULES, enc.FORMATIONS, enc.ENEMY_IDS, layout.FLAG_NAMES, "games/tbs/text/en.po"):
+    for rel in (layout.ENCOUNTER_ZONES, layout.ENCOUNTER_RULES, *layout.ENCOUNTER_RULE_NAMES, layout.SCENE_ENCOUNTER_RULES, layout.FORMATIONS, layout.ENEMY_IDS, layout.FLAG_NAMES, "games/tbs/text/en.po"):
         if not os.path.exists(os.path.join(source, rel)):  # what an older alchemy doesn't have
             continue
         os.makedirs(os.path.dirname(os.path.join(etmp, rel)), exist_ok=True)
         shutil.copy(os.path.join(source, rel), os.path.join(etmp, rel))
-    zones_path = os.path.join(etmp, enc.ZONES)
+    zones_path = os.path.join(etmp, layout.ENCOUNTER_ZONES)
     original = read(zones_path)
     e = enc.Encounters(etmp)
     regions = e.regions()
