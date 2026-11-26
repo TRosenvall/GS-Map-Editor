@@ -29,8 +29,19 @@ from .doors import _scene_files, _source_text, sources_generation
 from .getters import _decide, _matching, _scene_macros, _strip_comments
 from .sceneedit import scene_tables
 
-COPY = re.compile(r"\bMapGrid_(CopyCellAttributes|CopyCellAttributeRect|CopyCells|CopyCellPictureCellsRect|CopyCellTilesCellsRect)(?:Far)?"
-                  r"\(([^;{}]*?)\)\s*;")
+_CALLS = {}  # (prefix, names) -> the pattern finding those calls
+
+
+def _calls(prefix, names):
+    """A pattern for calls of these functions (or their `Far` stand-ins): the
+    name, then the arguments."""
+    key = (prefix, tuple(names))
+    if key not in _CALLS:
+        alternatives = "|".join(sorted(map(re.escape, names), key=len, reverse=True))
+        _CALLS[key] = re.compile(r"\b" + prefix + r"(" + alternatives + r")(?:Far)?\(([^;{}]*?)\)\s*;")
+    return _CALLS[key]
+
+
 # An argument the editor can work out: numbers and the source's named numbers
 # (an enum constant or #define, TREASURY_WALL_CELL_COLUMN since 2026-11-25),
 # with + - * and brackets.
@@ -40,8 +51,9 @@ DEFINITION = re.compile(r"^(?!static\s+inline\b)[A-Za-z_][\w \t\*]*?\b(\w+)\s*(\
 IDENTIFIER = re.compile(r"\b[A-Za-z_]\w*\b")
 INLINE = re.compile(r"^static\s+inline\b[^;{]*?\b(\w+)\s*\([^;{}]*\)\s*\{", re.M)
 ROOM_KINDS = ("events", "placements")
-# Copy the picture as well (CopyCellPictureCellsRect is CopyCellTilesCellsRect since 2026-11-25).
-WHOLE = {"CopyCells", "CopyCellPictureCellsRect", "CopyCellTilesCellsRect"}
+# The calls and what each copies are layout.CELL_COPIES (CopyCellPictureCellsRect
+# is CopyCellTilesCellsRect since 2026-11-25); the ones setting one cell's
+# behavior, layout.CELL_SETS.
 
 
 def _definitions(text):
@@ -111,7 +123,11 @@ def _statement_span(text, pos):
 def room_changes(tbs, overlay, scene_name):
     """[(sourceX, sourceY, width, height, toX, toY, whole)] of the cell copies
     the room's code can make, in the order its source has them (grid cells);
-    whole: the picture is copied too."""
+    whole: True when the picture is copied too, False when only where the
+    party can walk and the height, "picture" when only the picture (The Lost
+    Age). A cell's behavior set outright (The Lost Age's SetCellBehavior
+    calls) is (x, z, 1, 1, x, z, ("set", layer, behavior)), x and z in cells
+    of that layer's window (walk.py places them)."""
     key = ("cell changes", tbs, scene_name, sources_generation(tbs))
     if key in overlay.memo:
         return overlay.memo[key]
@@ -126,16 +142,19 @@ def room_changes(tbs, overlay, scene_name):
     defs = overlay.memo.get(defs_key)
     if defs is None:
         defs = {}
-        for path in _scene_files(tbs, overlay.tables):
+        for path in _scene_files(tbs, overlay):
             defs.update(_definitions(scene_ids(_strip_comments(_source_text(path)))))
         overlay.memo[defs_key] = defs
     roots = []
     for kind in ROOM_KINDS:
         found = scene_tables(tbs, overlay, kind, scene_name)
         roots += found if found is not None else [n for n, t in overlay.tables.items() if t["kind"] == kind]
-    start = overlay.getter_name("initialize")
-    if start:
-        roots.append(start)
+    # The start-up function, and The Lost Age's Scene_PrepareMap, which edits
+    # the map before it shows.
+    for getter in ("initialize", "prepareMap"):
+        start = overlay.getter_name(getter) if getter in overlay.getters else None
+        if start:
+            roots.append(start)
     seen, order, queue = set(), [], [r for r in roots if r in defs]
     seen.update(queue)
     while queue:
@@ -150,12 +169,29 @@ def room_changes(tbs, overlay, scene_name):
     numbers = overlay.memo.get(numbers_key)
     if numbers is None:
         numbers = overlay.memo[numbers_key] = _numbers(tbs, overlay)
+    from . import layout
+    copies, sets = layout.CELL_COPIES, layout.CELL_SETS
+    copy_calls = _calls(layout.CELL_COPY_PREFIX, copies)
+    set_calls = _calls("", sets) if sets else None
+    whole = {"whole": True, "attributes": False, "picture": "picture"}
     changes = []
     for _, body in order:
-        for m in COPY.finditer(body):
+        found = [(m.start(), m, True) for m in copy_calls.finditer(body)]
+        if set_calls:
+            found += [(m.start(), m, False) for m in set_calls.finditer(body)]
+        for _, m, copy in sorted(found, key=lambda f: f[0]):
             args = [_value(a, numbers) for a in _split_arguments(_expand(m.group(2), numbers))]
-            if len(args) == 6 and None not in args:
-                changes.append((*args, m.group(1) in WHOLE))
+            if None in args:
+                continue
+            if copy and len(args) == 6:
+                order_ = layout.CELL_COPY_ORDER.get(m.group(1))
+                if order_:
+                    args = [args[i] for i in order_]
+                changes.append((*args, whole[copies[m.group(1)]]))
+            elif not copy and len(args) == 4:
+                x, z, layer, value = (args[i] for i in sets[m.group(1)])
+                cx, cz = x // 0x100000, z // 0x100000  # 16.16 pixels -> 16-pixel cells
+                changes.append((cx, cz, 1, 1, cx, cz, ("set", layer, value & 0xFF)))
     changes = _through_saves(changes)
     overlay.memo[key] = changes
     return changes
@@ -167,7 +203,7 @@ def _numbers(tbs, overlay):
     import os
     from .doors import _named_numbers
     text = []
-    for path in _scene_files(tbs, overlay.tables):
+    for path in _scene_files(tbs, overlay):
         source = _source_text(path)
         text.append(source)
         for inc in re.findall(r'^#include "([^"]+)"', source, re.M):
@@ -215,8 +251,11 @@ def _split_arguments(text):
 
 def _value(argument, numbers):
     """An argument as a number, or None when it is worked out while playing."""
+    text = " ".join(argument.split())
+    # toFIXED(n): pixels as 16.16, which the set calls take.
+    text = re.sub(r"\btoFIXED\s*\(", "65536*(", text)
     text = re.sub(r"\b[A-Za-z_]\w*\b", lambda m: str(numbers[m.group(0)]) if isinstance(numbers.get(m.group(0)), int) else "?",
-                  " ".join(argument.split()))
+                  text)
     if not ARITHMETIC.fullmatch(text) or not text.strip():
         return None
     try:
@@ -231,11 +270,15 @@ def _through_saves(changes):
     and copy it back later; the walking check reads every source from the
     map as saved, where the spare part is still blank, so restoring would
     otherwise open what it closes."""
-    saved = {(c[4], c[5], c[2], c[3]): c for c in changes}  # destination rect -> the copy filling it
+    # destination rect -> the copy filling it; a cell set outright fills nothing
+    # to copy from, and a picture copy nothing an attribute copy reads.
+    saved = {(c[4], c[5], c[2], c[3]): c for c in changes if not isinstance(c[6], tuple)}
     out = []
     for c in changes:
         sx, sy, w, h, dx, dy, whole = c
-        filler = saved.get((sx, sy, w, h))
+        filler = None if isinstance(whole, tuple) else saved.get((sx, sy, w, h))
+        if filler is not None and whole is False and filler[6] == "picture":
+            filler = None
         if filler is not None and filler is not c:
             sx, sy = filler[0], filler[1]
         out.append((sx, sy, w, h, dx, dy, whole))

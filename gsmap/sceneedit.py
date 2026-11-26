@@ -12,6 +12,7 @@ scenes has in its collision, so nothing else starts reacting to it.
 import os
 import subprocess
 
+from . import layout
 from .i18n import tr
 from .modgen import Overrides
 
@@ -150,7 +151,7 @@ class SceneEditor:
             try:
                 text = shown.stdout.decode("utf-8")
                 v = (gridmod.parse_plane(text) if tables else gridmod.parse(text).plane("collision").cells)[z][x]
-                if v != code and not 1 <= v <= 239:
+                if v != code and v not in layout.EVENT_CODES:
                     return v
             except (ValueError, IndexError, KeyError):
                 pass
@@ -163,6 +164,6 @@ class SceneEditor:
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             if 0 <= z + dz < len(col) and 0 <= x + dx < len(col[0]):
                 v = col[z + dz][x + dx]
-                if v != code and not 1 <= v <= 239:
+                if v != code and v not in layout.EVENT_CODES:
                     counts[v] = counts.get(v, 0) + 1
         return max(counts, key=counts.get) if counts else 0

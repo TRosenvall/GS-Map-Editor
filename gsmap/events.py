@@ -23,14 +23,18 @@ while you stand there, and shows it again once you step off and come back
 
 import re
 
-from .doors import FREE_CODES, DoorEditor, script_docs
+from . import layout
+from .doors import DoorEditor, script_docs
 from .i18n import tr
 from .messages import Messages, compose, tidy
 from .modgen import Overrides, generate
 from .names import read_flag_names
 from .sceneedit import EVENTS_END, FIRST_ACTOR, LAST_PARTY_SPRITE, MAX_ACTOR, actor_numbers
 
-KINDS = {0: "talk", 1: "exit", 2: "touch", 3: "search", 4: "item", 5: "psynergy", 6: "raised", 7: "talk-stopped"}
+KINDS = {0: "talk", 1: "exit", 2: "touch", 3: "search", 4: "item", 5: "psynergy", 6: "raised", 7: "talk-stopped",
+         # The Lost Age: pushing an actor ahead, before and once the leader has pushed.
+         8: "push", 9: "pushed"}
+AT_SCENE_POINT = 0x02  # placement flag (The Lost Age): x is a scene point's number, not a position
 
 
 def search_targets():
@@ -40,11 +44,24 @@ def search_targets():
             tr("a chimney"), tr("a wooden box"), tr("a bed"), tr("a bookcase"), tr("a stone coffin"),
             tr("a fireplace"), tr("the water"), tr("a stone pillar"), tr("a stalactite"), tr("some boards"),
             tr("a fountain"), tr("an oven"), tr("a table"), tr("a stone statue"), tr("a stone tablet"),
-            tr("a shelf"), tr("a wardrobe"), tr("firewood"), tr("some books"), tr("a well")]
+            tr("a shelf"), tr("a wardrobe"), tr("firewood"), tr("some books"), tr("a well"), tr("a pond")]
 
 
 FLAG_SET = 0x1000
-ABILITY_NAMES = 819  # message 819 + ability id is its name (all 34 named abilities, ability_ids.h)
+ABILITY_NAMES = 819  # message 819 + ability id is its name in The Broken Seal (MsgAbilityName)
+
+
+def ability_names(msgs):
+    """The message an ability's name is counted from: MsgAbilityName's."""
+    return next((n for n, e in msgs.entries.items() if e["ctx"] == "MsgAbilityName"), ABILITY_NAMES)
+
+
+def placement_at(p, points):
+    """A placement's position in map pixels: its own, or the scene point it
+    stands on (ACTOR_PLACEMENT_AT_SCENE_POINT), None when that point is unknown."""
+    if p.get("flags", 0) & AT_SCENE_POINT and layout.MAP_POINTS:
+        return points.get(p["x"])
+    return p["x"] >> 16, p["z"] >> 16
 
 
 def flag_label(n, names):
@@ -106,10 +123,13 @@ class EventEditor(DoorEditor):
         when it can't be told. The source names most pairs alike; otherwise it's the
         scene's only people table, or the one sharing the most words of the name.
         A wrong guess would put new people in a stage that never loads them."""
-        want = symbol.replace("Triggers", "ActorPlacements")
-        for _, name, rows in placement_tables:
-            if name == want:
-                return name, rows
+        wants = [symbol.replace("Triggers", "ActorPlacements")]
+        if layout.GAME == "tla":  # gMadra_TriggersOnReturn and gMadra_PlacementsOnReturn
+            wants.append(symbol.replace("Triggers", "Placements"))
+        for want in wants:
+            for _, name, rows in placement_tables:
+                if name == want:
+                    return name, rows
         if len(placement_tables) == 1:
             return placement_tables[0][1], placement_tables[0][2]
 
@@ -122,6 +142,12 @@ class EventEditor(DoorEditor):
                         key=lambda s: s[0], reverse=True)
         if scored and scored[0][0] and (len(scored) == 1 or scored[0][0] > scored[1][0]):
             return scored[0][1], scored[0][2]
+        if layout.GAME == "tla":
+            # A stage the people tables don't name (gMadra_TriggersBeforeRaid) goes with
+            # the plain one whose words are all in its name (gMadra_Placements).
+            within = [sc for sc in scored if sc[0] and words(sc[1]) <= mine]
+            if len(within) == 1:
+                return within[0][1], within[0][2]
         return None, []
 
     # ---- reading ---------------------------------------------------------------------
@@ -143,6 +169,10 @@ class EventEditor(DoorEditor):
         fnames = read_flag_names(self.names.root)
         numbers = actor_numbers(people)
         by_actor = {a: p for a, p in zip(numbers, people)}
+        from .map_entrances import read_points
+        map_info = self.scene_map(scene_id)
+        points = read_points(map_info) if layout.MAP_POINTS and map_info else {}
+        abilities = ability_names(msgs)
         cells = self._window_cells(info)
         out = []
         targets = search_targets()  # in the current language, once per call
@@ -159,8 +189,9 @@ class EventEditor(DoorEditor):
                 p = by_actor.get(r["trigger"])
                 ev["who"] = (self.names.sprite_name(p["sprite"]) if p else None) or (
                     tr("person {n}", n=r["trigger"]) if p is None else tr("sprite {n}", n=p["sprite"]))
-                if p:
-                    ev["at"] = [p["x"] >> 16, p["z"] >> 16]
+                at = placement_at(p, points) if p else None
+                if at:
+                    ev["at"] = list(at)
             else:
                 ev["cells"] = cells.get(r["trigger"] & 0xFF, [])
             v = r["value"]
@@ -189,16 +220,25 @@ class EventEditor(DoorEditor):
                 ev["what"] = self.names.item_name((c >> 8) & 0xFF)
             elif kind == "psynergy":
                 ability = (c >> 8) & 0xFF
-                ev["what"] = msgs.get(ABILITY_NAMES + ability) or tr("Psynergy {n}", n=ability)
+                ev["what"] = msgs.get(abilities + ability) or tr("Psynergy {n}", n=ability)
                 if ev["what"] == "Mind Read" and ev["message"] is not None:
                     ev["does"] = tr("Thinks")
             out.append(ev)
         stock = self._stock_people(o, people_table) if people_table else len(people)
         return {"symbol": symbol, "people_table": people_table,
                 "tables": [n for _, n, _ in tables], "events": out,
-                "people": [{"actor": a, "sprite": p["sprite"], "x": p["x"] >> 16, "z": p["z"] >> 16,
+                "people": [{"actor": a, "sprite": p["sprite"], **self._person_at(p, points),
                             "name": self.names.sprite_name(p["sprite"]), "added": i >= stock}
                            for i, (a, p) in enumerate(zip(numbers, people))]}
+
+    @staticmethod
+    def _person_at(p, points):
+        """x, z in pixels, and the scene point when the person stands on one."""
+        at = placement_at(p, points)
+        out = {"x": at[0] if at else 0, "z": at[1] if at else 0}
+        if p.get("flags", 0) & AT_SCENE_POINT and layout.MAP_POINTS:
+            out["point"] = p["x"]
+        return out
 
     # ---- writing ---------------------------------------------------------------------
 
@@ -297,13 +337,13 @@ class EventEditor(DoorEditor):
         overlays = self._overlays(info)
         ov = Overrides(p.root)
         events_all = self._tables(overlays, ov, "events")
-        if 1 <= here <= 239:
+        if here in layout.EVENT_CODES:
             code = here  # the spot already has a code: add to it (e.g. a sign beside a door's code is rare)
             if any(r["trigger"] == code and r["control"] & 0xF in (2, 3) for _, _, rs in events_all for r in rs):
                 raise ValueError(tr("that spot already has a message or search; change it instead"))
         else:
             taken = self._taken_codes(overlays, events_all)
-            code = next((c for c in FREE_CODES if c not in taken), None)
+            code = next((c for c in layout.FREE_CODES if c not in taken), None)
             if code is None:
                 raise ValueError(tr("This place has no room for more of these."))
         ov, rows = self._table(o, symbol)

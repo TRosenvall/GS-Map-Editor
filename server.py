@@ -24,7 +24,7 @@ from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from gsmap import fsio, host, i18n, layout, playtest, preflight, update
+from gsmap import fsio, host, i18n, layout, map_entrances, playtest, preflight, update
 from gsmap.i18n import N_, tr
 from gsmap.reset import reset_map, reset_world
 from gsmap.doors import script_exit_kinds as script_kinds
@@ -291,6 +291,12 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
         for name, t in o.tables.items():
             if t["kind"] == "entrances" and t["editable"]:
                 nums |= {r["entrance"] for r in o.rows(name) if r["entrance"] >= 0}
+        if layout.MAP_ENTRANCES:  # and the arrival points its scenes' maps keep (The Lost Age)
+            de = DoorEditor(project, scenes(), names)
+            for sc in scenes().scenes:
+                if sc["overlay"] == ovl_id:
+                    info = de.scene_map(sc["id"])
+                    nums |= {e["entrance"] for e in map_entrances.read_entrances(info)} if info else set()
         return sorted(nums)
 
     def world():
@@ -326,6 +332,14 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     "overridden": over is not None,
                     "rows": over["rows"] if over else o.rows(name),
                 })
+            if map_entrances.entrances_path(info):
+                # The map's own arrival points, those the scene's C doesn't list.
+                hidden = DoorEditor(project, scenes(), names).c_entrance_numbers(sc["id"])
+                # Read-only where the map borrows another's (empty_map's): moving one would move them all.
+                own = map_entrances.scene_folder(info) == info.folder
+                tables.append({"symbol": map_entrances.SYMBOL, "kind": "entrances", "editable": own,
+                               "overridden": False, "map_table": True,
+                               "rows": map_entrances.as_table_rows(map_entrances.read_entrances(info), hidden)})
             out.append(dict(sc, getters={k: o.getter_name(k) for k in o.getters}, tables=tables))
         return out
     write_lock = threading.Lock()
@@ -805,6 +819,18 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         cache.drop(lambda k: k[1] in same and k[0] != "atlas")  # tiles are unchanged
                     result["saved"] = [os.path.relpath(s, project.root) for s in result["saved"]]
                     return self.send_json(result)
+                if path == "/api/scene-table" and body.get("symbol") == map_entrances.SYMBOL:
+                    info = project.maps.get(str(body.get("map")))
+                    if info is None or map_entrances.scene_folder(info) != info.folder:
+                        return self.send_json({"error": tr("This place keeps no arrival points of its own.")}, 409)
+                    with writing(N_("a scene table change"), info.number):
+                        try:
+                            map_entrances.save_entrances(info, body["rows"])
+                        except (ValueError, KeyError, TypeError) as e:
+                            fsio.abort()
+                            return self.send_json({"error": str(e)}, 409)
+                        cache.drop(lambda k: k[0] == "walk")  # arrival points may have moved
+                    return self.send_json({"ok": True})
                 if path in ("/api/scene-table", "/api/scene-table/revert"):
                     ovl, sym = int(body["overlay"]), body["symbol"]
                     o = scenes().overlay(ovl)
