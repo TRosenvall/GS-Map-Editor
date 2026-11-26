@@ -30,11 +30,13 @@ jobs:
       - name: First-run setup through that command, from nothing to the editor
         run: python3 tests/setup_flow.py "$RUNNER_TEMP/home" ~/.local/bin/gs-map-editor
 
-      - name: The build matches the retail game
+      - name: The builds match the retail games
         run: |
           game="$RUNNER_TEMP/home/GSMapEditor/alchemy"
-          sha1sum "$game/out/tbs-en/tbs-en.gba"
-          grep -F "$(sha1sum "$game/out/tbs-en/tbs-en.gba" | cut -d' ' -f1)" "$game/rom.sha1"
+          for e in tbs-en tla-en; do
+            sha1sum "$game/out/$e/$e.gba"
+            grep -F "$(sha1sum "$game/out/$e/$e.gba" | cut -d' ' -f1)" "$game/rom.sha1"
+          done
 
       - name: Every map reads and saves back byte for byte
         run: python3 tests/roundtrip.py "$RUNNER_TEMP/home/GSMapEditor/alchemy"

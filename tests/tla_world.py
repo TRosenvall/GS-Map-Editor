@@ -1,0 +1,215 @@
+"""The Lost Age's world map, battles and walking: the world loads, draws and
+saves back byte for byte, edits read back and undo to the same bytes, its
+town icons come from gWorldMapPlaces, every battle region and place rule
+reads, and a walking graph builds for every place. Writes go to throwaway
+copies; the rest is read from the real checkout.
+
+Run: python3 tests/tla_world.py [path/to/built/alchemy]
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from gsmap import layout  # noqa: E402
+
+layout.select("tla")
+from gsmap import walk as walkmod  # noqa: E402
+from gsmap import world as worldmod  # noqa: E402
+from gsmap.encounters import Encounters  # noqa: E402
+from gsmap.project import Project  # noqa: E402
+
+source = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/gs_project/alchemy-port")
+failed = 0
+
+
+def check(what, ok, info=""):
+    global failed
+    print(("ok   " if ok else "FAIL ") + what + (f"  ({info})" if info and not ok else ""))
+    failed += not ok
+
+
+def refused(what, fn):
+    try:
+        fn()
+        check(what, False)
+    except ValueError:
+        check(what, True)
+
+
+def read(root, rel):
+    with open(os.path.join(root, rel), encoding="utf-8") as f:
+        return f.read()
+
+
+def fixture(tmp):
+    """games/tla with the files these tests write copied (the world map, its
+    places table and the zones), everything else linked to the checkout."""
+    real, mine = os.path.join(source, "games/tla"), os.path.join(tmp, "games/tla")
+    os.makedirs(os.path.join(mine, "src/map"))
+    os.makedirs(os.path.join(mine, "src/field"))
+    for name in os.listdir(real):
+        if name != "src":
+            os.symlink(os.path.join(real, name), os.path.join(mine, name))
+    for name in os.listdir(os.path.join(real, "src")):
+        if name not in ("map", "field"):
+            os.symlink(os.path.join(real, "src", name), os.path.join(mine, "src", name))
+    for name in os.listdir(os.path.join(real, "src/map")):
+        src = os.path.join(real, "src/map", name)
+        if name in ("world", "default"):
+            shutil.copytree(src, os.path.join(mine, "src/map", name))
+        else:
+            os.symlink(src, os.path.join(mine, "src/map", name))
+    for name in os.listdir(os.path.join(real, "src/field")):
+        src = os.path.join(real, "src/field", name)
+        if name in ("world_map_places.s", "encounter_zones.c"):
+            shutil.copy(src, os.path.join(mine, "src/field", name))
+        else:
+            os.symlink(src, os.path.join(mine, "src/field", name))
+    os.symlink(os.path.join(source, "out"), os.path.join(tmp, "out"))
+
+
+# ---- the world map ----------------------------------------------------------------
+
+w = worldmod.World(source)
+blocks_text = read(source, layout.WORLD_BLOCKS)
+check("the world is 32 chunks a side, layer 1 at c + 1024", w.chunks == 32 and w.layer1 == 1024 and len(w.rows) == 1024)
+check("blocks.tsv saves back byte for byte", worldmod.format_blocks(w.rows) == blocks_text)
+check("the cells' tiles are 4 per block", len(w.block_tiles) > 10000 and all(len(b) == 4 for b in w.block_tiles))
+check("the walkability bytes are 8 per tile, lower and upper", len(w.attr) == 4096)
+missing = sum(w.word(w.chunk_of(cx, cy), 0, 0) is None for cy in range(32) for cx in range(32))
+check("chunks the game leaves out read as missing", 0 < missing < 1024, missing)
+sets = {w.set_of(word) for _, _, word in w.shown_words()}
+check("every graphics set is used somewhere", sets == {"a", "b", "c", "d"}, sets)
+icons = worldmod.place_icons(source)
+check("town icons are gWorldMapPlaces' rows", len(icons) > 50 and icons[0]["actor"] == 0, len(icons))
+check("their sprites are numbers from enum SpriteId", all(ic["sprite"] > 0 for ic in icons))
+daila = icons[0]
+img = w.render_chunk(daila["x"] // 512, daila["z"] // 512)
+check("the chunk under the first icon draws", len(set(img.getdata())) > 50)
+check("its walkability draws", w.render_walk(daila["x"] // 512, daila["z"] // 512).size == (256, 256))
+check("the region overlay draws",
+      w.render_kind(daila["x"] // 512, daila["z"] // 512, worldmod.region_colours()).getbbox() is not None)
+word = w.cell(daila["x"] // 32, daila["z"] // 32)[0]
+d = w.decode(word)
+check("a cell decodes to block, code, region, landing and beach",
+      set(d) == {"block", "code", "kind", "landing", "beach"} and d["kind"] == worldmod.region_of(word))
+steps = [(gx, gy, (v >> 16) & 0xFF) for gx, gy, v in w.shown_words() if 1 <= (v >> 16) & 0xFF <= 230]
+check("some cells carry step codes 1-230", len(steps) > 0, len(steps))
+m = worldmod.model()
+check("the page is told the world's size and region bits",
+      m["chunks"] == 32 and m["region_mask"] == 0x3F and m["encounter_regions"] == 20 and not m["can_add_icons"])
+
+with tempfile.TemporaryDirectory() as tmp:
+    fixture(tmp)
+    tw = worldmod.World(tmp)
+    gx, gy = daila["x"] // 32 + 3, daila["z"] // 32 + 3
+    before = worldmod.apply_world_edits(tw, [{"gx": gx, "gy": gy, "layer": 0, "block": 1, "kind": 5},
+                                             {"gx": gx, "gy": gy, "layer": 1, "block": 2},
+                                             {"gx": gx + 1, "gy": gy, "layer": 0, "code": 77}])
+    again = worldmod.World(tmp)
+    g0, g1 = again.cell(gx, gy)
+    check("painted ground, overlay and region read back",
+          g0 & 0xFFFF == 1 and worldmod.region_of(g0) == 5 and g1 & 0xFFFF == 2, (g0, g1))
+    check("the cell's landing and beach bits stay", g0 >> 30 == before[0]["word"] >> 30)
+    check("a step code reads back", (again.cell(gx + 1, gy)[0] >> 16) & 0xFF == 77)
+    worldmod.apply_world_edits(again, [dict(b) for b in reversed(before)])
+    check("undoing the words gives the file back byte for byte", read(tmp, layout.WORLD_BLOCKS) == blocks_text)
+    hole = next((cx, cy) for cy in range(32) for cx in range(32) if tw.word(tw.chunk_of(cx, cy), 0, 0) is None)
+    refused("a chunk the game leaves out can't be painted",
+            lambda: worldmod.apply_world_edits(worldmod.World(tmp), [{"gx": hole[0] * 16, "gy": hole[1] * 16, "block": 1}]))
+    refused("a region past 63 is refused",
+            lambda: worldmod.apply_world_edits(worldmod.World(tmp), [{"gx": gx, "gy": gy, "kind": 64}]))
+    refused("a cell past the world's edge is refused",
+            lambda: worldmod.apply_world_edits(worldmod.World(tmp), [{"gx": 512, "gy": 0, "block": 1}]))
+    check("and nothing was written by the refusals", read(tmp, layout.WORLD_BLOCKS) == blocks_text)
+
+    places_text = read(tmp, layout.WORLD_PLACES)
+    worldmod.set_place_position(tmp, 6, icons[6]["x"] + 40, icons[6]["z"] - 8)
+    moved = worldmod.place_icons(tmp)[6]
+    check("moving an icon rewrites its row's x and z", (moved["x"], moved["z"]) == (icons[6]["x"] + 40, icons[6]["z"] - 8))
+    check("and only those", worldmod.place_icons(tmp)[7] == icons[7] and
+          places_text.count("\n") == read(tmp, layout.WORLD_PLACES).count("\n"))
+    worldmod.set_place_position(tmp, 6, icons[6]["x"], icons[6]["z"])
+    check("moving it back gives the file back byte for byte", read(tmp, layout.WORLD_PLACES) == places_text)
+    refused("new icons are refused with a message",
+            lambda: worldmod.add_icon(tw, None, None, None, 100, 100, 1, 1, 0))
+    refused("the game's icons can't be removed", lambda: worldmod.remove_icon(tw, None, None, None, 0))
+
+    # ---- battles ---------------------------------------------------------------------
+    e = Encounters(tmp)
+    zones_text = read(tmp, layout.ENCOUNTER_ZONES)
+    regions = e.regions()
+    check("every world rule's region reads with its zones", regions and all(r["zones"] for r in regions), len(regions))
+    check("the ship's rules are there", any(r["ship"] for r in e.rules))
+    check("rule regions are below 20 (cells read region % 20)", all(0 < r["region"] < 20 for r in e.rules))
+    check("every zone a rule names exists", all(0 <= r["zone"] < len(e.zones) for r in e.rules + e.scene_rules))
+    check("places' rules give a second zone", any(r.get("second") for r in e.scene_rules))
+    scenes = {r["scene"] for r in e.scene_rules}
+    check("every place with rules lists its battles", all(e.scene_battles(sc) for sc in scenes if any(
+        r["zone"] for r in e.scene_rules if r["scene"] == sc)), len(scenes))
+    zone = regions[0]["zones"][0]
+    groups = [{"formation": g["formation"], "weight": g["weight"]} for g in zone["groups"]]
+    check("saving a zone unchanged changes nothing", not e.set_zone(zone["zone"], zone["rate"], groups)
+          and read(tmp, layout.ENCOUNTER_ZONES) == zones_text)
+    e.set_zone(zone["zone"], zone["rate"] + 5, groups[:2])
+    back = Encounters(tmp).zones[zone["zone"]]
+    check("a changed zone reads back", back["rate"] == zone["rate"] + 5 and len(back["formations"]) == 2, back)
+    noless = next(z for z, v in enumerate(e.zones) if v["rate"] == 0 and v["formations"] and z in e.editable_zones()) \
+        if any(v["rate"] == 0 and v["formations"] and z in e.editable_zones() for z, v in enumerate(e.zones)) else None
+    if noless is not None:
+        f = e.zones[noless]
+        e.set_zone(noless, 10, [{"formation": x, "weight": max(1, y)} for x, y in zip(f["formations"], f["weights"])])
+        check("a zone written without .rate takes one", Encounters(tmp).zones[noless]["rate"] == 10)
+
+# ---- walking ------------------------------------------------------------------------
+
+idx = [(i * 7) % 3 for i in range(256)]
+ok = all(walkmod.height_at([10, 1, 2, 3], x, y, None, idx, "tla") == [1, 2, 3][idx[y + (x << 4)]] << 19 and
+         walkmod.height_at([11, 1, 2, 3], x, y, None, idx, "tla") == [1, 2, 3][idx[(y << 4) - x + 15]] << 19
+         for x in range(16) for y in range(16))
+check("kinds 10 and 11 read the sample table transposed (and mirrored)", ok)
+check("kind 14 is a step along x above y 8, sample 2 below",
+      [walkmod.height_at([14, 1, 2, 3], x, y, None, idx, "tla") >> 19 for x, y in ((0, 0), (8, 0), (0, 8), (15, 15))] == [1, 2, 3, 3])
+check("kind 15 is sample 0 above y 8, a step along x below",
+      [walkmod.height_at([15, 1, 2, 3], x, y, None, idx, "tla") >> 19 for x, y in ((0, 0), (8, 0), (0, 8), (15, 15))] == [1, 1, 2, 3])
+check("The Broken Seal's kinds 14 and 15 stay flat",
+      walkmod.height_at([14, 1, 2, 3], 15, 15, None, idx, "tbs") >> 19 == 1)
+
+p = Project(source)
+
+
+def entrances(info):
+    """The arrival points in the place's entrances.tsv, or the one whose scene it borrows."""
+    folder = os.path.dirname(info.path)
+    scene = next((line.split("\t")[1] for line in read(folder, "contents.tsv").splitlines()
+                  if line.startswith("scene\t")), "")
+    if "/" in scene:
+        folder = os.path.join(os.path.dirname(folder), scene.split("/")[0])
+    path = os.path.join(folder, "entrances.tsv")
+    if not os.path.exists(path):
+        return []
+    rows = [line.split("\t") for line in read(folder, "entrances.tsv").splitlines()[1:] if line.strip()]
+    return [{"entrance": int(r[0]), "x": int(r[1]), "z": int(r[2])} for r in rows]
+
+
+t0 = time.time()
+built, broken, reached, kinds = 0, [], 0, set()
+for info in p.maps.values():
+    try:
+        wk = walkmod.Walk(p, info, [], entrances(info))
+        cells = wk.cells()
+        built += 1
+        reached += "good" in cells
+        kinds |= {k for moves in wk.edges.values() for _, k in moves}
+    except Exception as ex:  # noqa: BLE001 (each place reported)
+        broken.append((os.path.basename(info.folder), repr(ex)))
+check(f"a walking graph builds for every place ({built} in {time.time() - t0:.0f}s)", not broken, broken[:3])
+check("most places have somewhere to stand", reached > built * 0.8, f"{reached} of {built}")
+check("hops, climbs and jumps come from the flags", {"hop", "climb", "jump"} <= kinds, kinds)
+
+print("all ok" if not failed else f"{failed} FAILED")
+sys.exit(1 if failed else 0)

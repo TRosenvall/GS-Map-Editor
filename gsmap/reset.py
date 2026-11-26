@@ -225,7 +225,10 @@ def reset_world(project, scenes, names, settings=None):
     root = project.root
     base = _base(root, settings)
     from .encounters import Encounters
-    changed = sum(_restore(root, base, rel) for rel in (layout.WORLD_BLOCKS, layout.first_existing(root, layout.WORLD_CELLS), layout.first_existing(root, layout.WORLD_COLLISION)))
+    files = [layout.WORLD_BLOCKS, layout.first_existing(root, layout.WORLD_CELLS), layout.first_existing(root, layout.WORLD_COLLISION)]
+    if layout.WORLD_PLACES:  # The Lost Age's town icons, moved in the main program's table
+        files.append(layout.WORLD_PLACES)
+    changed = sum(_restore(root, base, rel) for rel in files)
     # Only the world map's zones: places' battles are theirs to reset.
     try:
         changed += _restore_zones(root, base, Encounters(root).world_zones())

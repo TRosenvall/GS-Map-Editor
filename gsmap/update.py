@@ -484,9 +484,9 @@ class Update:
         if self._compilers(ALCHEMY_PIN) != self.old_compilers:
             self.say(tr("The new version has new compilers: building them (several minutes)…"))
             self.bootstrapped = True
-            self._run_cmd(["make", "bootstrap"])
+            self._rebuild_compilers()
         self.say(tr("Building the game with your mod…"))
-        self._run_cmd(["make", "-j4", layout.EDITION])
+        self._run_cmd(["make", "-j4", *layout.editions(root)])
         problems = preflight.check(root)
         if problems:
             raise Stop(str(problems[0]))
@@ -508,8 +508,16 @@ class Update:
         if self.cleared:
             self._clear_build_state()
         if self.bootstrapped:
-            self._run_cmd(["make", "bootstrap"])
-        self._run_cmd(["make", "-j4", layout.EDITION])
+            self._rebuild_compilers()
+        self._run_cmd(["make", "-j4", *layout.editions(root)])
+
+    def _rebuild_compilers(self):
+        """make bootstrap, from scratch: alchemy's compiler rule has no
+        prerequisites, so compilers built from the old source would stay (and
+        The Lost Age needs options newer compilers have)."""
+        for rel in ("tools/out/compilers", "tools/out/compiler-runtime"):
+            shutil.rmtree(os.path.join(self.root, rel), ignore_errors=True)
+        self._run_cmd(["make", "bootstrap"])
 
     def _clear_build_state(self):
         root = self.root

@@ -52,6 +52,29 @@ def _bind(game):
     # What a table's name says it holds (scene overlay symbols), for gsmap.scenes.
     TABLE_WORDS = (("entrances", "Entrances"), ("exits", "Exits"), ("placements", "Placements"),
                    ("events", "Triggers"), ("regions", "Regions"))
+    # Offsets of the getter pointers in the overlay's entry table (struct
+    # SceneEntryPoints, field/scene.h). The editor's kinds keep their own names:
+    # "placements" are the game's actor placements and "events" its triggers.
+    GETTER_OFFSETS = {"initialize": 0x04, "entrances": 0x0C, "exits": 0x14, "placements": 0x1C, "events": 0x24,
+                      "regions": 0x2C}
+    SCENE_KINDS = None                                 # enum SceneType's header, when gScenes names the kind
+    OVERLAY_SCRIPT = None                              # which C each overlay is built from, when the table names can't say
+    # Collision codes a scene's events can answer (doors, signs, chests), and the
+    # ones a new door or spot may take: low codes, then 239 downward, since chests
+    # take 100..239 for their markers from 100 upward.
+    EVENT_CODES = range(1, 240)
+    FREE_CODES = tuple(range(1, 100)) + tuple(range(239, 99, -1))
+    # The calls a room's code changes its cells with (gsmap.scene_cells), by what
+    # they copy: "attributes" (where the party can walk and the height), "whole"
+    # (that and the picture). Arguments: source x, y, width, height, then the
+    # destination x, y, in grid cells.
+    CELL_COPIES = {"CopyCellAttributes": "attributes", "CopyCellAttributeRect": "attributes",
+                   "CopyCells": "whole", "CopyCellPictureCellsRect": "whole", "CopyCellTilesCellsRect": "whole"}
+    CELL_COPY_PREFIX = r"MapGrid_"                     # those calls' names start so (some through a `Far` stand-in)
+    CELL_COPY_ORDER = {}                               # calls whose arguments come in another order
+    CELL_SETS = {}                                     # calls that set one cell's behavior: name -> (x, z, layer, value) argument positions
+    CHARACTERS = 7                                     # the party's characters, named from MsgCharacterName
+    MAP_ENTRANCES = MAP_POINTS = None                  # a map's own arrival points and scene points, where it has them
 
     # Text
     TEXT_EN = f"{GAME_DIR}/text/en.po"
@@ -72,6 +95,18 @@ def _bind(game):
     WORLD_CELLS = (f"{SRC}/map/default/cell_tiles.tsv", f"{SRC}/map/default/cell_pictures.tsv")
     WORLD_COLLISION = (f"{SRC}/map/default/collision.tsv", f"{SRC}/map/default/collision.txt")
     WORLD_GRAPHICS = f"{SRC}/graphics/world_map"
+    # The world's shape (gsmap.world): chunks of 16x16 cells per side, and
+    # where layer 1's chunks start (chunk c's overlay is c + WORLD_LAYER1).
+    WORLD_CHUNKS, WORLD_LAYER1 = 16, 320
+    WORLD_REGION_MASK = 0x7F       # a cell word's bits 24 up: its terrain kind (encounter region)
+    WORLD_STEP_LAST = 239          # step codes 1 to this lead somewhere
+    WORLD_ENCOUNTER_REGIONS = None  # battles read the region as it is
+    WORLD_PLACES = None            # town icons are gWorldMapActorPlacements rows
+    # Graphics sets: (ground tiles, overlay tiles, palette, attributes table or
+    # None for WORLD_COLLISION); a chunk is drawn in set B where it's snowy.
+    WORLD_SETS = {"a": (("tiles_a", "tiles_b"), ("tiles_c", "tiles_d"), "palette_a", None),
+                  "b": (("tiles_f", "tiles_g"), ("tiles_h", "tiles_i"), "palette_b", None)}
+    WORLD_REGION_SETS = None       # TLA: region // 10 -> set
 
     # Art cut at runtime
     ITEM_ICON_LIST = f"{SRC}/graphics/ui/menu_icons/list.tsv"  # since 2026-11-25: a row per picture, `gItemIcons\t<name>` -> <name>.png beside it
@@ -109,11 +144,64 @@ def _bind(game):
         # `map Name, Field_X, Tileset_P, A, B, C, D` form.
         MAP_TABLES = MAP_ROWS = f"{SRC}/field/map_resources.s"
         MAP_TABLES = (MAP_TABLES,)
+        # Scenes: gScenes rows name their kind (enum SceneType) and add
+        # attributes; the entry table (struct SceneEntries, scene_tables.h) adds
+        # Scene_PrepareMap; the tables have no static asserts to check, so the
+        # formats are checked by their members.
+        SCENE_KINDS = f"{INCLUDE}/system/main_routine_state.h"
+        GETTER_OFFSETS = {**GETTER_OFFSETS, "prepareMap": 0x34}
+        SCENE_HEADERS = {f"{INCLUDE}/field/scene_tables.h": [
+            "struct SceneEntries {", "u32 prepareMapVeneer;", "struct SceneEntrance {", "struct ActorPlacement {",
+            "struct Trigger {", "struct SceneRegion {"]}
+        # Most trigger tables are gSceneEvents; the generic names (gSceneExits is
+        # in 108 files) say nothing of which overlay they're in: the overlay's
+        # block in overlay.ld does (`#elif defined(OVERLAY_Daila)`, `SCENE(daila)`).
+        TABLE_WORDS = TABLE_WORDS + (("events", "Events"),)
+        OVERLAY_SCRIPT = f"{SRC}/system/overlay/overlay.ld"
+        # Event cell behaviors are 1 to 230 (CELL_BEHAVIOR_EVENT_LAST, field/map_grid.h);
+        # chests are rows of field/scene_items.s, not cell codes.
+        EVENT_CODES = range(1, 231)
+        FREE_CODES = tuple(range(1, 231))
+        # Copies of pictures alone (CopyCellsTo, CopyCellsLayered, ...) count as
+        # "picture": they change only what shows (field/field_map_grid.c).
+        CELL_COPIES = {"MapGrid_CopyCellAttributes": "attributes", "Map_CopyCellAttributeRect": "attributes",
+                       "MapGrid_CopyCells": "whole", "Map_CopyCellsRect": "whole", "Map_CopyRawCellsRect": "whole",
+                       "MapGrid_CopyCellsLayered": "picture", "MapGrid_CopyCellTilesCellsRect": "picture",
+                       "MapGrid_CopyCellsTo": "picture", "MapGrid_CopyCellTilesIndicesRect": "picture"}
+        # These two take the destination before the size: their arguments in the order above.
+        CELL_COPY_ORDER = {"MapGrid_CopyCellsTo": (0, 1, 4, 5, 2, 3), "MapGrid_CopyCellTilesIndicesRect": (0, 1, 4, 5, 2, 3)}
+        CELL_COPY_PREFIX = ""
+        # (x, z, layer, value) positions; x and z are 16.16 pixels on the layer
+        # (event_commands_field_psynergy.c, field_tile_animation.c).
+        CELL_SETS = {"MapGrid_SetCellBehavior": (0, 1, 2, 3), "FieldMapGrid_SetCellBehavior": (0, 1, 2, 3),
+                     "MapGrid_SetCellBehaviorAt": (1, 2, 0, 3), "Field_SetCellBehaviorAt": (1, 2, 0, 3)}
+        CHARACTERS = 8
+        # Arrival points a scene's C doesn't list come from its map's entrances.tsv
+        # (Field_ApplyEntrance, field/field_sequence_run.c), beside the scene
+        # block contents.tsv names; points.tsv beside it holds the scene points.
+        MAP_ENTRANCES, MAP_POINTS = "entrances.tsv", "points.tsv"
+        # The world map: 32x32 chunks, layer 1 at c + 1024, no alternates. A
+        # cell word is block (0-15), step code (16-23), region (24-29), landing
+        # (30), beach (31). The cells' tiles are default/cells.tsv (16 numbers
+        # a row, 4 per block) and their walkability default/attributes.tsv
+        # (bytes, 16 a row). gWorldMap_GraphicsResources (field/facing.c) picks
+        # a set by region // 10: tiles 1-2 ground, 3-4 overlay, own attributes.
+        WORLD_CELLS = (f"{SRC}/map/default/cells.tsv",)
+        WORLD_COLLISION = (f"{SRC}/map/default/attributes.tsv",)
+        WORLD_CHUNKS, WORLD_LAYER1 = 32, 1024
+        WORLD_REGION_MASK = 0x3F
+        WORLD_STEP_LAST = 230          # CELL_BEHAVIOR_EVENT_LAST
+        WORLD_ENCOUNTER_REGIONS = 20   # battles read region % 20 (field_sequence_encounter.c)
+        # gWorldMapPlaces: row i is the icon raising step trigger 100 + i, and the pause-map marker.
+        WORLD_PLACES = f"{SRC}/field/world_map_places.s"
+        WORLD_SETS = {s: ((f"tiles_{s}1", f"tiles_{s}2"), (f"tiles_{s}3", f"tiles_{s}4"), f"palette_{s}",
+                          None if s == "a" else f"{SRC}/graphics/world_map/attr_{s}.tsv") for s in "abcd"}
+        WORLD_REGION_SETS = {2: "b", 3: "d", 4: "c"}  # tropical, blizzard, snowfield (field_world_map.c)
 
     # Chests (gsmap.chests). The Broken Seal's are cell markers with events;
     # FREE_CHEST_FLAGS is the editor's list of opened flags nothing uses (gsmap/data).
     FREE_CHEST_FLAGS = "flags.json"
-    SCENE_ITEMS = TREASURE_ENUMS = OVERLAY_LD = None
+    SCENE_ITEMS = TREASURE_ENUMS = None
     # The mod (gsmap.modgen): the overlay table's struct and the members the
     # editor's kinds of table are got through, the build's define for the
     # English edition, and the title screen's entrance at power-on.
@@ -131,11 +219,10 @@ def _bind(game):
         SCENE_ITEMS = f"{SRC}/field/scene_items.s"
         TREASURE_ENUMS = (f"{SRC}/field/field_sequence_internal.h", f"{INCLUDE}/field/scene_tables.h",
                           f"{INCLUDE}/game/game.h")
-        OVERLAY_LD = f"{SRC}/system/overlay/overlay.ld"  # each overlay's C files
         FREE_CHEST_FLAGS = "flags_tla.json"
-        # Cell codes a chest can't stand on: events and doors (CELL_BEHAVIOR_EVENT_LAST),
-        # the search spots of jars, barrels, boxes and graves, and walls.
-        EVENT_CODE_LAST, SEARCH_CODES, WALL_CODE = 230, range(242, 248), 255
+        # Cell codes a chest can't stand on besides EVENT_CODES: the search
+        # spots of jars, barrels, boxes and graves, and walls.
+        SEARCH_CODES, WALL_CODE = range(242, 248), 255
         # Its compiler puts Play's volatile const word in .data: kept in the Game Pak too.
         _MOD_LINK = (f'        "*/{MOD}/mod.o"(.text)\n        "*/{MOD}/mod.o"(.rodata)\n'
                      f'        "*/{MOD}/mod.o"(.data)\n')
@@ -161,15 +248,46 @@ def _bind(game):
     SCENE_ENCOUNTER_RULES = f"{SRC}/field/encounter_rules.s"  # gScene_EncounterRules: places' zones
     FORMATIONS = f"{SRC}/battle/formations.c"
     ENEMY_IDS = f"{INCLUDE}/enemy_ids.h"
+    SHIP_ENCOUNTER_RULES = None        # gWorldMap_ShipEncounterRules' array, where the game has one
+    BATTLE_FORESTS = (2, 6)            # BATTLE_ENVIRONMENT_FOREST, _SNOW_FOREST
+    # gScene_EncounterRules' last two numbers: TBS a shift (1: anywhere) and a
+    # zone; TLA ordinary ground's zone and the second zone (MAP_CELL_SECOND_ZONE).
+    SCENE_RULE_TWO_ZONES = False
 
     # Walking (gsmap.walk)
     TERRAIN_TABLES = f"{SRC}/field/terrain_tables.c"
+    # Which sixteen height functions (field_terrain.c / field_tile_animation.c)
+    # and where ledges, climbing spots and gaps are marked: TBS cell behaviors
+    # 252, 253, 254; TLA the flags plane's 0x20, 0x40, 0x80 (MapCellAttribute).
+    TERRAIN_HEIGHTS = game
+    WALK_FLAGS = None
+
+    if game == "tla":
+        # The rules name their regions in an enum inside the rules file, the
+        # environments in field/map_grid.h, a zone in the file or event_commands.h.
+        ENCOUNTER_RULE_NAMES = (ENCOUNTER_RULES, f"{INCLUDE}/field/map_grid.h",
+                                f"{INCLUDE}/field/event_commands.h", f"{INCLUDE}/flags.h")
+        SHIP_ENCOUNTER_RULES = "gWorldMap_ShipEncounterRules"
+        BATTLE_FORESTS = (2, 6, 12)    # and BATTLE_ENVIRONMENT_BLIZZARD_FOREST
+        SCENE_RULE_TWO_ZONES = True
+        WALK_FLAGS = {"ledge": 0x20, "climb": 0x40, "jump": 0x80}
 
     # Build output: the English edition.
     EDITION = f"{game}-en"
     ROM = f"out/{EDITION}/{EDITION}.gba"
     ELF = f"out/{EDITION}/{EDITION}.elf"
     globals().update({k: v for k, v in locals().items() if k != "game"})
+
+
+def games(root):
+    """The games this checkout's source can be edited for: The Lost Age only
+    once its places are tables (alchemy after 2026-11-11)."""
+    return [g for g in GAMES if g == "tbs" or os.path.exists(os.path.join(root, f"games/{g}/src/field/map_resources.s"))]
+
+
+def editions(root):
+    """What a build makes: every editable game's English edition."""
+    return [f"{g}-en" for g in games(root)]
 
 
 def select(game):

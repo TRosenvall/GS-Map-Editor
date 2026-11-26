@@ -1,6 +1,7 @@
-"""The overworld (Golden Sun: The Broken Seal world map). Sources and evidence:
-docs/research/overworld.md.
+"""The overworld (the world map of either game). Sources and evidence:
+docs/research/overworld.md. The game's own sizes and sets are layout.WORLD_*.
 
+The Broken Seal (games/tbs):
   blocks.tsv   320 rows x 512 hex words: 640 chunks of 16x16 cells, laid 32
                chunks wide; chunk c (0-255) sits at world chunk (c%16, c//16),
                layer 1 is chunk c+320, 256-319 are alternates swapped in by code.
@@ -19,11 +20,27 @@ docs/research/overworld.md.
   graphics     set A: tiles a+b (ground) c+d (overlay), palette a;
                set B (snowy north, kind 21): tiles f+g, h+i, palette b.
 
-Coordinates: a cell is 16 BG px (32 world px); the world is 256x256 cells.
+The Lost Age (games/tla):
+  blocks.tsv   1024 rows x 512 decimal words: 32x32 chunks, chunk c at
+               (c%32, c//32), layer 1 at c+1024, no alternates. A chunk the
+               game leaves out is 256 empty fields (ags-graphics' blocks form).
+  cell word    bits 0-15 block, 16-23 step code (1-230), 24-29 region, 30
+               landing, 31 beach (include/field/field.h, struct WorldMapCell).
+  default/cells.tsv          16 tile numbers a row, 4 per block.
+  default/attributes.tsv     the walkability bytes, 16 a row (8 per tile,
+               lower tiles then upper), as TBS's; sets B-D have their own.
+  graphics     four sets (gWorldMap_GraphicsResources, field/facing.c),
+               picked by region // 10: 2 tropical B, 3 blizzard D, 4 snow C,
+               else A. Tiles 1+2 ground, 3+4 overlay, palette_<set>.
+               The game draws the screen in the set where the party stands;
+               the editor draws each cell in its own region's set.
+
+Coordinates: a cell is 16 BG px (32 world px).
 Entrances and placements are in world px (placements 16.16).
 """
 
 import os
+import re
 
 from PIL import Image
 
@@ -33,12 +50,27 @@ from . import table as tablemod
 from .fsio import atomic_write
 from .i18n import tr
 
-CHUNKS, LAYER1 = 640, 320
-WORLD_CHUNKS = 16  # per side
 SNOW_KIND = 21
 SET_B_SWAPS = {10: 0x10A, 11: 0x10B, 12: 0x10C, 26: 0x11A, 27: 0x11B, 28: 0x11C}
-SETS = {"a": ("a", "b", "c", "d", "palette_a"), "b": ("f", "g", "h", "i", "palette_b")}
 WALK_MIN, WALK_MAX = 5, 12
+
+
+def chunks():
+    """World chunks per side, for the game selected."""
+    return layout.WORLD_CHUNKS
+
+
+def cells_across():
+    return layout.WORLD_CHUNKS * 16
+
+
+def ground_rows(world):
+    """blocks.tsv's rows that hold layer 0 (the cells with codes and regions)."""
+    return world.rows[:layout.WORLD_LAYER1 // 32 * 16]
+
+
+def region_of(word):
+    return (word >> 24) & layout.WORLD_REGION_MASK
 
 
 def parse_collision(text):
@@ -46,8 +78,11 @@ def parse_collision(text):
     of 4 nibbles, the first nibble of each pair in its low half. The sheet has
     16 tiles across and 4 lines per row of tiles: collision.tsv a nibble a
     column under a row of column numbers, collision.txt four nibbles a word with
-    a blank line between rows of tiles."""
+    a blank line between rows of tiles. The Lost Age's attributes.tsv is the
+    bytes themselves, 16 a row under a row of names (attr0...)."""
     lines = text.strip("\n").split("\n")
+    if lines[0].startswith("attr0\t"):
+        return [int(v) for line in lines[1:] for v in line.split("\t")]
     if "\t" in lines[0]:  # collision.tsv
         values = [[int(v) for v in line.split("\t")] for line in lines[1:]]
         rows = [[[line[i:i + 4] for i in range(0, len(line), 4)] for line in values[r:r + 4]]
@@ -66,7 +101,8 @@ def parse_collision(text):
 
 class BlockRows(list):
     """blocks.tsv's rows of words, and how the file writes them: decimal under a
-    row of column numbers (since 2026-11-25) or hex."""
+    row of column numbers (since 2026-11-25) or hex. An empty field (a chunk
+    the game leaves out) is None; each row keeps its own length."""
     header = None
 
 
@@ -77,7 +113,7 @@ def parse_blocks(text):
     rows = BlockRows()
     if lines and lines[0].startswith("0\t1\t"):
         rows.header = lines.pop(0)
-        rows.extend([int(t) for t in line.split("\t")] for line in lines)
+        rows.extend([int(t) if t else None for t in line.split("\t")] for line in lines)
     else:
         rows.extend([int(t, 16) for t in line.split("\t")] for line in lines)
     return rows
@@ -85,17 +121,22 @@ def parse_blocks(text):
 
 def format_blocks(rows):
     if getattr(rows, "header", None) is not None:
-        return rows.header + "\n" + "".join("\t".join(str(v) for v in row) + "\n" for row in rows)
+        return rows.header + "\n" + "".join("\t".join("" if v is None else str(v) for v in row) + "\n" for row in rows)
     return "".join("\t".join(format(v, "x") for v in row) + "\n" for row in rows)
 
 
 def _cell_tiles(path):
     """[TL, TR, BL, BR] tile numbers per block, from cell_tiles.tsv (decimal,
-    plain header) or cell_pictures.tsv (a typed table)."""
-    if os.path.basename(path) == "cell_tiles.tsv":
+    plain header), cells.tsv (16 a row: 4 blocks) or cell_pictures.tsv (a
+    typed table)."""
+    name = os.path.basename(path)
+    if name in ("cell_tiles.tsv", "cells.tsv"):
         with open(path, encoding="utf-8") as f:
             lines = f.read().strip("\n").split("\n")[1:]
-        return [[int(v) for v in line.split("\t")[:4]] for line in lines]
+        if name == "cell_tiles.tsv":
+            return [[int(v) for v in line.split("\t")[:4]] for line in lines]
+        flat = [int(v) for line in lines for v in line.split("\t")]
+        return [flat[i:i + 4] for i in range(0, len(flat) - 3, 4)]
     flat = [v for r in tablemod.load(path).rows for v in r]
     return [flat[i:i + 4] for i in range(0, len(flat) - 3, 4)]
 
@@ -107,54 +148,72 @@ class World:
         self.cells_path = os.path.join(root, layout.first_existing(root, layout.WORLD_CELLS))
         self.attr_path = os.path.join(root, layout.first_existing(root, layout.WORLD_COLLISION))
         self.gfx = os.path.join(root, layout.WORLD_GRAPHICS)
+        self.chunks, self.layer1 = layout.WORLD_CHUNKS, layout.WORLD_LAYER1
+        self.sets, self.region_sets = layout.WORLD_SETS, layout.WORLD_REGION_SETS
+        self.mask = layout.WORLD_REGION_MASK
         self.rows = parse_blocks(open(self.blocks_path, encoding="utf-8").read())
         self.block_tiles = _cell_tiles(self.cells_path)
         self.attr = parse_collision(open(self.attr_path, encoding="utf-8").read())  # 0x000-0x7ff lower tiles, 0x800-0xfff upper
+        self._attrs = {"a": self.attr}  # set -> its walkability bytes
         self._tiles = {}
         self._blocks = {}  # (set, layer) -> {block: 16x16 picture}
-        self._nibbles = {}  # "upper"/"lower" -> each tile's 16 walkability values
+        self._nibbles = {}  # (upper, set) -> each tile's 16 walkability values
         self._snowy = {}
 
     # ---- cells -------------------------------------------------------------------
 
-    @staticmethod
-    def chunk_of(cx, cy, snowy=False):
-        slot = cy * WORLD_CHUNKS + cx
+    def chunk_of(self, cx, cy, snowy=False):
+        slot = cy * self.chunks + cx
         return SET_B_SWAPS.get(slot, slot) if snowy else slot
 
     def word(self, chunk, x, y):
-        return self.rows[(chunk // 32) * 16 + y][(chunk % 32) * 16 + x]
+        """A cell's word, or None in a chunk the game leaves out."""
+        row = self.rows[(chunk // 32) * 16 + y]
+        i = (chunk % 32) * 16 + x
+        return row[i] if i < len(row) else None
 
     def set_word(self, chunk, x, y, v):
         self._snowy.clear()
-        self.rows[(chunk // 32) * 16 + y][(chunk % 32) * 16 + x] = v
+        row = self.rows[(chunk // 32) * 16 + y]
+        i = (chunk % 32) * 16 + x
+        if i >= len(row) or row[i] is None:
+            raise ValueError(tr("That part of the world map is empty in the game, so nothing can be painted there."))
+        row[i] = v
 
     def cell(self, gx, gy):
-        """Layer-0 and layer-1 words at world cell (gx, gy), as shown."""
+        """Layer-0 and layer-1 words at world cell (gx, gy), as shown (0 where missing)."""
         c = self.shown_chunk(gx // 16, gy // 16)
-        return self.word(c, gx % 16, gy % 16), self.word(c + LAYER1, gx % 16, gy % 16)
+        return self.word(c, gx % 16, gy % 16) or 0, self.word(c + self.layer1, gx % 16, gy % 16) or 0
 
-    @staticmethod
-    def decode(word):
-        return {"block": word & 0xFFFF, "code": (word >> 16) & 0xFF,
-                "kind": (word >> 24) & 0x7F, "bank": word >> 31}
+    def decode(self, word):
+        if self.region_sets is None:
+            return {"block": word & 0xFFFF, "code": (word >> 16) & 0xFF,
+                    "kind": (word >> 24) & 0x7F, "bank": word >> 31}
+        return {"block": word & 0xFFFF, "code": (word >> 16) & 0xFF, "kind": (word >> 24) & 0x3F,
+                "landing": (word >> 30) & 1, "beach": word >> 31}
 
     def save(self):
         atomic_write(self.blocks_path, format_blocks(self.rows))
 
     # ---- graphics -------------------------------------------------------------------
 
+    def set_of(self, word):
+        """The graphics set a cell's own region picks (The Lost Age), else None."""
+        if self.region_sets is None or word is None:
+            return None
+        return self.region_sets.get(((word >> 24) & self.mask) // 10, "a")
+
     def _tile_images(self, set_name, layer):
         """256 RGBA 8x8 tiles of one bank; layer 1 keeps colour 0 transparent."""
         key = (set_name, layer)
         if key not in self._tiles:
-            names = SETS[set_name]
-            pal = Image.open(os.path.join(self.gfx, names[4] + ".png")).convert("RGB")
+            ground, overlay, palette, _ = self.sets[set_name]
+            pal = Image.open(os.path.join(self.gfx, palette + ".png")).convert("RGB")
             colours = [pal.getpixel((i % 16, i // 16)) for i in range(16 * pal.height)]
             flat = [c for rgb in colours for c in rgb]
             tiles = []
-            for sheet in names[layer * 2: layer * 2 + 2]:
-                src = Image.open(os.path.join(self.gfx, f"tiles_{sheet}.png"))
+            for sheet in (overlay if layer else ground):
+                src = Image.open(os.path.join(self.gfx, f"{sheet}.png"))
                 idx = src.copy()
                 idx.putpalette((flat + [0] * 768)[:768])
                 rgba = idx.convert("RGBA")
@@ -184,7 +243,10 @@ class World:
 
     def is_snowy(self, cx, cy):
         """A chunk is drawn in set B (snowy) when most of its ground cells are
-        kind 21, as the game picks the set from where the party stands."""
+        kind 21, as the game picks the set from where the party stands. The
+        Broken Seal only."""
+        if self.region_sets is not None:
+            return False
         if (cx, cy) not in self._snowy:
             slot = self.chunk_of(cx, cy)
             self._snowy[cx, cy] = sum(1 for y in range(16) for x in range(16)
@@ -199,60 +261,77 @@ class World:
     def render_chunk(self, cx, cy, layers=(0, 1)):
         """256x256 BG px of world chunk (cx, cy), in the set the game shows there."""
         snowy = self.is_snowy(cx, cy)
-        set_name = "b" if snowy else "a"
+        chunk_set = "b" if snowy else "a"
         c = self.chunk_of(cx, cy, snowy)
         img = Image.new("RGBA", (256, 256), (0, 0, 0, 255))
         count = len(self.block_tiles)
         for layer in layers:
-            base = c + LAYER1 * layer
+            base = c + self.layer1 * layer
             for y in range(16):
                 for x in range(16):
-                    b = self.word(base, x, y) & 0xFFFF
+                    w = self.word(base, x, y)
+                    if w is None:
+                        continue
+                    b = w & 0xFFFF
                     if b < count:
+                        set_name = self.set_of(self.word(c, x, y)) or chunk_set
                         img.alpha_composite(self.block_image(b, layer, set_name), (x * 16, y * 16))
         return img
 
     def shown_words(self):
         """(gx, gy, layer-0 word) for every world cell as shown, chunk by chunk:
-        cell() for all 65,536 cells, without working out each one's chunk anew."""
-        for cy in range(WORLD_CHUNKS):
-            for cx in range(WORLD_CHUNKS):
+        cell() for all of them, without working out each one's chunk anew.
+        Chunks the game leaves out have none."""
+        for cy in range(self.chunks):
+            for cx in range(self.chunks):
                 c = self.shown_chunk(cx, cy)
                 r0, c0 = (c // 32) * 16, (c % 32) * 16
                 for y in range(16):
                     row = self.rows[r0 + y]
                     gy = cy * 16 + y
-                    for x in range(16):
-                        yield cx * 16 + x, gy, row[c0 + x]
+                    for x in range(min(16, len(row) - c0)):
+                        w = row[c0 + x]
+                        if w is not None:
+                            yield cx * 16 + x, gy, w
 
     # ---- walkability and regions -------------------------------------------------------
 
-    def _nibble(self, upper, tile, px, py):
+    def _set_attr(self, set_name):
+        if set_name not in self._attrs:
+            rel = self.sets[set_name][3]
+            with open(os.path.join(self.root, rel), encoding="utf-8") as f:
+                self._attrs[set_name] = parse_collision(f.read())
+        return self._attrs[set_name]
+
+    def _nibble(self, upper, tile, px, py, set_name="a"):
         """Walkability value of 2x2-px unit (px, py) (0..3) of a tile."""
-        byte = self.attr[(0x800 if upper else 0) + tile * 8 + py * 2 + px // 2]
+        byte = self._set_attr(set_name)[(0x800 if upper else 0) + tile * 8 + py * 2 + px // 2]
         return (byte >> 4) if px & 1 else (byte & 0xF)
 
-    def _tile_nibbles(self, upper):
+    def _tile_nibbles(self, upper, set_name="a"):
         """Each tile's 16 walkability values (row by row, as _nibble reads them),
-        worked out once per layer."""
-        key = "upper" if upper else "lower"
+        worked out once per layer and set."""
+        key = (upper, set_name)
         if key not in self._nibbles:
-            tiles = (len(self.attr) // 2) // 8
-            self._nibbles[key] = [[self._nibble(upper, t, px, py) for py in range(4) for px in range(4)]
+            tiles = (len(self._set_attr(set_name)) // 2) // 8
+            self._nibbles[key] = [[self._nibble(upper, t, px, py, set_name) for py in range(4) for px in range(4)]
                                   for t in range(tiles)]
         return self._nibbles[key]
 
     def walk_grid(self, cx, cy):
-        """64x64 walkability values (one per 4x4 world px) for chunk (cx, cy), set A.
-        Overlay wins, then ground, else 7."""
+        """64x64 walkability values (one per 4x4 world px) for chunk (cx, cy), set A
+        (The Lost Age: each cell's own set). Overlay wins, then ground, else 7."""
         c = self.chunk_of(cx, cy)
         out = [[7] * 128 for _ in range(128)]
-        upper, lower = self._tile_nibbles(True), self._tile_nibbles(False)
         count = len(self.block_tiles)
         for y in range(16):
             for x in range(16):
-                lb = self.word(c, x, y) & 0xFFFF
-                hb = self.word(c + LAYER1, x, y) & 0xFFFF
+                w0, w1 = self.word(c, x, y), self.word(c + self.layer1, x, y)
+                if w0 is None:
+                    continue
+                s = self.set_of(w0) or "a"
+                upper, lower = self._tile_nibbles(True, s), self._tile_nibbles(False, s)
+                lb, hb = w0 & 0xFFFF, (w1 or 0) & 0xFFFF
                 lo = self.block_tiles[lb] if lb < count else [0] * 4
                 hi = self.block_tiles[hb] if hb < count else [0] * 4
                 for k in range(4):
@@ -277,14 +356,37 @@ class World:
         """256x256 overlay: each cell tinted by its terrain kind (encounter region)."""
         c = self.chunk_of(cx, cy)
         small = Image.new("RGBA", (16, 16))
-        small.putdata([colours.get((self.word(c, x, y) >> 24) & 0x7F, (0, 0, 0, 0))
+        small.putdata([colours.get(((self.word(c, x, y) or 0) >> 24) & self.mask, (0, 0, 0, 0))
                        for y in range(16) for x in range(16)])
         return small.resize((256, 256), Image.NEAREST)
 
     def chunk_cells(self, cx, cy):
-        """[[ground word, overlay word]] for the 16x16 cells of a world chunk, as shown."""
+        """[[ground word, overlay word]] for the 16x16 cells of a world chunk, as
+        shown (null in a chunk the game leaves out)."""
         c = self.shown_chunk(cx, cy)
-        return [[[self.word(c, x, y), self.word(c + LAYER1, x, y)] for x in range(16)] for y in range(16)]
+        return [[[self.word(c, x, y), self.word(c + self.layer1, x, y)] for x in range(16)] for y in range(16)]
+
+
+def region_colours():
+    """{region: RGBA} tints for The Lost Age's 64 regions: one hue per
+    encounter region (region % 20), lighter for each group of 20 after."""
+    import colorsys
+    out = {}
+    for k in range(1, layout.WORLD_REGION_MASK + 1):
+        base, group = k % 20, k // 20
+        r, g, b = colorsys.hls_to_rgb((base * 0.381966) % 1.0, 0.5 + 0.12 * group, 0.85)
+        out[k] = (int(r * 255), int(g * 255), int(b * 255), 100)
+    return out
+
+
+def model():
+    """What the world map page needs to know about this game's world."""
+    m = {"chunks": layout.WORLD_CHUNKS, "region_mask": layout.WORLD_REGION_MASK,
+         "step_last": layout.WORLD_STEP_LAST, "encounter_regions": layout.WORLD_ENCOUNTER_REGIONS,
+         "can_add_icons": layout.WORLD_PLACES is None}
+    if layout.WORLD_REGION_SETS is not None:
+        m["colours"] = {k: "rgb({},{},{})".format(*c[:3]) for k, c in region_colours().items()}
+    return m
 
 
 # ---- the world map scene: town icons, step codes, arrival points -----------------------
@@ -293,49 +395,133 @@ WORLD_SCENE = 2
 ICON_TRIGGER = 100  # touching actor N raises trigger 100 + N
 
 
+# The Lost Age's town icons: gWorldMapPlaces (layout.WORLD_PLACES), a `place`
+# row each, in the main program rather than the world map's overlay.
+PLACE_ROW = re.compile(r"^(\s*place\s+)([^\n@]*?)(\s*(?:@[^\n]*)?)$", re.M)
+PLACE_FIELDS = ("number", "marker", "map_marker", "sprite", "x", "z", "facing", "shown_flag",
+                "visit", "visit_entrance", "to", "to_entrance")
+
+
+def _places_text(root):
+    with open(os.path.join(root, layout.WORLD_PLACES), encoding="utf-8") as f:
+        return f.read()
+
+
+def read_places(root):
+    """gWorldMapPlaces' rows, in order: {field: text} with x and z as numbers,
+    and `span`, where the row's arguments sit in the file."""
+    text = _places_text(root)
+    start = text.find("gWorldMapPlaces:")
+    if start < 0:
+        raise ValueError(tr("Can't find {name} in the game source.", name="gWorldMapPlaces"))
+    out = []
+    for m in PLACE_ROW.finditer(text, start):
+        args = [a.strip() for a in m.group(2).split(",")]
+        if len(args) != len(PLACE_FIELDS):
+            continue
+        row = dict(zip(PLACE_FIELDS, args))
+        row["x"], row["z"] = int(row["x"], 0), int(row["z"], 0)
+        row["span"] = m.span(2)
+        out.append(row)
+    return out
+
+
+def _sprite_numbers(root):
+    from .scenes import enum_values
+    try:
+        with open(os.path.join(root, layout.SPRITE_NAMES), encoding="utf-8") as f:
+            return enum_values(f.read(), "SpriteId")
+    except OSError:
+        return {}
+
+
+def place_icons(root):
+    """The icons as world_places gives them, without where they lead: row i is
+    actor i, touching it raises trigger 100 + i (WorldMap_UpdatePlacedActors).
+    Its markers are the pause map's (map_marker, 0 none) and the world map's."""
+    sprites = _sprite_numbers(root)
+    out = []
+    for i, r in enumerate(read_places(root)):
+        sprite = sprites.get(r["sprite"])
+        if sprite is None:
+            try:
+                sprite = int(r["sprite"], 0)
+            except ValueError:
+                sprite = -1
+        out.append({"actor": i, "row": i, "sprite": sprite, "x": r["x"], "z": r["z"], "added": False,
+                    "marker": int(r["marker"], 0), "map_marker": int(r["map_marker"], 0),
+                    "place": int(r["number"], 0), "visit": r["visit"]})
+    return out
+
+
+def set_place_position(root, row, x, z):
+    """Move gWorldMapPlaces' row to world px (x, z), the rest of the file as it was."""
+    rows = read_places(root)
+    text = _places_text(root)
+    a, b = rows[row]["span"]
+    args = [p.strip() for p in text[a:b].split(",")]
+    args[4], args[5] = str(int(x)), str(int(z))
+    atomic_write(os.path.join(root, layout.WORLD_PLACES), text[:a] + ", ".join(args) + text[b:])
+
+
 def world_places(world, project, scenes, names, stock=False):
     """Icons (placements) and step-code cells with where they lead, and the
     arrival points, from the world map scene's tables as the mod sees them
-    (with stock, as the original game has them)."""
+    (with stock, as the original game has them). In The Lost Age the icons
+    are gWorldMapPlaces' rows; where everything leads still comes from the
+    world map's overlay, and is left unknown (lead None, `leads` False) while
+    the editor can't read that overlay."""
     from .doors import DoorEditor
-    de = DoorEditor(project, scenes, names, stock=stock)
-    sc = next(s for s in scenes.scenes if s["id"] == WORLD_SCENE)
-    o = scenes.overlay(sc["overlay"])
-    ov = de._read_overrides()
-    events = de._tables([o], ov, "events")
-    exits = de._tables([o], ov, "exits")
+    lead = None
+    try:
+        de = DoorEditor(project, scenes, names, stock=stock)
+        sc = next(s for s in scenes.scenes if s["id"] == WORLD_SCENE)
+        o = scenes.overlay(sc["overlay"])
+        ov = de._read_overrides()
+        events = de._tables([o], ov, "events")
+        exits = de._tables([o], ov, "exits")
 
-    def lead(trigger):
-        kind, scripted = de._exit_kind(events, trigger)
-        if kind is None:
-            return None
-        ex = de._destination(exits, WORLD_SCENE, kind)
-        if ex is None:
-            return {"kind": kind, "scene": None, "entrance": None, "label": None, "scripted": scripted}
-        return {"kind": kind, "scene": ex["scene"], "entrance": ex["entrance"],
-                "label": names.scene_label(ex["scene"]), "scripted": scripted}
+        def lead(trigger):
+            kind, scripted = de._exit_kind(events, trigger)
+            if kind is None:
+                return None
+            ex = de._destination(exits, WORLD_SCENE, kind)
+            if ex is None:
+                return {"kind": kind, "scene": None, "entrance": None, "label": None, "scripted": scripted}
+            return {"kind": kind, "scene": ex["scene"], "entrance": ex["entrance"],
+                    "label": names.scene_label(ex["scene"]), "scripted": scripted}
+    except Exception:
+        if layout.WORLD_PLACES is None:
+            raise
+        lead = None
 
-    icons = []
-    rows = de._tables([o], ov, "placements")
-    main = next((r for _, name, r in rows if name == layout.WORLD_PLACEMENTS), [])
-    stock = stock_icons(scenes)
-    for i, (actor, r) in enumerate(zip(actor_numbers(main), main)):
-        icons.append({"actor": actor, "row": i, "sprite": r["sprite"], "x": r["x"] >> 16, "z": r["z"] >> 16,
-                      "lead": lead(ICON_TRIGGER + actor), "added": i >= stock})
+    if layout.WORLD_PLACES is not None:
+        icons = place_icons(project.root)
+        for ic in icons:
+            ic["lead"] = lead(ICON_TRIGGER + ic["actor"]) if lead else None
+    else:
+        icons = []
+        rows = de._tables([o], ov, "placements")
+        main = next((r for _, name, r in rows if name == layout.WORLD_PLACEMENTS), [])
+        stock = stock_icons(scenes)
+        for i, (actor, r) in enumerate(zip(actor_numbers(main), main)):
+            icons.append({"actor": actor, "row": i, "sprite": r["sprite"], "x": r["x"] >> 16, "z": r["z"] >> 16,
+                          "lead": lead(ICON_TRIGGER + actor), "added": i >= stock})
     steps, leads = [], {}
     for gx, gy, w in world.shown_words():
         code = (w >> 16) & 0xFF
-        if 1 <= code <= 239:
+        if 1 <= code <= layout.WORLD_STEP_LAST:
             if code not in leads:
-                leads[code] = lead(code)
+                leads[code] = lead(code) if lead else None
             steps.append({"gx": gx, "gy": gy, "code": code, "lead": leads[code]})
     steps.sort(key=lambda st: (st["gy"], st["gx"]))  # the order the cell-by-cell scan gave
     arrivals = []
-    for _, _, rs in de._tables([o], ov, "entrances", need=False):
-        for r in rs:
-            if r["entrance"] >= 0 and all(a["entrance"] != r["entrance"] for a in arrivals):
-                arrivals.append({"entrance": r["entrance"], "x": r["x"], "z": r["z"]})
-    return {"icons": icons, "steps": steps, "arrivals": arrivals}
+    if lead:
+        for _, _, rs in de._tables([o], ov, "entrances", need=False):
+            for r in rs:
+                if r["entrance"] >= 0 and all(a["entrance"] != r["entrance"] for a in arrivals):
+                    arrivals.append({"entrance": r["entrance"], "x": r["x"], "z": r["z"]})
+    return {"icons": icons, "steps": steps, "arrivals": arrivals, "leads": lead is not None}
 
 
 def region_names(world, places, names):
@@ -344,18 +530,18 @@ def region_names(world, places, names):
     near = {}
     for ic in places["icons"]:
         if ic["lead"] and ic["lead"]["scene"] is not None and ic["x"]:
-            kind = (world.cell(ic["x"] // 32, ic["z"] // 32)[0] >> 24) & 0x7F
+            kind = region_of(world.cell(ic["x"] // 32, ic["z"] // 32)[0])
             area = (names.places.get(ic["lead"]["scene"]) or {}).get("area_name") or ic["lead"]["label"]
             near.setdefault(kind, [])
             if area not in near[kind]:
                 near[kind].append(area)
     out = {}
-    for kind in sorted({(w >> 24) & 0x7F for row in world.rows[:160] for w in row}):
+    for kind in sorted({region_of(w) for row in ground_rows(world) for w in row if w is not None}):
         if kind == 0:
             out[0] = tr("No encounters")
             continue
         towns = near.get(kind, [])
-        base = tr("Snowfield") if kind == SNOW_KIND else tr("Region {n}", n=kind)
+        base = tr("Snowfield") if kind == SNOW_KIND and layout.WORLD_REGION_SETS is None else tr("Region {n}", n=kind)
         out[kind] = (tr("{region} ({places})", region=base,
                         places=", ".join(towns[:3]) + ("…" if len(towns) > 3 else "")) if towns else base)
     return out
@@ -367,10 +553,13 @@ def apply_world_edits(world, edits):
     before = []
     for e in edits:
         gx, gy, layer = int(e["gx"]), int(e["gy"]), int(e.get("layer", 0))
-        if not (0 <= gx < 256 and 0 <= gy < 256 and layer in (0, 1)):
+        n = cells_across()
+        if not (0 <= gx < n and 0 <= gy < n and layer in (0, 1)):
             raise ValueError(tr("cell {x},{y} is outside the world", x=gx, y=gy))
-        c = world.shown_chunk(gx // 16, gy // 16) + LAYER1 * layer
+        c = world.shown_chunk(gx // 16, gy // 16) + world.layer1 * layer
         w = world.word(c, gx % 16, gy % 16)
+        if w is None:
+            raise ValueError(tr("That part of the world map is empty in the game, so nothing can be painted there."))
         before.append({"gx": gx, "gy": gy, "layer": layer, "word": w})
         if "word" in e:
             w = int(e["word"]) & 0xFFFFFFFF
@@ -383,9 +572,10 @@ def apply_world_edits(world, edits):
             w = (w & ~0xFFFF) | b
         if layer == 0 and "kind" in e:
             k = int(e["kind"])
-            if not 0 <= k <= 0x7F:
+            mask = layout.WORLD_REGION_MASK
+            if not 0 <= k <= mask:
                 raise ValueError("bad region")
-            w = (w & ~(0x7F << 24)) | (k << 24)
+            w = (w & ~(mask << 24)) | (k << 24)
         if layer == 0 and "code" in e:
             k = int(e["code"])
             if not 0 <= k <= 0xFF:
@@ -410,9 +600,12 @@ def move_icon(project, scenes, names, actor, x, z, move_arrivals=True):
     table that has it at the same spot. With move_arrivals, the arrival
     points the town's exits use (where the party appears on leaving it) move
     by the same amount, so leaving still puts you beside the icon."""
-    from .connections import Connections
     from .doors import DoorEditor
     from .modgen import Overrides, generate
+    if not (0 <= x < cells_across() * 32 and 0 <= z < cells_across() * 32):
+        raise ValueError(tr("that spot is outside the world"))
+    if layout.WORLD_PLACES is not None:
+        return _move_place(project, scenes, names, actor, x, z, move_arrivals)
     de = DoorEditor(project, scenes, names)
     sc = next(s for s in scenes.scenes if s["id"] == WORLD_SCENE)
     o = scenes.overlay(sc["overlay"])
@@ -423,8 +616,6 @@ def move_icon(project, scenes, names, actor, x, z, move_arrivals=True):
     if actor not in numbers:
         raise ValueError(f"no icon {actor}")
     row = numbers.index(actor)
-    if not (0 <= x < 8192 and 0 <= z < 8192):
-        raise ValueError(tr("that spot is outside the world"))
     old = main[row]
     ox, oz, sprite = old["x"] >> 16, old["z"] >> 16, old["sprite"]
     dx, dz = x - ox, z - oz
@@ -436,8 +627,57 @@ def move_icon(project, scenes, names, actor, x, z, move_arrivals=True):
                 r["x"], r["z"] = x << 16, z << 16
                 if t not in changed:
                     changed.append(t)
+    moved = _move_arrivals(project, scenes, names, de, o, ov, actor, dx, dz, changed) if move_arrivals else []
+    for oo, name, rows in changed:
+        if rows == oo.rows(name):
+            ov.remove(oo.id, name)
+        else:
+            ov.set(oo.id, name, oo.tables[name]["kind"], rows)
+    ov.save()
+    generate(project.root, scenes, ov)
+    return {"actor": actor, "x": x, "z": z, "arrivals_moved": sorted(moved)}
+
+
+def _move_place(project, scenes, names, actor, x, z, move_arrivals):
+    """move_icon for The Lost Age: the icon's gWorldMapPlaces row (which the
+    pause map's marker reads too), then the arrival points as move_icon moves
+    them, when the editor can read the world map's overlay."""
+    from .doors import DoorEditor
+    from .modgen import Overrides, generate
+    rows = read_places(project.root)
+    if not 0 <= actor < len(rows):
+        raise ValueError(f"no icon {actor}")
+    dx, dz = x - rows[actor]["x"], z - rows[actor]["z"]
+    set_place_position(project.root, actor, x, z)
     moved = []
     if move_arrivals and (dx or dz):
+        try:
+            de = DoorEditor(project, scenes, names)
+            sc = next(s for s in scenes.scenes if s["id"] == WORLD_SCENE)
+            o = scenes.overlay(sc["overlay"])
+        except Exception:
+            o = None  # the overlay can't be read yet: the icon alone moves
+        if o is not None:
+            ov = Overrides(project.root)
+            changed = []
+            moved = _move_arrivals(project, scenes, names, de, o, ov, actor, dx, dz, changed)
+            for oo, name, rs in changed:
+                if rs == oo.rows(name):
+                    ov.remove(oo.id, name)
+                else:
+                    ov.set(oo.id, name, oo.tables[name]["kind"], rs)
+            ov.save()
+            generate(project.root, scenes, ov)
+    return {"actor": actor, "x": x, "z": z, "arrivals_moved": sorted(moved)}
+
+
+def _move_arrivals(project, scenes, names, de, o, ov, actor, dx, dz, changed):
+    """Move by (dx, dz) the world map's arrival points that the exits of the
+    place icon `actor` leads to use (and its area's other parts), adding the
+    tables changed to `changed`. The entrances moved."""
+    from .connections import Connections
+    moved = []
+    if dx or dz:
         lead = None
         events = de._tables([o], ov, "events")
         kind, _ = de._exit_kind(events, ICON_TRIGGER + actor)
@@ -459,14 +699,7 @@ def move_icon(project, scenes, names, actor, x, z, move_arrivals=True):
                             moved.append(r["entrance"])
                         if t not in changed:
                             changed.append(t)
-    for oo, name, rows in changed:
-        if rows == oo.rows(name):
-            ov.remove(oo.id, name)
-        else:
-            ov.set(oo.id, name, oo.tables[name]["kind"], rows)
-    ov.save()
-    generate(project.root, scenes, ov)
-    return {"actor": actor, "x": x, "z": z, "arrivals_moved": sorted(moved)}
+    return moved
 
 
 # ---- step spots: world cells whose code leads somewhere ---------------------------------
@@ -516,7 +749,7 @@ def add_step(world, project, scenes, names, gx, gy, target_scene, target_entranc
     from .sceneedit import EVENTS_END
     de, o, ov = _step_tables(project, scenes, names)
     de._check_target(target_scene, target_entrance)
-    if not (0 <= gx < 256 and 0 <= gy < 256):
+    if not (0 <= gx < cells_across() and 0 <= gy < cells_across()):
         raise ValueError(tr("cell {x},{y} is outside the world", x=gx, y=gy))
     if (world.cell(gx, gy)[0] >> 16) & 0xFF:
         raise ValueError(tr("Something already happens on that square. Pick another, or change that spot."))
@@ -525,7 +758,7 @@ def add_step(world, project, scenes, names, gx, gy, target_scene, target_entranc
     # Codes from 100 up are the town icons' triggers (100 + actor), so a new
     # spot takes a low code no event and no cell uses yet.
     taken = {r["trigger"] for _, _, rs in events for r in rs}
-    taken |= {(w >> 16) & 0xFF for row in world.rows[:LAYER1 // 2] for w in row}
+    taken |= {(w >> 16) & 0xFF for row in ground_rows(world) for w in row if w is not None}
     code = next((c for c in range(1, ICON_TRIGGER) if c not in taken), None)
     used = _used_kinds(de, o, events, exits)
     kind = next((k for k in range(0xFE, 0, -1) if k not in used), None)
@@ -547,7 +780,7 @@ def remove_step(world, project, scenes, names, gx, gy):
     from .events import EventEditor
     from .sceneedit import EVENTS_END
     de, o, ov = _step_tables(project, scenes, names)
-    if not (0 <= gx < 256 and 0 <= gy < 256):
+    if not (0 <= gx < cells_across() and 0 <= gy < cells_across()):
         raise ValueError(tr("cell {x},{y} is outside the world", x=gx, y=gy))
     code = (world.cell(gx, gy)[0] >> 16) & 0xFF
     if not code:
@@ -607,6 +840,8 @@ def icon_sprites(project, scenes, names):
     """The sprites the game's own town icons use, with their names, commonest first."""
     from collections import Counter
     from .doors import DoorEditor
+    if layout.WORLD_PLACES is not None:
+        return []  # new icons are The Broken Seal's only (add_icon)
     de = DoorEditor(project, scenes, names)
     sc = next(s for s in scenes.scenes if s["id"] == WORLD_SCENE)
     o = scenes.overlay(sc["overlay"])
@@ -620,6 +855,12 @@ def add_icon(world, project, scenes, names, x, z, sprite, target_scene, target_e
     every other icon, so none renumbers; its trigger is 100 + its actor."""
     from .doors import EVENT_EXIT
     from .sceneedit import EVENTS_END, FIRST_ACTOR, MAX_ACTOR
+    if layout.WORLD_PLACES is not None:
+        # An icon there is a gWorldMapPlaces row with a slot in the game's
+        # fixed-size actor list and a pause-map flag of its own, and its
+        # trigger is an exit row in the overlay's table: too much to add safely.
+        raise ValueError(tr("New town icons can't be added in this game yet. You can move an icon, "
+                            "or make a step spot instead."))
     de, o, ov = _step_tables(project, scenes, names)
     de._check_target(target_scene, target_entrance)
     if not (0 <= x < 8192 and 0 <= z < 8192):
@@ -638,7 +879,7 @@ def add_icon(world, project, scenes, names, x, z, sprite, target_scene, target_e
     events = de._tables([o], ov, "events")
     exits = de._tables([o], ov, "exits")
     if any(r["trigger"] == trigger for _, _, rs in events for r in rs if r["control"] != EVENTS_END) or \
-            any((w >> 16) & 0xFF == trigger for row in world.rows[:LAYER1 // 2] for w in row):
+            any((w >> 16) & 0xFF == trigger for row in ground_rows(world) for w in row if w is not None):
         raise ValueError(tr("The world map has no room for another icon."))
     used = _used_kinds(de, o, events, exits)
     kind = next((k for k in range(0xFE, 0, -1) if k not in used), None)
@@ -656,6 +897,8 @@ def add_icon(world, project, scenes, names, x, z, sprite, target_scene, target_e
 
 
 def stock_icons(scenes):
+    if layout.WORLD_PLACES is not None:
+        return len(read_places(scenes.root))
     sc = next(s for s in scenes.scenes if s["id"] == WORLD_SCENE)
     stock = scenes.overlay(sc["overlay"]).rows(layout.WORLD_PLACEMENTS)
     return next((i for i, r in enumerate(stock) if r["sprite"] < 0), len(stock))
@@ -666,6 +909,9 @@ def remove_icon(world, project, scenes, names, actor):
     icons after it move up a number, and their triggers follow them."""
     from .doors import EVENT_EXIT
     from .sceneedit import EVENTS_END
+    if layout.WORLD_PLACES is not None:
+        raise ValueError(tr("This is one of the game's own places, so it can't be removed. You can move it, "
+                            "or change where it leads."))
     de, o, ov = _step_tables(project, scenes, names)
     placements = de._tables([o], ov, "placements")
     main = next(r for _, name, r in placements if name == layout.WORLD_PLACEMENTS)
@@ -704,7 +950,7 @@ def extend_step(world, project, scenes, names, gx, gy, code):
     spot covers more than one square (as a wide entrance does)."""
     from .doors import EVENT_EXIT
     de, o, ov = _step_tables(project, scenes, names)
-    if not (0 <= gx < 256 and 0 <= gy < 256):
+    if not (0 <= gx < cells_across() and 0 <= gy < cells_across()):
         raise ValueError(tr("cell {x},{y} is outside the world", x=gx, y=gy))
     if (world.cell(gx, gy)[0] >> 16) & 0xFF:
         raise ValueError(tr("Something already happens on that square. Pick another, or change that spot."))

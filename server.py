@@ -24,7 +24,7 @@ from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from gsmap import fsio, host, i18n, layout, playtest, preflight, update
+from gsmap import fsio, host, i18n, layout, map_entrances, playtest, preflight, update
 from gsmap.i18n import N_, tr
 from gsmap.reset import reset_map, reset_world
 from gsmap.doors import script_exit_kinds as script_kinds
@@ -133,10 +133,11 @@ def host_allowed(headers, local_only=True):
     return headers.get("Host", "").rsplit(":", 1)[0] in LOCAL_HOSTS
 
 
-def game_script():
-    """The page's view of which game is open (prepended to the strings script)."""
+def game_script(root):
+    """The page's view of which game is open and which it can switch to
+    (prepended to the strings script)."""
     return (f"const GAME = {json.dumps(layout.GAME)}, EDITION = {json.dumps(layout.EDITION)}, "
-            f"GAMES = {json.dumps(list(layout.GAMES))};\n")
+            f"GAMES = {json.dumps(layout.games(root))};\n")
 
 
 def make_handler(project, token=None, local_only=True, switch_game=None):
@@ -290,6 +291,12 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
         for name, t in o.tables.items():
             if t["kind"] == "entrances" and t["editable"]:
                 nums |= {r["entrance"] for r in o.rows(name) if r["entrance"] >= 0}
+        if layout.MAP_ENTRANCES:  # and the arrival points its scenes' maps keep (The Lost Age)
+            de = DoorEditor(project, scenes(), names)
+            for sc in scenes().scenes:
+                if sc["overlay"] == ovl_id:
+                    info = de.scene_map(sc["id"])
+                    nums |= {e["entrance"] for e in map_entrances.read_entrances(info)} if info else set()
         return sorted(nums)
 
     def world():
@@ -325,6 +332,14 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     "overridden": over is not None,
                     "rows": over["rows"] if over else o.rows(name),
                 })
+            if map_entrances.entrances_path(info):
+                # The map's own arrival points, those the scene's C doesn't list.
+                hidden = DoorEditor(project, scenes(), names).c_entrance_numbers(sc["id"])
+                # Read-only where the map borrows another's (empty_map's): moving one would move them all.
+                own = map_entrances.scene_folder(info) == info.folder
+                tables.append({"symbol": map_entrances.SYMBOL, "kind": "entrances", "editable": own,
+                               "overridden": False, "map_table": True,
+                               "rows": map_entrances.as_table_rows(map_entrances.read_entrances(info), hidden)})
             out.append(dict(sc, getters={k: o.getter_name(k) for k in o.getters}, tables=tables))
         return out
     write_lock = threading.Lock()
@@ -512,7 +527,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 return
             try:
                 if path == "/i18n-strings.js":
-                    return self.send_bytes((game_script() + i18n.script()).encode(), "text/javascript; charset=utf-8")
+                    return self.send_bytes((game_script(project.root) + i18n.script()).encode(), "text/javascript; charset=utf-8")
                 if path == "/api/history":
                     return self.send_json({"last": shown(fsio.last_saved(history)), "next": shown(fsio.next_redo(history))})
                 if path == "/api/maps/own-tileset":
@@ -575,7 +590,10 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     return self.send_json({"places": places,
                                            "regions": worldmod.region_names(w, places, names),
                                            "blocks": len(w.block_tiles),
-                                           "icon_sprites": worldmod.icon_sprites(project, scenes(), names)})
+                                           "icon_sprites": worldmod.icon_sprites(project, scenes(), names),
+                                           "model": worldmod.model()})
+                if path == "/api/world/model":
+                    return self.send_json(worldmod.model())
                 if path == "/api/world/encounters":
                     w = world()
                     try:
@@ -588,11 +606,12 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 m = re.fullmatch(r"/api/world/(chunk|walk|kind)/(\d+)/(\d+)\.png", path)
                 if m:
                     what, cx, cy = m.group(1), int(m.group(2)), int(m.group(3))
-                    if not (0 <= cx < 16 and 0 <= cy < 16):
+                    if not (0 <= cx < worldmod.chunks() and 0 <= cy < worldmod.chunks()):
                         return self.send_json({"error": "no such chunk"}, 404)
                     w = world()
                     make = {"chunk": lambda: w.render_chunk(cx, cy), "walk": lambda: w.render_walk(cx, cy),
-                            "kind": lambda: w.render_kind(cx, cy, KIND_COLOURS)}[what]
+                            "kind": lambda: w.render_kind(cx, cy, KIND_COLOURS if w.region_sets is None
+                                                          else worldmod.region_colours())}[what]
                     return self.send_bytes(cache.get(("world", what, cx, cy), lambda: png(make())), "image/png")
                 m = re.fullmatch(r"/api/world/cells/(\d+)/(\d+)", path)
                 if m:
@@ -775,8 +794,8 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     return self.send_json({"ok": True})
                 if path == "/api/game":
                     game = body.get("game")
-                    if game not in layout.GAMES:
-                        return self.send_json({"error": "unknown game"}, 400)
+                    if game not in layout.games(project.root):
+                        return self.send_json({"error": tr("This version of the game source can't be edited for that game yet.")}, 400)
                     if game == layout.GAME:
                         return self.send_json({"ok": True, "go": "/"})
                     if not switch_game:
@@ -813,6 +832,18 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         cache.drop(lambda k: k[1] in same and k[0] != "atlas")  # tiles are unchanged
                     result["saved"] = [os.path.relpath(s, project.root) for s in result["saved"]]
                     return self.send_json(result)
+                if path == "/api/scene-table" and body.get("symbol") == map_entrances.SYMBOL:
+                    info = project.maps.get(str(body.get("map")))
+                    if info is None or map_entrances.scene_folder(info) != info.folder:
+                        return self.send_json({"error": tr("This place keeps no arrival points of its own.")}, 409)
+                    with writing(N_("a scene table change"), info.number):
+                        try:
+                            map_entrances.save_entrances(info, body["rows"])
+                        except (ValueError, KeyError, TypeError) as e:
+                            fsio.abort()
+                            return self.send_json({"error": str(e)}, 409)
+                        cache.drop(lambda k: k[0] == "walk")  # arrival points may have moved
+                    return self.send_json({"ok": True})
                 if path in ("/api/scene-table", "/api/scene-table/revert"):
                     ovl, sym = int(body["overlay"]), body["symbol"]
                     o = scenes().overlay(ovl)
@@ -1206,7 +1237,8 @@ def main():
     args = ap.parse_args()
     local = args.host in ("127.0.0.1", "localhost", "::1")
     token = args.token or (None if local else secrets.token_urlsafe(16))
-    layout.select(args.game or setupmod.load_settings().get("game", "tbs"))
+    game = args.game or setupmod.load_settings().get("game", "tbs")
+    layout.select(game if game in layout.games(args.root) else "tbs")
     problems = preflight.check(args.root)
     if problems:
         print(f"{args.root} doesn't match what this editor expects:", *problems, sep="\n  ")

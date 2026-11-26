@@ -321,7 +321,7 @@ class TreasureEditor:
     def _overlay_sources(self, overlay):
         """The C files linked into an overlay (overlay.ld's block for it)."""
         try:
-            with open(os.path.join(self.root, layout.OVERLAY_LD), encoding="utf-8") as f:
+            with open(os.path.join(self.root, layout.OVERLAY_SCRIPT), encoding="utf-8") as f:
                 text = f.read()
         except OSError:
             return []
@@ -515,7 +515,7 @@ class TreasureEditor:
             if s["p"] in where and s["p"] != moving and self._cell(info, *where[s["p"]]) == (x, z):
                 raise ValueError(tr("that cell already holds a chest or stone"))
         here = self.project.load_grid(info, "collision").cells[z][x]
-        if 1 <= here <= layout.EVENT_CODE_LAST or here in layout.SEARCH_CODES:
+        if here in layout.EVENT_CODES or here in layout.SEARCH_CODES:
             raise ValueError(tr("Something already happens on that square (a door or an event). Pick another."))
         if here == layout.WALL_CODE:
             raise ValueError(tr("This square is a wall, so they'd stand inside it."))

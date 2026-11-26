@@ -165,6 +165,8 @@ function battleBoxes(pane, zones, formations, advanced, save) {
 (() => {
   const pick = document.getElementById('gamePick');
   if (!pick || typeof GAME === 'undefined') return;
+  for (const o of [...pick.options]) if (!GAMES.includes(o.value)) o.remove();
+  pick.parentElement.hidden = pick.options.length < 2;  // an older game source: The Broken Seal only
   pick.value = GAME;
   pick.addEventListener('change', async () => {
     const want = pick.value;

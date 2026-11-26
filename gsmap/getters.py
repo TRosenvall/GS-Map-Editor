@@ -151,13 +151,27 @@ def _statement(text, pos, scene_name, out):
     return done_then and done_else, pos
 
 
+def _pointed_to(overlay, name, kind):
+    """A table, or, when its bytes are a list of tables (The Lost Age's Trial
+    Road returns gTrialRoad_StagesTriggers[pattern]), the tables of that kind
+    it points to."""
+    t = overlay.tables[name]
+    if t["editable"]:
+        return [name]
+    import struct
+    data = overlay.table_bytes(name)
+    words = set(struct.unpack_from(f"<{len(data) // 4}I", data))
+    pointed = [n for n, u in overlay.tables.items() if u["kind"] == kind and u["addr"] in words and u["editable"]]
+    return pointed or [name]
+
+
 def tables_for_scene(tbs, overlay, kind, scene_name):
     """Table names of `kind` the scene can load, or None when that can't be told."""
     getter = overlay.getter_name(kind)
     if not getter:
         return None
     wanted = {n for n, t in overlay.tables.items() if t["kind"] == kind}
-    for path in _scene_files(tbs, overlay.tables):
+    for path in _scene_files(tbs, overlay):
         text = _source_text(path)
         m = re.search(rf"^[\w \*]*\b{re.escape(getter)}\(void\)\s*\{{", text, re.M)
         if not m:
@@ -174,6 +188,7 @@ def tables_for_scene(tbs, overlay, kind, scene_name):
         except (_CantFollow, ValueError):
             out = re.findall(r"\bg\w+", body)
         found = [n for n in out if n in wanted]
+        found = [m for n in found for m in _pointed_to(overlay, n, kind)]
         if found:
             return sorted(set(found), key=lambda n: overlay.tables[n]["addr"])
         return None

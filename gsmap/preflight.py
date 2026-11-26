@@ -86,7 +86,7 @@ def _check(root):
             for size in sizes:
                 if size not in text:
                     problems.append(tr("The game's format for {name} has changed ({path}); the editor would "
-                                       "misread scene tables.", name=size.split(')')[0].replace('struct ', ''),
+                                       "misread scene tables.", name=(re.match(r"struct\s+(\w+)", size) or re.match(r"(.*)", size.strip(" ;{"))).group(1),
                                        path=rel))
 
     # Where the editor reads the game's names.

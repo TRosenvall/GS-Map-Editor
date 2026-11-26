@@ -3,8 +3,8 @@
 Tables are read as bytes from each scene overlay's built image
 (out/<edition>/overlays/<name>.bin, resource_<id>.bin before 2026-11-25, loaded at gOverlayArea =
 0x02008000) using the overlay ELF's symbols. This gives exact values, with
-no C macros to evaluate. Layouts are from games/tbs/include/field/scene.h and
-scene_tables.h, and the exit walk is Scene_TakeExit (system/main_routine.c).
+no C macros to evaluate. Layouts are from include/field/scene.h and
+scene_tables.h (The Lost Age: scene_tables.h alone), and the exit walk is Scene_TakeExit (system/main_routine.c).
 """
 
 import os
@@ -15,10 +15,7 @@ from . import layout
 
 OVERLAY_BASE = 0x02008000
 KINDS = ("entrances", "exits", "placements", "events", "regions")
-# Offsets of the getter pointers in struct SceneEntryPoints (field/scene.h).
-# The editor's kinds keep their own names: "placements" are the game's actor
-# placements and "events" its triggers.
-GETTER_OFFSETS = {"initialize": 0x04, "entrances": 0x0C, "exits": 0x14, "placements": 0x1C, "events": 0x24, "regions": 0x2C}
+# The getter pointers' offsets in the overlay's entry table are layout.GETTER_OFFSETS.
 
 EXIT_SCENE_MASK = 0xFFF
 EXIT_HAS_FLAG = 0x10000000
@@ -151,10 +148,11 @@ class Overlay:
     def __init__(self, ovl_id, elf, binary):
         self.id = ovl_id
         self.elf = elf
+        self.name = os.path.basename(elf)[:-len(".elf")]  # Daila, or resource_<id> before 2026-11-25
         self.image = open(binary, "rb").read()
         self.symbols = readelf_symbols(elf)
         self.getters = {
-            k: struct.unpack_from("<I", self.image, off)[0] for k, off in GETTER_OFFSETS.items()
+            k: struct.unpack_from("<I", self.image, off)[0] for k, off in layout.GETTER_OFFSETS.items()
         }
         self.memo = {}  # answers worked out from this build of the overlay (sceneedit.scene_tables)
         self._funcs = None  # function address -> its first name, for getter_name
@@ -296,6 +294,8 @@ def read_scene_table(root):
             return table[value[len(prefix):]]
         return table[value]
 
+    # The Lost Age's rows name their kind (enum SceneType) and add attributes.
+    kinds = enum_values(_read(root, layout.SCENE_KINDS), "SceneType") if layout.SCENE_KINDS else {}
     rows = []
     for args in _macro_rows(text, "scene"):
         if len(args) < 5:
@@ -303,14 +303,17 @@ def read_scene_table(root):
         if overlays is None and not re.fullmatch(r"\d+|0x[0-9a-fA-F]+", args[1]):
             overlays, maps = overlay_numbers(root), map_numbers(root)
             areas = enum_values(_read(root, layout.AREA_IDS), "AreaId")
-        rows.append({
+        row = {
             "id": len(rows),
             "name": args[0] or None,
             "overlay": number(args[1], overlays or {}, "OverlayId_"),
             "group": number(args[2], areas or {}),
-            "variant": int(args[3], 0),
+            "variant": number(args[3], kinds),
             "layered_row": number(args[4], maps or {}, "MapIndex_"),
-        })
+        }
+        if len(args) > 5:
+            row["attributes"] = int(args[5], 0)
+        rows.append(row)
     return rows
 
 

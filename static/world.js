@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s);
-const W = { tool: 'view', block: { 0: null, 1: null }, recent: { 0: [], 1: [] }, kind: 1, cells: {}, sel: null, ver: 0 };
+const W = { model: { chunks: 16, region_mask: 0x7f, encounter_regions: null, can_add_icons: true }, tool: 'view', block: { 0: null, 1: null }, recent: { 0: [], 1: [] }, kind: 1, cells: {}, sel: null, ver: 0 };
 const KIND_COLOURS = { 0: 'transparent', 1: 'rgb(255,214,10)', 2: 'rgb(255,120,40)', 3: 'rgb(80,200,255)', 4: 'rgb(190,90,255)',
   5: 'rgb(60,230,120)', 6: 'rgb(255,80,160)', 21: 'rgb(240,240,255)', 31: 'rgb(255,50,50)' };
 const HELP = {
@@ -10,6 +10,10 @@ const HELP = {
   icons: [T('Towns and dungeons'), T('Drag a town to move it. Click one to change where it leads.')],
   steps: [T('Step spots'), T('Blue squares lead somewhere when the party steps on them. Click one to change where it leads or remove it, or click any other square to make a new one.')],
 };
+// The game's world (gsmap/world.py model()): chunks per side, region bits, tints.
+const CELLS = () => W.model.chunks * 16;
+const regionOf = word => (word >>> 24) & W.model.region_mask;
+const kindColour = k => (W.model.colours || KIND_COLOURS)[k];
 function status(h) { $('#status').innerHTML = h; }
 async function api(path, body) {
   const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-GSMap': '1' }, body: JSON.stringify(body) };
@@ -25,12 +29,12 @@ const zoom = () => +$('#zoom').value;
 // ---- the world: 16x16 chunks of 256 px, loaded as you scroll ---------------------
 function buildTiles() {
   const z = zoom(), s = 256 * z;
-  $('#world').style.width = $('#world').style.height = (4096 * z) + 'px';
+  $('#world').style.width = $('#world').style.height = (W.model.chunks * 256 * z) + 'px';
   for (const [id, kind, cls] of [['#tiles', 'chunk', 'ch'], ['#walkL', 'walk', 'ov'], ['#kindL', 'kind', 'ov']]) {
     const box = $(id); box.innerHTML = '';
     if (kind === 'walk' && !$('#ovWalk').checked) continue;
     if (kind === 'kind' && !$('#ovKind').checked) continue;
-    for (let cy = 0; cy < 16; cy++) for (let cx = 0; cx < 16; cx++) {
+    for (let cy = 0; cy < W.model.chunks; cy++) for (let cx = 0; cx < W.model.chunks; cx++) {
       const img = document.createElement('img');
       img.className = cls; img.loading = 'lazy'; img.dataset.k = `${cx},${cy}`; img.alt = '';
       img.src = `/api/world/${kind}/${cx}/${cy}.png?v=${W.ver}`;
@@ -90,7 +94,8 @@ function drawMarks() {
 function selectIcon(ic) {
   W.sel = { actor: ic.actor, trigger: 100 + ic.actor };
   const lead = ic.lead;
-  $('#iconInfo').innerHTML = !lead ? T('This one runs a scene script, so where it leads can\'t be changed here.')
+  $('#iconInfo').innerHTML = !lead && W.data.places.leads === false ? T('The editor can\'t read where this leads yet.')
+    : !lead ? T('This one runs a scene script, so where it leads can\'t be changed here.')
     : lead.scene == null ? `<span class="err">${T('Leads nowhere.')}</span> ${T('Link it to a place.')}`
     : T('Leads to <b>{place}</b>, arrival point {n}.', { place: esc(lead.label), n: lead.entrance })
       + (W.adv ? ` <span class="note">${T('(trigger {trigger}, exit kind {kind})', { trigger: 100 + ic.actor, kind: lead.kind })}</span>` : '');
@@ -195,7 +200,7 @@ $('#world').addEventListener('mousedown', async e => {
   const [gx, gy] = cellAt(e);
   if (e.altKey && (W.tool === 'ground' || W.tool === 'overlay' || W.tool === 'region')) {
     const c = await cells(gx, gy);
-    if (W.tool === 'region') { W.kind = (c[0] >>> 24) & 0x7f; buildKinds(); }
+    if (W.tool === 'region') { W.kind = regionOf(c[0]); buildKinds(); }
     else pickBlock(c[W.tool === 'ground' ? 0 : 1] & 0xffff);
     return;
   }
@@ -206,7 +211,7 @@ $('#world').addEventListener('mousedown', async e => {
     return openPicker();
   }
   if (W.tool === 'steps') {
-    if (gx < 0 || gy < 0 || gx > 255 || gy > 255) return;
+    if (gx < 0 || gy < 0 || gx >= CELLS() || gy >= CELLS()) return;
     const code = ((await cells(gx, gy))[0] >>> 16) & 0xff;
     if (W.widen != null && !code) {
       const r = await api('/api/world/step', { action: 'extend', gx, gy, code: W.widen });
@@ -228,7 +233,7 @@ $('#world').addEventListener('mousedown', async e => {
 $('#world').addEventListener('mousemove', async e => {
   const [gx, gy] = cellAt(e);
   if (stroke) { paintCell(gx, gy); return; }
-  if (gx < 0 || gy < 0 || gx > 255 || gy > 255) return;
+  if (gx < 0 || gy < 0 || gx >= CELLS() || gy >= CELLS()) return;
   if (W.placing != null || W.widen != null) return;  // keep the instruction showing
   hover(gx, gy);
 });
@@ -245,14 +250,14 @@ window.addEventListener('mouseup', async () => {
 });
 const layerOf = () => W.tool === 'overlay' ? 1 : 0;
 function paintCell(gx, gy) {
-  if (gx < 0 || gy < 0 || gx > 255 || gy > 255) return;
+  if (gx < 0 || gy < 0 || gx >= CELLS() || gy >= CELLS()) return;
   const key = `${gx},${gy}`; if (stroke.has(key)) return;
   const z = zoom(), el = document.createElement('div');
   Object.assign(el.style, { left: gx * 16 * z + 'px', top: gy * 16 * z + 'px', width: 16 * z + 'px', height: 16 * z + 'px' });
   el.className = 'pv';
   if (W.tool === 'region') {
     stroke.set(key, { gx, gy, layer: 0, kind: W.kind });
-    el.style.background = KIND_COLOURS[W.kind] || '#fff'; el.style.opacity = .5;
+    el.style.background = kindColour(W.kind) || '#fff'; el.style.opacity = .5;
   } else {
     const l = layerOf(), b = W.block[l];
     stroke.set(key, { gx, gy, layer: l, block: b });
@@ -267,12 +272,13 @@ async function hover(gx, gy) {
   // A chunk still loading answers late: only the square the cursor is on now is shown.
   const at = W.hoverAt = `${gx},${gy}`, c = await cells(gx, gy);
   if (W.hoverAt !== at) return;
-  const kind = (c[0] >>> 24) & 0x7f, code = (c[0] >>> 16) & 0xff;
+  if (c[0] == null) return status(T('That part of the world map is empty in the game, so nothing can be painted there.'));
+  const kind = regionOf(c[0]), code = (c[0] >>> 16) & 0xff;
   const st = code && W.data?.places.steps.find(s => s.gx === gx && s.gy === gy);
   const region = W.data?.regions[kind] || T('Region {n}', { n: kind });
   const leads = st?.lead ? ` · ${st.lead.label ? T('leads to <b>{place}</b>', { place: esc(st.lead.label) }) : T('leads to <b>nowhere</b>')}` : '';
   status(`${esc(region)}${leads}` +
-    (W.adv ? ` · ${T('cell {x},{y} · ground {ground} · overlay {overlay} · code {code}', { x: gx, y: gy, ground: c[0] & 0xffff, overlay: c[1] & 0xffff, code })}${c[0] >>> 31 ? ` · ${T('bank')}` : ''}` : ` · ${gx},${gy}`));
+    (W.adv ? ` · ${T('cell {x},{y} · ground {ground} · overlay {overlay} · code {code}', { x: gx, y: gy, ground: c[0] & 0xffff, overlay: c[1] & 0xffff, code })}${c[0] >>> 31 && !W.model.colours ? ` · ${T('bank')}` : ''}` : ` · ${gx},${gy}`));
 }
 
 // ---- block and region palettes ----------------------------------------------------------
@@ -291,7 +297,7 @@ function setTool(t) {
   } else if (t === 'region') { showPane('kind'); if (!$('#ovKind').checked) { $('#ovKind').checked = true; buildTiles(); } if (W.data) buildBattles(); }
   else showPane(null);
   W.placing = null;
-  $('#newIconPane').style.display = t === 'icons' ? '' : 'none';
+  $('#newIconPane').style.display = t === 'icons' && W.model.can_add_icons ? '' : 'none';
   if (t === 'icons') fillIconSprites();
   drawMarks();
 }
@@ -346,7 +352,7 @@ function buildKinds() {
   for (const [k, label] of Object.entries(W.data.regions)) {
     const b = document.createElement('button');
     b.className = +k === W.kind ? 'on' : '';
-    b.innerHTML = `<i style="background:${KIND_COLOURS[k] || '#888'}"></i>${esc(label)}${W.adv ? ` <span class="note">[${k}]</span>` : ''}`;
+    b.innerHTML = `<i style="background:${kindColour(k) || '#888'}"></i>${esc(label)}${W.adv ? ` <span class="note">[${k}]</span>` : ''}`;
     b.onclick = () => { W.kind = +k; buildKinds(); };
     pane.appendChild(b);
   }
@@ -361,7 +367,9 @@ async function buildBattles() {
   const enc = await W.enc;
   if (W.tool !== 'region') return;  // another tool was picked meanwhile
   if (enc.error) { W.enc = null; pane.innerHTML = `<div class="note err">${esc(enc.error)}</div>`; pane.style.display = ''; return; }
-  const reg = enc.regions.find(r => r.region === W.kind);
+  // The Lost Age's battles read a cell's region modulo 20 (field_sequence_encounter.c).
+  const battleRegion = W.model.encounter_regions ? W.kind % W.model.encounter_regions : W.kind;
+  const reg = enc.regions.find(r => r.region === battleRegion);
   pane.style.display = '';
   if (!reg) { pane.innerHTML = `<div class="note">${T('No random battles here.')}</div>`; return; }
   battleBoxes(pane, reg.zones.map(z => ({ ...z, note: z.environments.join(', ') })), enc.formations, W.adv, async (zone, rate, groups) => {
@@ -490,11 +498,14 @@ window.addEventListener('keydown', e => {
   const [names, scenes, maps] = await Promise.all([api('/api/names'), api('/api/scenes'), api('/api/maps')]);
   W.maps = maps;
   W.names = names; W.names.sceneById = Object.fromEntries(names.scenes.map(s => [s.id, s])); W.scenes = scenes;
+  const model = await api('/api/world/model');
+  if (!model.error) W.model = model;
   W.z = zoom(); buildTiles(); setTool('view');
   await loadPlaces();
   refreshUndoSave();
   // start over Vale
-  const vale = W.data.places.icons.find(i => i.lead?.scene === 5) || { x: 5678, z: 1200 };
+  const vale = W.model.chunks === 16 ? (W.data.places.icons.find(i => i.lead?.scene === 5) || { x: 5678, z: 1200 })
+    : (W.data.places.icons.find(i => i.x || i.z) || { x: 8192, z: 8192 });
   const v = $('#view'); v.scrollTo(vale.x / 2 * zoom() - v.clientWidth / 2, vale.z / 2 * zoom() - v.clientHeight / 2);
   status(T('The world map. Pick a tool above; hover anywhere to see its region and what it does.'));
 })();
