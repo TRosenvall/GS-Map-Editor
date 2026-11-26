@@ -534,7 +534,8 @@ def patch_game(root, cache_dir, out_dir, env, log, patch, name, rom=None, settin
                "Your ROM is a different version, or already patched: start from the unmodified game.")
             if rom_given else
             tr("This patch was made for a different game file. "
-               "It wasn't made for the English Golden Sun this editor builds.")) from None
+               "It wasn't made for the English {game} the editor has open.",
+               game=EDITIONS[layout.GAME])) from None
     if fmt == "ips":
         notes.append(tr("IPS patches can't check they're for the right game; if it doesn't start, "
                         "the patch was probably made for a different version."))
