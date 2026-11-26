@@ -173,6 +173,20 @@ try:
         ce.remove(daila, x["x"], x["z"])
     check("removing what was added gives the original files back", changed() == [""], changed())
 
+    # A point an actor placement of the overlay may stand on stays where it is.
+    storm = place("airs_rock_storm_brand_chest")
+    shared = next(m for m in te.markers(storm) if m["id"] in te.actor_points(storm))
+    scol = p.load_grid(storm, "collision").cells
+    taken = {(m["x"], m["z"]) for m in te.markers(storm)}
+    to = next((x, z) for z in range(128) for x in range(128) if scol[z][x] == 0 and (x, z) not in taken)
+    points_before = te.points(storm).points()
+    te.move(storm, [{"index": shared["index"], "x": to[0], "z": to[1]}])
+    after = te.points(storm).points()
+    moved = next(m for m in te.markers(storm) if (m["x"], m["z"]) == to)
+    check("a point actors may use is kept, and the moved rows take a new one",
+          after[shared["id"]] == points_before[shared["id"]] and moved["id"] not in points_before, moved)
+    git(tmp, "checkout", "--", ".")
+
     # ---- a place that borrows another's points (the test rooms read empty_map's)
     test0 = place("test_0")
     check("Test0 is editable: it gets its own scene tables on the first edit", te.editable(test0))
