@@ -52,7 +52,8 @@ def start_editor(game=None):
     import server  # noqa: E402  (imports the project code only when it's needed)
     from gsmap import layout
     from gsmap.project import Project
-    layout.select(game or setupmod.load_settings().get("game", "tbs"))
+    game = game or setupmod.load_settings().get("game", "tbs")
+    layout.select(game if game in layout.games(APP["root"]) else "tbs")
     project = Project(APP["root"])
     port = free_port()
     httpd = ThreadingHTTPServer(("127.0.0.1", port), server.make_handler(project, TOKEN, switch_game=switch_game))

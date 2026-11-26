@@ -131,6 +131,17 @@ def _bind(game):
     globals().update({k: v for k, v in locals().items() if k != "game"})
 
 
+def games(root):
+    """The games this checkout's source can be edited for: The Lost Age only
+    once its places are tables (alchemy after 2026-11-11)."""
+    return [g for g in GAMES if g == "tbs" or os.path.exists(os.path.join(root, f"games/{g}/src/field/map_resources.s"))]
+
+
+def editions(root):
+    """What a build makes: every editable game's English edition."""
+    return [f"{g}-en" for g in games(root)]
+
+
 def select(game):
     """Point every path at this game's folder."""
     if game not in GAMES:

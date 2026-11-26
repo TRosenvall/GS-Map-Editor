@@ -133,10 +133,11 @@ def host_allowed(headers, local_only=True):
     return headers.get("Host", "").rsplit(":", 1)[0] in LOCAL_HOSTS
 
 
-def game_script():
-    """The page's view of which game is open (prepended to the strings script)."""
+def game_script(root):
+    """The page's view of which game is open and which it can switch to
+    (prepended to the strings script)."""
     return (f"const GAME = {json.dumps(layout.GAME)}, EDITION = {json.dumps(layout.EDITION)}, "
-            f"GAMES = {json.dumps(list(layout.GAMES))};\n")
+            f"GAMES = {json.dumps(layout.games(root))};\n")
 
 
 def make_handler(project, token=None, local_only=True, switch_game=None):
@@ -505,7 +506,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 return
             try:
                 if path == "/i18n-strings.js":
-                    return self.send_bytes((game_script() + i18n.script()).encode(), "text/javascript; charset=utf-8")
+                    return self.send_bytes((game_script(project.root) + i18n.script()).encode(), "text/javascript; charset=utf-8")
                 if path == "/api/history":
                     return self.send_json({"last": shown(fsio.last_saved(history)), "next": shown(fsio.next_redo(history))})
                 if path == "/api/maps/own-tileset":
@@ -766,8 +767,8 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     return self.send_json({"ok": True})
                 if path == "/api/game":
                     game = body.get("game")
-                    if game not in layout.GAMES:
-                        return self.send_json({"error": "unknown game"}, 400)
+                    if game not in layout.games(project.root):
+                        return self.send_json({"error": tr("This version of the game source can't be edited for that game yet.")}, 400)
                     if game == layout.GAME:
                         return self.send_json({"ok": True, "go": "/"})
                     if not switch_game:
@@ -1197,7 +1198,8 @@ def main():
     args = ap.parse_args()
     local = args.host in ("127.0.0.1", "localhost", "::1")
     token = args.token or (None if local else secrets.token_urlsafe(16))
-    layout.select(args.game or setupmod.load_settings().get("game", "tbs"))
+    game = args.game or setupmod.load_settings().get("game", "tbs")
+    layout.select(game if game in layout.games(args.root) else "tbs")
     problems = preflight.check(args.root)
     if problems:
         print(f"{args.root} doesn't match what this editor expects:", *problems, sep="\n  ")

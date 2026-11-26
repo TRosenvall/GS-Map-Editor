@@ -241,7 +241,7 @@ def _source_steps(root):
                 "detail": tr("Built.") if boot else
                 tr("Done once. Takes several minutes and shows a lot of scrolling text; that's normal."),
                 "action": None if boot or not src else tr("Build")})
-    rom = src and os.path.exists(os.path.join(root, layout.ROM))
+    rom = src and all(os.path.exists(os.path.join(root, f"out/{e}/{e}.gba")) for e in layout.editions(root))
     out.append({"id": "build", "title": tr("A first build of the game"), "ok": bool(rom),
                 "detail": tr("Done: the editor is ready.") if rom else tr("Makes the game once, to check everything works."),
                 "action": None if rom or not boot else tr("Build")})
@@ -357,7 +357,7 @@ def start(action, root, workspace=None):
     if action == "bootstrap":
         return Job(tr("Compilers"), [["make", "bootstrap"]], cwd=root), None
     if action == "build":
-        return Job(tr("First build"), [["make", "-j4", layout.EDITION]], cwd=root), None
+        return Job(tr("First build"), [["make", "-j4", *layout.editions(root)]], cwd=root), None
     raise ValueError(f"unknown step {action}")
 
 
