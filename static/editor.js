@@ -1483,6 +1483,7 @@ async function loadScenes(keepSelection) {
   const r = await api(`/api/map/${map.number}/scenes`);
   if (S.map !== map) return;  // another place opened meanwhile
   S.scenes = Array.isArray(r) ? r : [];
+  for (const sc of S.scenes) for (const t of sc.tables || []) t.overlay = sc.overlay;  // edits stay with their own scene's table
   const sel = $('#sceneSel'); sel.innerHTML = '';
   if (!S.scenes.length) { $('#tableSel').innerHTML = ''; $('#tableView').innerHTML = `<div class="note">${esc(r.error || T('No scene uses this map.'))}</div>`; return; }
   for (const sc of S.scenes) sel.insertAdjacentHTML('beforeend', `<option value="${sc.id}">${esc(S.names.sceneById[sc.id]?.label || sc.name || T('scene {n}', { n: sc.id }))}${S.advanced ? ' [' + sc.id + ']' : ''}</option>`);
@@ -1504,12 +1505,17 @@ function fillTables(prefer) {
 }
 
 function table() { const sc = scene(); return sc && sc.tables.find(t => t.symbol === $('#tableSel').value); }
-function rowsOf(t) { return S.tableEdits.has(t.symbol) ? S.tableEdits.get(t.symbol).rows : t.rows; }
+// Unsaved edits, by overlay and table: The Lost Age's scenes reuse names
+// (gSceneEntrances) across overlays. The place's own arrival points
+// (MAP_TABLE) are one file whichever scene shows them.
+const MAP_TABLE = 'gMap_EntrancesOnTheMap';
+function tableKey(t) { return t.symbol === MAP_TABLE || t.overlay == null ? t.symbol : `${t.overlay}:${t.symbol}`; }
+function rowsOf(t) { const k = tableKey(t); return S.tableEdits.has(k) ? S.tableEdits.get(k).rows : t.rows; }
 
 // Replace a table's rows (undoable through applyChanges); base = rows before any edit.
 function setTableRows(t, rows, base) {
-  if (JSON.stringify(rows) === JSON.stringify(base)) S.tableEdits.delete(t.symbol);
-  else S.tableEdits.set(t.symbol, { overlay: scene().overlay, kind: t.kind, rows });
+  if (JSON.stringify(rows) === JSON.stringify(base)) S.tableEdits.delete(tableKey(t));
+  else S.tableEdits.set(tableKey(t), { overlay: t.overlay ?? scene().overlay, symbol: t.symbol, kind: t.kind, rows });
 }
 
 function editTable(t, mutate) {
@@ -1666,7 +1672,7 @@ function sceneOptions(cur) {
 function renderTable() {
   const view = $('#tableView'), t = S.map && table();
   if (!t) { view.innerHTML = ''; return; }
-  const rows = rowsOf(t), edited = S.tableEdits.has(t.symbol);
+  const rows = rowsOf(t), edited = S.tableEdits.has(tableKey(t));
   let html = `<div class="note">${KIND_WORD[t.kind] || t.kind} · ${rows.length === 1 ? T('1 row') : T('{n} rows', { n: rows.length })}${t.overridden ? ` · <b>${T('overridden in mod')}</b>` : ''}${edited ? ' · ' + T('unsaved') : ''}
     ${t.overridden ? ` <button id="revertTable">${T('Revert to original')}</button>` : ''}</div>`;
   if (!t.editable) html += `<div class="note">${T('This can’t be edited yet: its bytes are not a plain table of this kind.')}</div>`;
@@ -1701,7 +1707,7 @@ function renderTable() {
     html += `<div class="note">${T('Shown read-only for now.')}</div>`;
   }
   view.innerHTML = html;
-  $('#revertTable')?.addEventListener('click', () => { S.tableEdits.set(t.symbol, { overlay: scene().overlay, kind: t.kind, rows: t.rows, revert: true }); updateButtons(); status(T('Revert queued; Save to apply.')); });
+  $('#revertTable')?.addEventListener('click', () => { S.tableEdits.set(tableKey(t), { overlay: t.overlay ?? scene().overlay, symbol: t.symbol, kind: t.kind, rows: t.rows, revert: true }); updateButtons(); status(T('Revert queued; Save to apply.')); });
   if (t.kind !== 'exits' || !t.editable) return;
   view.querySelectorAll('tr[data-s]').forEach(tr => {
     const si = +tr.dataset.s, ei = +tr.dataset.e;
@@ -2685,11 +2691,13 @@ async function saveNow() {
   $('#save').disabled = true;
   const markers = [...S.markerMoves].map(([index, st]) => ({ index, x: st.x, z: st.z, restore: st.restore }));
   // collision cells the server rewrites for marker moves are not sent as edits
-  const auto = new Set([...S.markerMoves].flatMap(([i, st]) => {
+  // (The Lost Age's chests rewrite no cells: marker_cells false.)
+  const auto = new Set(S.map.marker_cells === false ? [] : [...S.markerMoves].flatMap(([i, st]) => {
     const mk = S.map.markers.find(m => m.index === i); return [`${mk.orig[0]}:${mk.orig[1]}`, `${st.x}:${st.z}`];
   }));
   const sent = edits.filter(e => !(e.plane === 'collision' && auto.has(`${e.x}:${e.y}`)));
-  for (const [sym, te] of S.tableEdits) {
+  for (const [, te] of S.tableEdits) {
+    const sym = te.symbol;
     const tr = await api(te.revert ? '/api/scene-table/revert' : '/api/scene-table',
       { overlay: te.overlay, symbol: sym, rows: te.rows, map: S.map.number });
     if (tr.error) { S.saveError = tr.error; status(`<span class="err">${T('Table {name} not saved: {error}', { name: esc(sym), error: esc(tr.error) })}</span>`); updateButtons(); return; }

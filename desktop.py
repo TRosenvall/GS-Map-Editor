@@ -53,8 +53,13 @@ def start_editor(game=None):
     from gsmap import layout
     from gsmap.project import Project
     game = game or setupmod.load_settings().get("game", "tbs")
+    before = layout.GAME
     layout.select(game if game in layout.games(APP["root"]) else "tbs")
-    project = Project(APP["root"])
+    try:
+        project = Project(APP["root"])
+    except BaseException:
+        layout.select(before)  # the open game's server carries on as it was
+        raise
     port = free_port()
     httpd = ThreadingHTTPServer(("127.0.0.1", port), server.make_handler(project, TOKEN, switch_game=switch_game))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()

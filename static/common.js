@@ -170,6 +170,10 @@ function battleBoxes(pane, zones, formations, advanced, save) {
   pick.value = GAME;
   pick.addEventListener('change', async () => {
     const want = pick.value;
+    if (typeof dirtyCount === 'function' && dirtyCount() > 0) {  // the place editor's unsaved changes
+      pick.value = GAME;
+      return failDialog(T('Couldn\'t switch games'), T('Save or undo your changes first.'));
+    }
     pick.disabled = true;
     const r = await api('/api/game', { game: want });
     if (r.error) { pick.value = GAME; pick.disabled = false; return failDialog(T('Couldn\'t switch games'), r.error); }

@@ -599,7 +599,9 @@ class TreasureEditor:
         elif new_kind != STONE and first["k"] == STONE:
             flag = self._chest_flag(items, sym)
         for r in rows:  # set_row keeps every line where it is
-            items.set_row(r["line"], KIND_NAMES[new_kind] if new_kind != r["k"] else r["kind"],
+            # A kind with no name of ours (a jar's) is spelled as the first row spells it.
+            name = r["kind"] if new_kind == r["k"] else KIND_NAMES.get(new_kind, first["kind"])
+            items.set_row(r["line"], name,
                           r["point"], flag or r["flag"], token)
         items.save()
         return {"code": first["p"], "contents": self._words({"k": new_kind, "c": sym.eval(token)}, sym)}

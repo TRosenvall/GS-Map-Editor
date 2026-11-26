@@ -144,6 +144,9 @@ def game_script(root):
 def make_handler(project, token=None, local_only=True, switch_game=None):
     """switch_game(game): open the other game; returns where the page goes next
     (the app starts a new server; the command line restarts this one)."""
+    # The app runs one server per game in one process, layout being global:
+    # once another game is open, this server answers nothing more.
+    my_game = layout.GAME
     # A walking graph is several MB (walk.py): keep the places last walked.
     cache = Cache(limits={"walk": 8})
     state = {"scenes": None}
@@ -535,6 +538,8 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     (tr("Forbidden: open the URL with ?token=... printed by the server.") + "\n").encode(),
                     "text/plain; charset=utf-8", 403,
                 )
+            if layout.GAME != my_game and path.startswith("/api/"):
+                return self.send_json({"error": tr("The editor switched to the other game. Reload this page.")}, 409)
             if auth == "query":
                 # Remember the token in a cookie, then drop it from the address bar.
                 self.send_response(303)
@@ -781,6 +786,8 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
             host_header = self.headers.get("Host", "")
             if self.headers.get("X-GSMap") != "1" or (origin and urlsplit(origin).netloc != host_header):
                 return self.send_json({"error": "cross-site write refused"}, 403)
+            if layout.GAME != my_game:
+                return self.send_json({"error": tr("The editor switched to the other game. Reload this page.")}, 409)
             # While the game source is being updated, and after (until the editor is
             # reopened on the new version), nothing may change it.
             job = state.get("update")

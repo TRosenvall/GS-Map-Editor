@@ -96,7 +96,7 @@ def _scan(path):
         hp = os.path.join(os.path.dirname(path), inc)
         if os.path.exists(hp):
             helper_text += "\n" + open(hp, encoding="utf-8").read()
-    helpers = {_REQUEST}
+    helpers = {_REQUEST, *layout.EXIT_REQUEST_HELPERS}  # and the game's own inline ones (event_inline.h)
     for m in re.finditer(r"^(?:static\s+)?\w[\w\s\*]*?\b(\w+)\s*\(\s*s32\s+(\w+)\s*\)\s*\{(.*?)^\}",
                          helper_text, re.S | re.M):
         if re.search(rf"{_REQUEST}\(\s*{m.group(2)}\s*\)", m.group(3)):

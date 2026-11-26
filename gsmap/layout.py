@@ -40,6 +40,7 @@ def _bind(game):
     SCENE_SOURCES = (f"{SRC}/scene", f"{SRC}/debug")   # where the overlays' C lives
     EXIT_NAMES = f"{INCLUDE}/scene_exits.h"
     EXIT_REQUEST = "Import_EventSetExitRequest"        # what a scene script calls to leave
+    EXIT_REQUEST_HELPERS = ()                          # header inlines that only pass their argument on to it
     WORLD_PLACEMENTS = "gWorldMapActorPlacements"
     # Pause-map markers, actor 11 + row: gMapScreen_AreaMarkers in map_screen_markers.c since
     # 2026-11-25, gWorldPicture_AreaMarkers before (scripts.s before 2026-11-17).
@@ -176,6 +177,8 @@ def _bind(game):
         CELL_SETS = {"MapGrid_SetCellBehavior": (0, 1, 2, 3), "FieldMapGrid_SetCellBehavior": (0, 1, 2, 3),
                      "MapGrid_SetCellBehaviorAt": (1, 2, 0, 3), "Field_SetCellBehaviorAt": (1, 2, 0, 3)}
         CHARACTERS = 8
+        # field/event_inline.h: static inline FieldEvent_SetExitRequest(exit) calls Import_EventSetExitRequest(exit).
+        EXIT_REQUEST_HELPERS = ("FieldEvent_SetExitRequest",)
         # Arrival points a scene's C doesn't list come from its map's entrances.tsv
         # (Field_ApplyEntrance, field/field_sequence_run.c), beside the scene
         # block contents.tsv names; points.tsv beside it holds the scene points.
