@@ -875,8 +875,8 @@ class Project:
                 raise ValueError(f"unknown plane {e['plane']!r}")
         # Marker moves: rewrite the row, write the id into the new cell's
         # collision code and restore the old cell, all in one save.
-        marker_path, marker_table = self.load_markers(info)
-        marker_rows = marker_table.rows
+        marker_path, marker_table = self.load_markers(info) if self.has_markers(info) else (None, None)
+        marker_rows = marker_table.rows if marker_table else []
         for op in marker_ops or []:
             if len(self.marker_users(marker_path)) > 1:
                 raise ValueError(tr("{file} is shared by maps {maps}; not editable yet",

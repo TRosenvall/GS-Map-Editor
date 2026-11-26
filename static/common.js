@@ -159,3 +159,27 @@ function battleBoxes(pane, zones, formations, advanced, save) {
     };
   }
 }
+
+// The game picker: the server opens the other game (the app on a new
+// address, the command line restarted on this one) and the page follows.
+(() => {
+  const pick = document.getElementById('gamePick');
+  if (!pick || typeof GAME === 'undefined') return;
+  pick.value = GAME;
+  pick.addEventListener('change', async () => {
+    const want = pick.value;
+    pick.disabled = true;
+    const r = await api('/api/game', { game: want });
+    if (r.error) { pick.value = GAME; pick.disabled = false; return failDialog(T('Couldn\'t switch games'), r.error); }
+    status(T('Opening {game}…', { game: pick.selectedOptions[0].textContent }));
+    // The app's new server is already up; the command line one restarts here.
+    for (let i = 0; i < 120 && !r.go.startsWith('http'); i++) {
+      await new Promise(res => setTimeout(res, 500));
+      try {
+        const t = await (await fetch('/i18n-strings.js', { cache: 'no-store' })).text();
+        if (t.includes(`GAME = "${want}"`)) break;
+      } catch (e) { /* restarting */ }
+    }
+    location.href = r.go;
+  });
+})();
