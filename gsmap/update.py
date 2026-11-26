@@ -470,14 +470,20 @@ class Update:
         root = self.root
         from .modgen import Overrides, ensure_hook, generate
         from .scenes import Scenes
-        mod = os.path.join(root, layout.MOD)
-        if os.path.exists(os.path.join(mod, "overrides.json")) or os.path.exists(os.path.join(mod, "mod.c")):
-            self.say(tr("Putting the editor's hook back and writing mod.c…"))
-            ensure_hook(root)
-            # The scene overlays' tables keep their places and contents across
-            # versions (alchemy builds the same game), so the last build's
-            # overlays still say where they are; generate() matches renamed ones.
-            generate(root, Scenes(root), Overrides(root))
+        open_game = layout.GAME
+        try:
+            for game in layout.games(root):  # each game's mod: both are built below
+                layout.select(game)
+                mod = os.path.join(root, layout.MOD)
+                if os.path.exists(os.path.join(mod, "overrides.json")) or os.path.exists(os.path.join(mod, "mod.c")):
+                    self.say(tr("Putting the editor's hook back and writing mod.c…"))
+                    ensure_hook(root)
+                    # The scene overlays' tables keep their places and contents across
+                    # versions (alchemy builds the same game), so the last build's
+                    # overlays still say where they are; generate() matches renamed ones.
+                    generate(root, Scenes(root), Overrides(root))
+        finally:
+            layout.select(open_game)
         # Build state from the old version that would confuse the new one.
         self.cleared = True
         self._clear_build_state()
