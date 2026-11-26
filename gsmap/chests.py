@@ -23,9 +23,11 @@ become searchable). Event rows go into editor overrides (overrides.json ->
 mod.c); scene .c files are never touched.
 """
 
+from . import layout
 from .modgen import Overrides, generate
 from .i18n import tr
 from .sceneedit import EVENTS_END, SceneEditor
+from .treasure import TreasureEditor
 
 CHEST_CONTROL = 0x13  # SEARCH(SEARCH_CHEST)
 STONE_CONTROL = 3  # EXAMINE_TRIGGER(EXAMINE_SILENT)
@@ -82,6 +84,13 @@ def find_value(contents):
 
 
 class ChestEditor(SceneEditor):
+    """The Chest tool's actions. The Lost Age keeps its chests in a table of its
+    own, not as cell markers: gsmap.treasure answers for it, in the same shape."""
+
+    def treasure(self):
+        """The Lost Age's editor, or None for The Broken Seal."""
+        return TreasureEditor(self.project, self.names, self.stock) if layout.GAME == "tla" else None
+
     def _event_tables(self, info, ov):
         """The event tables of the scenes on this map, not their overlays' others."""
         return self._tables(self._overlays(info), ov, "events", scene_ids=self._map_scene_ids(info))
@@ -102,6 +111,8 @@ class ChestEditor(SceneEditor):
         """[{x, z, code, chest, stone, flag, value, contents}] for this map's
         markers: chests and stones can be changed; other markers (a scripted
         find) can only be moved."""
+        if self.treasure():
+            return self.treasure().list(info)
         path, t = self.project.load_markers(info)
         ov = self._read_overrides()
         try:
@@ -120,6 +131,8 @@ class ChestEditor(SceneEditor):
         return out
 
     def add(self, info, x, z, contents):
+        if self.treasure():
+            return self.treasure().add(info, x, z, contents)
         p = self.project
         value = find_value(contents)
         if "item" in contents and int(contents["item"]) not in self.names.items:
@@ -174,6 +187,8 @@ class ChestEditor(SceneEditor):
         raise ValueError(tr("no chest or stone there"))
 
     def set_contents(self, info, x, z, contents):
+        if self.treasure():
+            return self.treasure().set_contents(info, x, z, contents)
         value = find_value(contents)
         if "item" in contents and int(contents["item"]) not in self.names.items:
             raise ValueError(tr("pick an item"))
@@ -198,6 +213,8 @@ class ChestEditor(SceneEditor):
         return {"code": code, "contents": self.names.find_value(value)}
 
     def remove(self, info, x, z):
+        if self.treasure():
+            return self.treasure().remove(info, x, z)
         p = self.project
         path, mt, i, code = self._find(info, x, z)
         ov = Overrides(p.root)

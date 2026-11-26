@@ -20,6 +20,7 @@ from .messages import Messages
 from .modgen import Overrides, reconcile
 from .sceneedit import EVENTS_END
 from .tileset import retired_blocks
+from .treasure import SPOT_MAX
 
 _STOCK = {}  # game source root -> keys of the issues the unmodified game has
 TEMP_FLAGS = range(0x200, 0x400)  # scene and group temporaries: cleared on entering
@@ -155,6 +156,10 @@ class Checker:
                         tr("Pick an arrival point that exists with the Doors tool."),
                         f"{sid}:{d['code']}", cell, "doors", sid)
         # Chests and Psynergy stones
+        if chests.treasure():
+            self._treasure_issues(chests.treasure(), info, add)
+            out += self._block_issues(info, add)
+            return
         markers = p.markers(info)
         # The limit is per scene: on loading, the game places at most MARKER_MAX
         # of the markers that scene's own events make a chest or a Psynergy
@@ -278,8 +283,39 @@ class Checker:
                    "for how high the ground is.", n=bad),
                 tr("Repaint them with the Height tool."), "shape", None, "shape")
 
+    def _treasure_issues(self, te, info, add):
+        """The Lost Age's: more rows than a scene places, and chests that refill."""
+        for kind, what, n, cell in te.issues(info):
+            if kind == "too-many-chests":
+                add("error", kind, info,
+                    tr("{place} has {n} chests and stones: the game shows only the first {max}.",
+                       place=self.names.scene_label(what), n=n, max=SPOT_MAX),
+                    tr("Remove some with the Chest tool."), f"count:{what}", None, "chest", what)
+            else:
+                add("warning", "chest-refills", info,
+                    tr("The chest with {contents} uses a temporary flag, so it fills up again "
+                       "every time you come back.", contents=te._words(what, None)),
+                    tr("Remove it and add it again: the Chest tool picks a permanent flag."),
+                    f"{cell[0]},{cell[1]}", list(cell), "chest")
+
     def _flag_issues(self, chests, add, stock):
         """Chests sharing an "opened" flag open together."""
+        if chests.treasure():
+            te = chests.treasure()
+            ids = {name: sid for sid, name, *_ in te.scene_rows() if name}
+            for flag, who in te.opened_flags().items():
+                if len({(point, contents) for _, point, contents in who}) < 2:
+                    continue
+                places = sorted({self.names.scene_label(ids[s]) if s in ids else s for s, _, _ in who})
+                joined = places[0]
+                for other in places[1:]:
+                    joined = tr("{list} and {last}", list=joined, last=other)
+                add("warning", "chest-shared-flag", None,
+                    tr("{n} chests share one \"opened\" flag ({places}): opening one "
+                       "makes the others appear opened.", n=len(who), places=joined),
+                    tr("Remove the newer chest and add it again: the Chest tool picks a fresh flag."),
+                    f"{flag:#x}", place=joined)
+            return []
         ov = chests._read_overrides()
         owners = {}  # flag -> {(overlay, trigger)}
         for o in {self.scenes.overlay(s["overlay"]) for s in self.scenes.scenes

@@ -235,7 +235,7 @@ class Names:
         self.sprites = _read_sprites(root)
         self.places = _read_places(root, msgs)
         self.characters = _message_block(msgs, "MsgCharacterName", layout.CHARACTERS, through=True)
-        self.free_chest_flags = _load("flags.json")["free_chest_flags"]
+        self.free_chest_flags = _load(layout.FREE_CHEST_FLAGS)["free_chest_flags"]
         # Names the mod gives its own scenes (games/tbs/src/mod/names.json).
         mod_names = os.path.join(root, layout.MOD, "names.json")
         if os.path.exists(mod_names):

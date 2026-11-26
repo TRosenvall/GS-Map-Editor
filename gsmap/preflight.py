@@ -113,6 +113,11 @@ def _check(root):
     objects = read(objects_path)
     if objects_rows not in objects and objects_after not in objects:
         problems.append(tr("Can't find the place for the mod in {path}.", path=objects_path))
+    # The Lost Age's chests: one table, read and written row by row (gsmap.treasure).
+    if layout.SCENE_ITEMS and not (os.path.exists(os.path.join(root, layout.SCENE_ITEMS))
+                                   and "gSceneItems:" in read(layout.SCENE_ITEMS)):
+        problems.append(tr("this version of the game source keeps its chests differently; the editor needs updating for it")
+                        + f" ({layout.SCENE_ITEMS})")
 
     # Maps, all the way down to the art they draw.
     from .project import Project, DirectoryError

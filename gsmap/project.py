@@ -877,6 +877,12 @@ class Project:
         # collision code and restore the old cell, all in one save.
         marker_path, marker_table = self.load_markers(info) if self.has_markers(info) else (None, None)
         marker_rows = marker_table.rows if marker_table else []
+        treasure_saved = []
+        if marker_ops and not self.has_markers(info) and layout.GAME == "tla":
+            # The Lost Age's chests stand on scene points, not cell codes.
+            from .treasure import TreasureEditor
+            treasure_saved = TreasureEditor(self, None).move(info, marker_ops)
+            marker_ops = []
         for op in marker_ops or []:
             if len(self.marker_users(marker_path)) > 1:
                 raise ValueError(tr("{file} is shared by maps {maps}; not editable yet",
@@ -917,7 +923,7 @@ class Project:
             # Fewer placeholders than blocks is fine: a painted cell is written
             # as its block's number, and the game draws those as they are.
             grid.planes["metatile"], _ = self.encode_placeholders(blocks)
-        saved = []
+        saved = list(treasure_saved)
         if touched - {"markers"}:
             saved += gridmod.save(grid, info.grid_path())
             self._parse_cache.pop(info.grid_path(), None)

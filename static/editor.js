@@ -1240,10 +1240,12 @@ function setMarker(index, st) {
   const mk = S.map.markers.find(m => m.index === index), col = S.map.grids.collision;
   const cur = S.markerMoves.get(index);
   // undo the current local collision change, if any
-  if (cur) { col[cur.z][cur.x] = cur.newCol; col[mk.orig[1]][mk.orig[0]] = mk.id; }
+  // The Lost Age's chests stand on scene points: their cells keep their codes.
+  const cells = S.map.marker_cells !== false;
+  if (cur && cells) { col[cur.z][cur.x] = cur.newCol; col[mk.orig[1]][mk.orig[0]] = mk.id; }
   if (st.x === mk.orig[0] && st.z === mk.orig[1]) { S.markerMoves.delete(index); mk.x = st.x; mk.z = st.z; return; }
   const newCol = col[st.z][st.x];
-  col[mk.orig[1]][mk.orig[0]] = st.restore; col[st.z][st.x] = mk.id;
+  if (cells) { col[mk.orig[1]][mk.orig[0]] = st.restore; col[st.z][st.x] = mk.id; }
   mk.x = st.x; mk.z = st.z;
   S.markerMoves.set(index, { x: st.x, z: st.z, restore: st.restore, newCol });
 }
@@ -1954,7 +1956,9 @@ function chestSelect(x, z, mk) {
   $('#chestForm').style.display = 'block';
   $('#chestRemove').style.display = c ? '' : 'none';
   $('#chestRemove').textContent = c?.stone ? T('Remove stone') : T('Remove chest');
-  const kind = c?.stone ? 'stone' : c && c.value >> 20 === 2 ? 'coins' : 'item';
+  // A Mimic can be chosen where the game has them (The Lost Age).
+  $('#chestMimicRow').style.display = typeof GAME !== 'undefined' && GAME === 'tla' ? '' : 'none';
+  const kind = c?.stone ? 'stone' : c?.mimic ? 'mimic' : c && c.value >> 20 === 2 ? 'coins' : 'item';
   document.querySelector(`input[name=chestKind][value=${kind}]`).checked = true;
   if (c && kind === 'coins') $('#chestCoins').value = c.value & 0xffff;
   if (c && kind === 'item') $('#chestItem').value = S.names.itemById[c.value & 0xffff]?.name || '';
@@ -1987,6 +1991,7 @@ async function chestAction(action) {
   if (action !== 'remove') {
     const kind = document.querySelector('input[name=chestKind]:checked').value;
     if (kind === 'stone') contents = { stone: true };
+    else if (kind === 'mimic') contents = { mimic: true };
     else if (kind === 'coins') contents = { coins: +$('#chestCoins').value };
     else {
       const it = itemByName($('#chestItem').value);
