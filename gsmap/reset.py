@@ -20,7 +20,8 @@ from .sceneedit import SceneEditor
 
 # Tables the editor can make in a place's folder: one the original lacks goes.
 TABLES = ("grid_picture.tsv", "grid_behavior.tsv", "grid_shape.tsv", "grid_actors.tsv", "cell_tiles.tsv",
-          "spots.tsv", "map.txt", "cell_pictures.tsv", "shapes.tsv", "markers.tsv")
+          "spots.tsv", "map.txt", "cell_pictures.tsv", "shapes.tsv", "markers.tsv",
+          "points.tsv", "entrances.tsv", "bounds.tsv")  # a borrowed scene made the place's own (gsmap.treasure)
 RESTORED = (".s", ".tsv", ".txt", ".png")
 KINDS = ("entrances", "exits", "placements", "events", "regions")
 
@@ -200,6 +201,13 @@ def reset_map(project, scenes, names, info, settings=None, shared_too=False):
         del meta[info.number]
         tileset.save_meta(root, meta)
         changed += 1
+    if layout.SCENE_ITEMS:
+        # The Lost Age's chests of this place's scenes, in the one table every scene's are in.
+        from .treasure import TreasureEditor, restore_scenes
+        original = _git(root, "show", f"{base}:{layout.SCENE_ITEMS}")
+        if original.returncode == 0:
+            own = [s[1] for s in TreasureEditor(project, names).map_scenes(info)]
+            changed += restore_scenes(root, original.stdout.decode("utf-8"), own)
     mine = SceneEditor(project, scenes, names)._map_scene_ids(info)
     # The place's battles, even a zone other places share: they go back too.
     zones, shared_zones = _place_zones(root, scenes, mine)

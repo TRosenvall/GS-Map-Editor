@@ -110,6 +110,47 @@ def _bind(game):
         MAP_TABLES = MAP_ROWS = f"{SRC}/field/map_resources.s"
         MAP_TABLES = (MAP_TABLES,)
 
+    # Chests (gsmap.chests). The Broken Seal's are cell markers with events;
+    # FREE_CHEST_FLAGS is the editor's list of opened flags nothing uses (gsmap/data).
+    FREE_CHEST_FLAGS = "flags.json"
+    SCENE_ITEMS = TREASURE_ENUMS = OVERLAY_LD = None
+    # The mod (gsmap.modgen): the overlay table's struct and the members the
+    # editor's kinds of table are got through, the build's define for the
+    # English edition, and the title screen's entrance at power-on.
+    ENTRY_STRUCT = "SceneEntryPoints"
+    ENTRY_FIELDS = {"entrances": "entrances", "exits": "exits", "placements": "actorPlacements",
+                    "events": "triggers", "regions": "regions"}
+    REGION_STRUCT = "SceneExitRegion"
+    EDITION_DEFINE = "TBS_EDITION_EN"
+    TITLE_POWER_ON = "TITLE_AFTER_RUN"
+    MOD_INCLUDES_GAME = None  # mod_includes() works out The Broken Seal's by checkout
+
+    if game == "tla":
+        # gSceneItems: a scene's chests, Mimics, Psynergy Stones and hidden
+        # finds, standing on the points of its map's points.tsv (gsmap.treasure).
+        SCENE_ITEMS = f"{SRC}/field/scene_items.s"
+        TREASURE_ENUMS = (f"{SRC}/field/field_sequence_internal.h", f"{INCLUDE}/field/scene_tables.h",
+                          f"{INCLUDE}/game/game.h")
+        OVERLAY_LD = f"{SRC}/system/overlay/overlay.ld"  # each overlay's C files
+        FREE_CHEST_FLAGS = "flags_tla.json"
+        # Cell codes a chest can't stand on: events and doors (CELL_BEHAVIOR_EVENT_LAST),
+        # the search spots of jars, barrels, boxes and graves, and walls.
+        EVENT_CODE_LAST, SEARCH_CODES, WALL_CODE = 230, range(242, 248), 255
+        # Its compiler puts Play's volatile const word in .data: kept in the Game Pak too.
+        _MOD_LINK = (f'        "*/{MOD}/mod.o"(.text)\n        "*/{MOD}/mod.o"(.rodata)\n'
+                     f'        "*/{MOD}/mod.o"(.data)\n')
+        OBJECT_LISTS = ((f"{GAME_DIR}/ld_script.ld",
+                         f'        "*/{SRC}/system/overlay/overlays.list.o"(.rodata)\n', _MOD_LINK),)
+        ENTRY_STRUCT = "SceneEntries"
+        ENTRY_FIELDS = {"entrances": "entrances", "exits": "exits", "placements": "placements",
+                        "events": "triggers", "regions": "regions"}
+        REGION_STRUCT = "SceneRegion"
+        EDITION_DEFINE = "TLA_EDITION_EN"
+        TITLE_POWER_ON = "TITLE_START"
+        MOD_INCLUDES_GAME = ("types.h", "field/scene_tables.h", "system/frame.h", "system/main_routine_state.h",
+                             "field/field_state.h", "field/event.h", "scene_ids.h", "scene_exits.h", "game/game.h",
+                             "system/system.h", "field/field.h")
+
     # Battles (gsmap.encounters)
     ENCOUNTER_ZONES = f"{SRC}/field/encounter_zones.c"
     ENCOUNTER_RULES = f"{SRC}/field/world_map_encounter_rules.c"
@@ -204,6 +245,8 @@ def state_names(root):
 
 def mod_includes(root):
     """The headers mod.c includes, as this checkout lays them out."""
+    if MOD_INCLUDES_GAME:
+        return MOD_INCLUDES_GAME
     if os.path.isdir(os.path.join(root, INCLUDE, "module")):
         return MOD_INCLUDES_FLAT
     return MOD_INCLUDES if state_names(root) else MOD_INCLUDES_WORK

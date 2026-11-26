@@ -397,7 +397,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
         family = tilesetmod.block_family(project, info)
         marker_path, marker_table = project.load_markers(info) if project.has_markers(info) else (None, None)
         grid_path = info.grid_path()
-        return {
+        out = {
             "number": n,
             "folder": os.path.relpath(info.folder, project.root),
             "tileset": info.tileset,
@@ -434,6 +434,8 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 if tuple(r[:3]) != (0xFF, 0xFF, 0xFF)
             ],
             "markers_editable": bool(marker_path) and len(project.marker_users(marker_path)) == 1,
+            # The Lost Age's chests stand on scene points: moving one rewrites no cell.
+            "marker_cells": project.has_markers(info),
             "grids": planes,
             # layers the game shows faintly, as light glows (see Project.blend)
             "blend": project.blend(info),
@@ -442,6 +444,11 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
             # 0xfff cells numbered as the game numbers them at load
             "blocks": project.resolved_blocks(info) if planes["metatile"] else None,
         }
+        if not project.has_markers(info) and layout.GAME == "tla":
+            # Its treasure, one marker per scene point a row stands on (gsmap.treasure).
+            te = ChestEditor(project, None, names).treasure()
+            out["markers"], out["markers_editable"] = te.markers(info), te.editable(info)
+        return out
 
     def png(img):
         buf = io.BytesIO()
@@ -702,7 +709,9 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     return self.send_bytes(body, "image/png")
                 m = re.fullmatch(r"/api/map/(\w+)/chests", path)
                 if m and m.group(1) in project.maps:
-                    return self.send_json(ChestEditor(project, scenes(), names).list(project.maps[m.group(1)]))
+                    # The Lost Age's chests don't need the scene overlays (gsmap.treasure).
+                    return self.send_json(ChestEditor(project, None if layout.GAME == "tla" else scenes(), names)
+                                          .list(project.maps[m.group(1)]))
                 m = re.fullmatch(r"/api/map/(\w+)/scenes", path)
                 if m and m.group(1) in project.maps:
                     return self.send_json(map_scenes(m.group(1)))
@@ -829,7 +838,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 m = re.fullmatch(r"/api/map/(\w+)/chest", path)
                 if m and m.group(1) in project.maps:
                     n = m.group(1)
-                    ce = ChestEditor(project, scenes(), names)
+                    ce = ChestEditor(project, None if layout.GAME == "tla" else scenes(), names)
                     x, z, action = int(body["x"]), int(body["z"]), body.get("action")
                     with writing({"add": N_("adding a chest"), "remove": N_("removing a chest")}.get(action, N_("a chest change")), n):
                         try:

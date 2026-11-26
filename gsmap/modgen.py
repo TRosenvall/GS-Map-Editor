@@ -27,16 +27,18 @@ from .scenes import KINDS, encode_rows
 
 STEP_TRIGGER = 2
 
-HEADER_TYPES = {
-    "entrances": "const struct SceneEntrance *",
-    "exits": "const u32 *",
-    "placements": "const struct ActorPlacement *",
-    "events": "const struct Trigger *",
-    "regions": "const struct SceneExitRegion *",
-}
-# struct SceneEntryPoints' member for each of the editor's kinds.
-ENTRY_FIELDS = {"entrances": "entrances", "exits": "exits", "placements": "actorPlacements",
-                "events": "triggers", "regions": "regions"}
+
+
+def header_types():
+    """The C type each of the editor's kinds of table is returned as."""
+    return {
+        "entrances": "const struct SceneEntrance *",
+        "exits": "const u32 *",
+        "placements": "const struct ActorPlacement *",
+        "events": "const struct Trigger *",
+        "regions": f"const struct {layout.REGION_STRUCT} *",
+    }
+# The overlay table's member for each of the editor's kinds: layout.ENTRY_FIELDS.
 
 
 _PARSED = {}  # overrides.json path -> (mtime, parsed)
@@ -125,8 +127,8 @@ HOOK_H = """/* gs-mapedit's single hook into the engine.
 #define GSMOD_HOOK_H
 #include "mod_config.h"
 #ifdef GSMOD
-struct SceneEntryPoints;
-void Mod_SceneLoaded(int scene, struct SceneEntryPoints *entries);
+struct ENTRY_STRUCT;
+void Mod_SceneLoaded(int scene, struct ENTRY_STRUCT *entries);
 #define MOD_SCENE_LOADED(scene, entries) Mod_SceneLoaded((scene), (entries))
 #else
 #define MOD_SCENE_LOADED(scene, entries) ((void)0)
@@ -175,7 +177,7 @@ def ensure_hook(root):
     os.makedirs(mod_dir, exist_ok=True)
     path = os.path.join(mod_dir, "mod_hook.h")
     if not os.path.exists(path):
-        atomic_write(path, HOOK_H)
+        atomic_write(path, HOOK_H.replace("ENTRY_STRUCT", layout.ENTRY_STRUCT))
 
 
 def fingerprint(overlay, symbol):
@@ -281,7 +283,7 @@ def window_colour_fields(root):
     named ones since alchemy 35909133bc, an array of two before."""
     for rel in ("include/system/main_routine_state.h", "include/system/main_routine_work.h",
                 "include/main_routine_work.h"):
-        path = os.path.join(root, "games/tbs", rel)
+        path = os.path.join(root, layout.GAME_DIR, rel)
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 if re.search(r"\bwindowHue\s*;", f.read()):
@@ -328,7 +330,7 @@ def generate(root, scenes, overrides):
     step_messages = sorted({r["value"] for t in tables if t["kind"] == "events" for r in t["rows"] if is_step_message(r)})
     cases = []
     if by_overlay:
-        lines.append("#ifdef TBS_EDITION_EN")
+        lines.append(f"#ifdef {layout.EDITION_DEFINE}")
         lines += step_message_functions(step_messages)
     for ovl, ts in sorted(by_overlay.items()):
         o = scenes.overlay(ovl)
@@ -353,29 +355,29 @@ def generate(root, scenes, overrides):
             getter = o.getters[kind]
             fn = f"Mod_{ovl:x}_Get_{kind}"
             lines.append(f"/* wraps {o.getter_name(kind) or hex(getter)} */")
-            lines.append(f"static {HEADER_TYPES[kind]}{fn}(void) {{")
+            lines.append(f"static {header_types()[kind]}{fn}(void) {{")
             lines.append(f"  const void *t = ((ModGetter)0x{getter:08x})();")
             for t in kts:
                 addr = o.tables[t["symbol"]]["addr"]
                 lines.append(f"  if (t == (const void *)0x{addr:08x}) /* {t['symbol']} */")
-                lines.append(f"    return ({HEADER_TYPES[kind]})Mod_{ovl:x}_{t['symbol']};")
-            lines.append(f"  return ({HEADER_TYPES[kind]})t;")
+                lines.append(f"    return ({header_types()[kind]})Mod_{ovl:x}_{t['symbol']};")
+            lines.append(f"  return ({header_types()[kind]})t;")
             lines.append("}")
             lines.append("")
-            assigns.append(f"    entries->{ENTRY_FIELDS[kind]} = {fn};")
+            assigns.append(f"    entries->{layout.ENTRY_FIELDS[kind]} = {fn};")
         ids = [s["id"] for s in scenes.scenes if s["overlay"] == ovl]
         cases.append((ovl, ids, assigns))
 
     playable = bool(overrides.data.get("playable"))
     if playable:
         if not by_overlay:
-            lines.append("#ifdef TBS_EDITION_EN")
+            lines.append(f"#ifdef {layout.EDITION_DEFINE}")
         hue, brightness = window_colour_fields(root)
         lines += [line.replace("WINDOW_HUE", hue).replace("WINDOW_BRIGHTNESS", brightness) for line in PLAYTEST_C]
-    lines.append("void Mod_SceneLoaded(int scene, struct SceneEntryPoints *entries) {")
+    lines.append(f"void Mod_SceneLoaded(int scene, struct {layout.ENTRY_STRUCT} *entries) {{")
     if playable:
         lines.append("  if (scene == (s32)&SceneId_Title && gModPlaytestTarget != PLAYTEST_NONE &&")
-        lines.append("      gMainRoutineWork.entrance == TITLE_AFTER_RUN) /* as at power-on */")
+        lines.append(f"      gMainRoutineWork.entrance == {layout.TITLE_POWER_ON}) /* as at power-on */")
         lines.append("    entries->initialize = Mod_PlaytestStart;")
     if cases:
         lines.append("  switch (scene) {")
@@ -390,16 +392,16 @@ def generate(root, scenes, overrides):
     lines.append("  (void)entries;")
     lines.append("}")
     if by_overlay or playable:
-        lines.append("#endif /* TBS_EDITION_EN */")
+        lines.append(f"#endif /* {layout.EDITION_DEFINE} */")
     lines.append("#endif /* GSMOD */")
     text = "\n".join(lines) + "\n"
     if by_overlay or playable:
         # Mod_SceneLoaded must exist in every edition; the EN-only block above
         # holds it, so give the other editions an empty one.
         text = text.replace(
-            "#endif /* TBS_EDITION_EN */\n",
-            "#else\nvoid Mod_SceneLoaded(int scene, struct SceneEntryPoints *entries) {\n"
-            "  (void)scene;\n  (void)entries;\n}\n#endif /* TBS_EDITION_EN */\n",
+            f"#endif /* {layout.EDITION_DEFINE} */\n",
+            f"#else\nvoid Mod_SceneLoaded(int scene, struct {layout.ENTRY_STRUCT} *entries) {{\n"
+            f"  (void)scene;\n  (void)entries;\n}}\n#endif /* {layout.EDITION_DEFINE} */\n",
         )
     text = engine_spelling(root, text)
     mod_dir = overrides.dir
