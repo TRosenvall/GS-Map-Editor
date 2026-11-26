@@ -568,7 +568,10 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     return self.send_json({"places": places,
                                            "regions": worldmod.region_names(w, places, names),
                                            "blocks": len(w.block_tiles),
-                                           "icon_sprites": worldmod.icon_sprites(project, scenes(), names)})
+                                           "icon_sprites": worldmod.icon_sprites(project, scenes(), names),
+                                           "model": worldmod.model()})
+                if path == "/api/world/model":
+                    return self.send_json(worldmod.model())
                 if path == "/api/world/encounters":
                     w = world()
                     try:
@@ -581,11 +584,12 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 m = re.fullmatch(r"/api/world/(chunk|walk|kind)/(\d+)/(\d+)\.png", path)
                 if m:
                     what, cx, cy = m.group(1), int(m.group(2)), int(m.group(3))
-                    if not (0 <= cx < 16 and 0 <= cy < 16):
+                    if not (0 <= cx < worldmod.chunks() and 0 <= cy < worldmod.chunks()):
                         return self.send_json({"error": "no such chunk"}, 404)
                     w = world()
                     make = {"chunk": lambda: w.render_chunk(cx, cy), "walk": lambda: w.render_walk(cx, cy),
-                            "kind": lambda: w.render_kind(cx, cy, KIND_COLOURS)}[what]
+                            "kind": lambda: w.render_kind(cx, cy, KIND_COLOURS if w.region_sets is None
+                                                          else worldmod.region_colours())}[what]
                     return self.send_bytes(cache.get(("world", what, cx, cy), lambda: png(make())), "image/png")
                 m = re.fullmatch(r"/api/world/cells/(\d+)/(\d+)", path)
                 if m:
