@@ -3035,7 +3035,7 @@ async function checkFirst(anyway) {
 async function doBuild() {
   if (!await saveFirst() || !await checkFirst(T('Build anyway?'))) return;
   $('#build').disabled = true; status(T('Building your game…'));
-  const r = await api('/api/build', { target: 'tbs-en' });
+  const r = await api('/api/build', { target: EDITION });
   $('#build').disabled = false;
   if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
   log(r.tail.join('\n'));

@@ -25,15 +25,8 @@ from .fsio import atomic_write
 from .i18n import N_, tr, translate
 from .messages import Messages
 
-ZONES = f"{layout.SRC}/field/encounter_zones.c"
-RULES = f"{layout.SRC}/field/world_map_encounter_rules.c"
-# BATTLE_ENVIRONMENT_*, WORLD_MAP_ENCOUNTER_REGION_* (in module/field/field.h before 2026-11-17),
-# and since 2026-11-25 ENCOUNTER_ZONE_* (enum EncounterZoneId), which the rules name zones by.
-RULE_NAMES = (f"{layout.INCLUDE}/field/field.h", f"{layout.INCLUDE}/module/field/field.h",
-              f"{layout.INCLUDE}/field/field_sequence.h")
-SCENE_RULES = f"{layout.SRC}/field/encounter_rules.s"  # gScene_EncounterRules: places' zones
-FORMATIONS = f"{layout.SRC}/battle/formations.c"
-ENEMY_IDS = f"{layout.INCLUDE}/enemy_ids.h"
+# Paths: layout.ENCOUNTER_ZONES, ENCOUNTER_RULES, ENCOUNTER_RULE_NAMES, SCENE_ENCOUNTER_RULES,
+# FORMATIONS and ENEMY_IDS (per game).
 MAX_GROUPS = 8   # ENCOUNTER_GROUP_COUNT
 FIELDS = {"rate", "level", "formations", "weights"}  # struct EncounterZone, as this editor reads and writes it
 FORESTS = {2, 6}  # BATTLE_ENVIRONMENT_FOREST, BATTLE_ENVIRONMENT_SNOW_FOREST
@@ -73,7 +66,7 @@ def _constants(root):
     header that names regions and battle environments."""
     out = {}
     pattern = re.compile(r"^\s*(?:#define\s+)?([A-Z][A-Z0-9_]+)\s*=?\s*(-?(?:0x[0-9a-fA-F]+|\d+))\b", re.M)
-    for rel in RULE_NAMES:
+    for rel in layout.ENCOUNTER_RULE_NAMES:
         with contextlib.suppress(OSError):
             for name, value in pattern.findall(_read(root, rel)):
                 out.setdefault(name, int(value, 0))
@@ -139,7 +132,7 @@ def _ints(v):
 class Encounters:
     def __init__(self, root):
         self.root = root
-        self.text = _read(root, ZONES)
+        self.text = _read(root, layout.ENCOUNTER_ZONES)
         self.zones = [self._zone(self.text[a:b]) for a, b in _entries(self.text, "gEncounterZones")]
         self.rules = self._rules()
         self.scene_rules = self._scene_rules()
@@ -156,7 +149,7 @@ class Encounters:
                 "formations": f, "weights": w + [0] * (len(f) - len(w))}
 
     def _rules(self):
-        text = _strip_comments(_read(self.root, RULES))
+        text = _strip_comments(_read(self.root, layout.ENCOUNTER_RULES))
         start, end = _array_body(text, "gWorldMap_EncounterRules")
         # Plain numbers, or (alchemy from 2026-11-13) one {region, environment,
         # flag, zone} per rule with regions and environments by name.
@@ -172,7 +165,7 @@ class Encounters:
         except KeyError:
             # Named values (a region or zone by name) would shift every rule after them.
             raise ValueError(tr("The world map's battle rules ({path}) aren't plain numbers any more; "
-                                "this version of the game source is newer than the editor.", path=RULES)) from None
+                                "this version of the game source is newer than the editor.", path=layout.ENCOUNTER_RULES)) from None
         out = []
         for i in range(0, len(values) - 3, 4):
             region, env, flag, zone = values[i:i + 4]
@@ -187,7 +180,7 @@ class Encounters:
         doesn't turn off gives the zones (Encounter_SelectMapZones): encounter
         ground A (walkability 240) takes the zone, or with shift ordinary ground."""
         try:
-            text = _read(self.root, SCENE_RULES)
+            text = _read(self.root, layout.SCENE_ENCOUNTER_RULES)
         except OSError:
             return []
         # The flag is a number, or (since 2026-11-17) its name in flags.h.
@@ -244,10 +237,10 @@ class Encounters:
         return [dict(b, when="; ".join(b["when"])) for b in merged.values()]
 
     def _enemies(self):
-        text = _strip_comments(_read(self.root, ENEMY_IDS))
+        text = _strip_comments(_read(self.root, layout.ENEMY_IDS))
         m = re.search(r"enum\s+EnemyId\s*\{(.*?)\}", text, re.S)
         if not m:
-            raise ValueError(tr("Can't find the enemy list ({path}).", path=ENEMY_IDS))
+            raise ValueError(tr("Can't find the enemy list ({path}).", path=layout.ENEMY_IDS))
         # Rows in order, each `NAME` or `NAME = ENEMY_ID_FIRST + n`; since
         # 2026-11-17 unused rows are left out, so a gap keeps its number.
         ids, n = [], 0
@@ -270,7 +263,7 @@ class Encounters:
                 for i, e in enumerate(ids)]
 
     def _formations(self):
-        text = _read(self.root, FORMATIONS)
+        text = _read(self.root, layout.FORMATIONS)
         rows = {e["id"]: i for i, e in enumerate(self.enemies)}
         out, last = [], _array_body(text, "gFormations")[0]
         for a, b in _entries(text, "gFormations"):
@@ -391,7 +384,7 @@ class Encounters:
         lines.append("    }")
         self.text = self.text[:a] + "\n".join(lines) + self.text[b:]
         self.zones[zone_id] = new
-        atomic_write(os.path.join(self.root, ZONES), self.text)
+        atomic_write(os.path.join(self.root, layout.ENCOUNTER_ZONES), self.text)
         return True
 
 
@@ -401,7 +394,7 @@ def restore_zones(root, original, zone_ids):
     None, with nothing changed, when the two can't be matched: a different
     number of zones, or the original written with fields this source no longer
     has (an older alchemy's file wouldn't build)."""
-    text = _read(root, ZONES)
+    text = _read(root, layout.ENCOUNTER_ZONES)
     was, now = _entries(original, "gEncounterZones"), _entries(text, "gEncounterZones")
     if len(was) != len(now):
         return None
@@ -415,5 +408,5 @@ def restore_zones(root, original, zone_ids):
             text = text[:a] + original[oa:ob] + text[b:]
             changed += 1
     if changed:
-        atomic_write(os.path.join(root, ZONES), text)
+        atomic_write(os.path.join(root, layout.ENCOUNTER_ZONES), text)
     return changed

@@ -29,7 +29,7 @@ import hashlib
 import os
 import re
 
-from . import fsio
+from . import fsio, layout
 from .fsio import atomic_write
 from .i18n import tr
 
@@ -145,8 +145,19 @@ def save(grid, path):
 
 # ---- the table layout (since 2026-11-25) -----------------------------------
 
-TABLE_PLANES = (("metatile", "grid_picture"), ("collision", "grid_behavior"), ("shape", "grid_shape"))
 ACTORS = "grid_actors"
+# Each plane's table. In The Lost Age grid_shape.tsv holds each cell's
+# attribute flags and the height (shape) index is shape_grid.tsv, a block of
+# its own in contents.tsv that a place can borrow apart from its grid.
+_TABLE_PLANES = {"tbs": (("metatile", "grid_picture"), ("collision", "grid_behavior"), ("shape", "grid_shape")),
+                 "tla": (("metatile", "grid_picture"), ("collision", "grid_behavior"), ("flags", "grid_shape"),
+                         ("shape", "shape_grid"))}
+# picture table -> the shape_grid table it goes with, where that's in another folder
+SHAPE_GRIDS = {}
+
+
+def table_planes():
+    return _TABLE_PLANES[layout.GAME]
 ACTORS_HEADER = "column\trow\tlayer\tpriority"
 
 
@@ -159,7 +170,11 @@ def table_paths(picture_path):
     """{name: path} of the four tables of the grid whose picture table this is."""
     folder, name = os.path.split(picture_path)
     suffix = name[len("grid_picture"):]  # ".tsv", "_es.tsv"
-    return {stem: os.path.join(folder, stem + suffix) for stem in ("grid_picture", "grid_behavior", "grid_shape", ACTORS)}
+    paths = {stem: os.path.join(folder, stem + suffix) for _, stem in table_planes()}
+    paths[ACTORS] = os.path.join(folder, ACTORS + suffix)
+    if "shape_grid" in paths and picture_path in SHAPE_GRIDS:
+        paths["shape_grid"] = SHAPE_GRIDS[picture_path]
+    return paths
 
 
 class _Ints(dict):
@@ -217,7 +232,7 @@ class TableGrid:
         grid_actors.tsv with no rows, so the file goes (or never comes)."""
         words = self.planes["metatile"]
         out = {}
-        for name, stem in TABLE_PLANES:
+        for name, stem in table_planes():
             rows = [[w & 0xFFF for w in r] for r in words] if name == "metatile" else self.planes[name]
             out[self.paths[stem]] = _plane_text(rows)
         actors = [f"{x}\t{y}\t{(w >> 12) & 3}\t{w >> 14}" for y, r in enumerate(words) for x, w in enumerate(r) if w >> 12]
@@ -244,7 +259,7 @@ def load_tables(picture_path, shared=False):
 
 def parse_tables(paths, texts, shared=False):
     """A TableGrid from its files' texts ({path: text}; the actors' may be missing)."""
-    planes = {name: parse_plane(texts[paths[stem]], shared) for name, stem in TABLE_PLANES}
+    planes = {name: parse_plane(texts[paths[stem]], shared) for name, stem in table_planes()}
     words = planes["metatile"]
     actors = texts.get(paths[ACTORS])
     if actors is not None:

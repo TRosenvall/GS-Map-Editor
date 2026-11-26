@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import zlib
 
+from . import layout
 from .i18n import N_, tr, translate
 
 SOURCE_READ, TARGET_READ, SOURCE_COPY, TARGET_COPY = range(4)
@@ -219,7 +220,8 @@ def base_commit(root, settings=None):
     return git(root, "rev-parse", "HEAD")
 
 
-def expected_sha1(root, commit, edition="tbs-en"):
+def expected_sha1(root, commit, edition=None):
+    edition = edition or layout.EDITION
     text = git(root, "show", f"{commit}:rom.sha1") or ""
     for line in text.splitlines():
         parts = line.split()
@@ -228,7 +230,8 @@ def expected_sha1(root, commit, edition="tbs-en"):
     return None
 
 
-def stock_rom(root, cache_dir, env, log, edition="tbs-en", settings=None):
+def stock_rom(root, cache_dir, env, log, edition=None, settings=None):
+    edition = edition or layout.EDITION
     """Path of the stock build of the mod's base commit, building it if needed."""
     commit = base_commit(root, settings)
     if not commit:
@@ -299,10 +302,12 @@ def file_base(out_dir, name, keep=False):
     return free
 
 
-def export(root, out_dir, cache_dir, env, log, name, author="", description="", edition="tbs-en", settings=None,
+def export(root, out_dir, cache_dir, env, log, name, author="", description="", edition=None, settings=None,
            ips=False, keep=False):
     """Build the mod, make the patch, check it, write <slug>.bps and a readme
     (with `keep`, beside an earlier export of the same name, not over it)."""
+    edition = edition or layout.EDITION
+    title = EDITIONS[edition.split("-")[0]]
     log(tr("Building your mod…"))
     p = subprocess.Popen(["make", "-j4", edition], cwd=root, env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True)
@@ -316,7 +321,7 @@ def export(root, out_dir, cache_dir, env, log, name, author="", description="", 
     if mod == stock:
         raise ValueError(tr("your build is identical to the unmodified game: nothing to export yet"))
     log(tr("Making the patch…"))
-    meta = f"name: {name}\nauthor: {author}\ndescription: {description}\nfor: Golden Sun ({edition}), SHA-1 {want}\n"
+    meta = f"name: {name}\nauthor: {author}\ndescription: {description}\nfor: {title} ({edition}), SHA-1 {want}\n"
     patch = bps_encode(stock, mod, meta.encode("utf-8"))
     if bps_apply(stock, patch) != mod:
         raise ValueError(tr("the patch didn't reproduce your build (a bug in the editor; please report it)"))
@@ -331,7 +336,7 @@ def export(root, out_dir, cache_dir, env, log, name, author="", description="", 
         if description:
             f.write(description.strip() + "\n\n")
         f.write("How to play\n-----------\n"
-                "1. Start from your own copy of Golden Sun (the English edition).\n"
+                f"1. Start from your own copy of {title} (the English edition).\n"
                 f"   It must be the unmodified game: SHA-1 {want}.\n"
                 f"2. Apply {os.path.basename(base)}.bps with a BPS patcher, for example\n"
                 "   Rom Patcher JS (https://www.marcrobledo.com/RomPatcher.js/), Floating IPS or GS Map Editor.\n"

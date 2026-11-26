@@ -486,7 +486,7 @@ class Update:
             self.bootstrapped = True
             self._run_cmd(["make", "bootstrap"])
         self.say(tr("Building the game with your mod…"))
-        self._run_cmd(["make", "-j4", "tbs-en"])
+        self._run_cmd(["make", "-j4", layout.EDITION])
         problems = preflight.check(root)
         if problems:
             raise Stop(str(problems[0]))
@@ -509,7 +509,7 @@ class Update:
             self._clear_build_state()
         if self.bootstrapped:
             self._run_cmd(["make", "bootstrap"])
-        self._run_cmd(["make", "-j4", "tbs-en"])
+        self._run_cmd(["make", "-j4", layout.EDITION])
 
     def _clear_build_state(self):
         root = self.root

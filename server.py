@@ -1097,8 +1097,8 @@ def make_handler(project, token=None, local_only=True):
                     host.reveal(target)
                     return self.send_json({"ok": True})
                 if path == "/api/build":
-                    target = body.get("target", "tbs-en")
-                    if not re.fullmatch(r"(compare-)?tbs-(en|ja|de|es|fr|it)", target):
+                    target = body.get("target", layout.EDITION)
+                    if not re.fullmatch(r"(compare-)?(tbs|tla)-(en|ja|de|es|fr|it)", target) or layout.GAME not in target:
                         return self.send_json({"error": "unknown build target"}, 400)
                     with write_lock:
                         return self.send_json(run_build(target, True if body.get("playable") else None))

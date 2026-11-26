@@ -391,7 +391,7 @@ $('#undo').onclick = () => historyStep(false, reloadWorld);
 $('#redo').onclick = () => historyStep(true, reloadWorld);
 $('#build').onclick = async () => {
   $('#build').disabled = true; status(T('Building your game…'));
-  const r = await api('/api/build', { target: 'tbs-en' }); $('#build').disabled = false;
+  const r = await api('/api/build', { target: EDITION }); $('#build').disabled = false;
   if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
   if (r.exit === 0) return status(`<span class="ok">${T('Your game is built.')}</span>`);
   failDialog(T("Your changes couldn't be turned into a game"), T('Your files are safe. Use Undo to step back, then try again.'), (r.tail || []).join('\n'));

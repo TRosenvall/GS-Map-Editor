@@ -49,7 +49,7 @@ async function buildAndPlay(button, scene, entrance) {
   if (button) button.disabled = true;
   try {
     status(T('Getting your game ready… (usually under a minute)'));
-    const b = await api('/api/build', { target: 'tbs-en', playable: true });
+    const b = await api('/api/build', { target: EDITION, playable: true });
     if (b.error) { failDialog(T("Your game couldn't be built"), b.error, b.error); status(''); return false; }
     if (b.exit !== 0) {
       failDialog(T("Your changes couldn't be turned into a game"),

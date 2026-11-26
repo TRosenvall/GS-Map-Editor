@@ -60,7 +60,6 @@ PROBE_OFFSETS = {(dx, dz): tuple((8 * (dx * c - dz * s), 8 * (dz * c + dx * s)) 
 # one), floor(x + ax) is x + floor(ax), so a probe needs no rounding of its own.
 PROBE_STEPS = {d: tuple((math.floor(ax), math.floor(az)) for ax, az in offsets) for d, offsets in PROBE_OFFSETS.items()}
 
-TABLES = f"{layout.SRC}/field/terrain_tables.c"
 GRAPHS_KEPT = 8  # walking graphs kept for reuse (Walk._build), the newest
 _GRAPHS = collections.OrderedDict()
 _GRAPHS_LOCK = threading.Lock()
@@ -68,7 +67,7 @@ _GRAPHS_LOCK = threading.Lock()
 
 def _tables(games_root):
     """gTerrain_LerpWeightTable and gTerrain_SampleIndexTable, read from the checkout."""
-    path = os.path.join(games_root, TABLES)
+    path = os.path.join(games_root, layout.TERRAIN_TABLES)
     with open(path, encoding="utf-8") as f:
         text = re.sub(r"/\*.*?\*/|//[^\n]*", "", f.read(), flags=re.S)
     out = []
@@ -76,7 +75,7 @@ def _tables(games_root):
     for names in (("gTerrain_RoundedSquareMask", "gTerrain_LerpWeightTable"), ("gTerrain_SampleIndexTable",)):
         m = next(filter(None, (re.search(rf"{name}\s*\[\s*256\s*\]\s*=\s*\{{(.*?)\}}", text, re.S) for name in names)), None)
         if not m:
-            raise ValueError(f"{names[-1]} isn't in {TABLES}")
+            raise ValueError(f"{names[-1]} isn't in {layout.TERRAIN_TABLES}")
         values = [int(v, 0) for v in re.findall(r"0x[0-9a-fA-F]+|\d+", m.group(1))]
         if len(values) != 256:
             raise ValueError(f"{name} doesn't have 256 entries")

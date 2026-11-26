@@ -73,13 +73,13 @@ INTERNATIONAL = 1  # EDITION_INTERNATIONAL for the English edition
 
 def resolve_asset(games_root, path):
     """Absolute path of an .incbin or grid-index path, in any of alchemy's
-    conventions: repository-relative ("games/tbs/src/map/..."), the older
+    conventions: repository-relative ("games/<game>/src/map/..."), the older
     shared folder ("common/map/..."), or relative to the game's src."""
     if path.startswith("games/"):
         return os.path.join(os.path.dirname(games_root), path)
     if path.startswith("common/"):
         return os.path.join(games_root, "common/src", path[len("common/"):])
-    return os.path.join(games_root, "tbs/src", path)
+    return os.path.join(games_root, layout.GAME, "src", path)
 
 
 def _kept_lines(text, defined):
@@ -258,7 +258,7 @@ def _norm(label):
 # sits beside it: map_es.grid.lz -> grid_picture_es.tsv, shapes.table.lz ->
 # shapes.tsv, cell_tiles.delta1.lz -> cell_tiles.tsv.
 CONTENT_KINDS = {"cell_tiles": "CELL_PICTURES", "shapes": "SHAPES", "grid": "GRID",
-                 "animation": "ANIMATION", "blend": "BLEND"}
+                 "animation": "ANIMATION", "blend": "BLEND", "shape_grid": "SHAPE_GRID"}
 
 
 def _content_source(path, kind):
@@ -346,6 +346,9 @@ class MapInfo:
                 # FOLDER/FILE is another map's table
                 packed = os.path.join(maps_dir, file) if "/" in file else os.path.join(folder, file)
                 info.sources[CONTENT_KINDS[block]] = _content_source(packed, CONTENT_KINDS[block])
+        grid, shape_grid = info.sources.get("GRID"), info.sources.get("SHAPE_GRID")
+        if grid and shape_grid and os.path.dirname(shape_grid) != os.path.dirname(grid):
+            gridmod.SHAPE_GRIDS[grid] = shape_grid  # borrowed apart from the grid (The Lost Age)
         info.tileset = info.palette = info.resources = None
         info.alternates = []
         return info
@@ -778,11 +781,20 @@ class Project:
 
     def load_markers(self, info):
         """(path, Spots or Markers), which save themselves back to path."""
+        if not self.has_markers(info):
+            raise ValueError(tr("this place keeps its chests in the game's chest table, not beside the map"))
         path = self.marker_path(info)
         return path, (Spots(path) if info.spots else Markers(path))
 
+    def has_markers(self, info):
+        """Whether chests are cell markers beside the map: not in The Lost Age,
+        whose chests are rows of field/scene_items.s at points.tsv's points."""
+        return not (info.tables_layout() and info.spots is None and layout.GAME == "tla")
+
     def markers(self, info):
         """(x, z, id) rows, end marker excluded."""
+        if not self.has_markers(info):
+            return []
         _, t = self.load_markers(info)
         return [tuple(r[:3]) for r in t.rows if tuple(r[:3]) != (0xFF, 0xFF, 0xFF)]
 

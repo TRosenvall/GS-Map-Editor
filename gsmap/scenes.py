@@ -320,7 +320,7 @@ class Scenes:
     def __init__(self, root, edition="en"):
         self.root = root
         self.edition = edition
-        self.out = os.path.join(root, "out", f"tbs-{edition}")
+        self.out = os.path.join(root, "out", f"{layout.GAME}-{edition}")
         self.scenes = self._read_scene_table()
         self._overlays = {}
         # Since 2026-11-25 an overlay builds as overlays/<its name>.elf.
@@ -343,7 +343,7 @@ class Scenes:
         try:
             stamp = os.stat(base + ".elf").st_mtime_ns
         except FileNotFoundError:
-            raise FileNotFoundError(f"{base}.elf: build tbs-{self.edition} first") from None
+            raise FileNotFoundError(f"{base}.elf: build {layout.GAME}-{self.edition} first") from None
         hit = self._overlays.get(ovl_id)
         if hit is None or hit[0] != stamp:  # a build replaces them
             hit = self._overlays[ovl_id] = (stamp, Overlay(ovl_id, base + ".elf", base + ".bin"))

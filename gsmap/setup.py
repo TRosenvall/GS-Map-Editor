@@ -357,7 +357,7 @@ def start(action, root, workspace=None):
     if action == "bootstrap":
         return Job(tr("Compilers"), [["make", "bootstrap"]], cwd=root), None
     if action == "build":
-        return Job(tr("First build"), [["make", "-j4", "tbs-en"]], cwd=root), None
+        return Job(tr("First build"), [["make", "-j4", layout.EDITION]], cwd=root), None
     raise ValueError(f"unknown step {action}")
 
 
