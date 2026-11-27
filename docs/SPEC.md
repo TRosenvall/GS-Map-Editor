@@ -96,7 +96,7 @@ The checklist is in `local-connections.md` §6:
 Caveats:
 - The pause-screen map (`picture.png`) is separate art, so it needs repainting by hand after coastline edits.
 - There are no per-language overworld variants in TBS.
-- The Lost Age's overworld differs (2048 chunks, 32×32, four graphics sets, town icons in one table); new icons can't be added there yet.
+- The Lost Age's overworld differs (2048 chunks, 32×32, four graphics sets, town icons in one table, `gWorldMapPlaces`); new icons are rows after the ship's, so the game's own never renumber.
 
 ## Build plan
 

@@ -47,15 +47,20 @@ def read(root, rel):
 
 def fixture(tmp):
     """games/tla with the files these tests write copied (the world map, its
-    places table and the zones), everything else linked to the checkout."""
+    places table, the zones, and what the mod writes: its folder, the hook
+    and the link script), everything else linked to the checkout."""
     real, mine = os.path.join(source, "games/tla"), os.path.join(tmp, "games/tla")
     os.makedirs(os.path.join(mine, "src/map"))
     os.makedirs(os.path.join(mine, "src/field"))
     for name in os.listdir(real):
-        if name != "src":
+        if name == "ld_script.ld":
+            shutil.copy(os.path.join(real, name), os.path.join(mine, name))
+        elif name != "src":
             os.symlink(os.path.join(real, name), os.path.join(mine, name))
     for name in os.listdir(os.path.join(real, "src")):
-        if name not in ("map", "field"):
+        if name in ("mod", "system"):
+            shutil.copytree(os.path.join(real, "src", name), os.path.join(mine, "src", name), symlinks=True)
+        elif name not in ("map", "field"):
             os.symlink(os.path.join(real, "src", name), os.path.join(mine, "src", name))
     for name in os.listdir(os.path.join(real, "src/map")):
         src = os.path.join(real, "src/map", name)
@@ -101,7 +106,7 @@ steps = [(gx, gy, (v >> 16) & 0xFF) for gx, gy, v in w.shown_words() if 1 <= (v 
 check("some cells carry step codes 1-230", len(steps) > 0, len(steps))
 m = worldmod.model()
 check("the page is told the world's size and region bits",
-      m["chunks"] == 32 and m["region_mask"] == 0x3F and m["encounter_regions"] == 20 and not m["can_add_icons"])
+      m["chunks"] == 32 and m["region_mask"] == 0x3F and m["encounter_regions"] == 20 and m["can_add_icons"])
 
 with tempfile.TemporaryDirectory() as tmp:
     fixture(tmp)
@@ -135,9 +140,36 @@ with tempfile.TemporaryDirectory() as tmp:
           places_text.count("\n") == read(tmp, layout.WORLD_PLACES).count("\n"))
     worldmod.set_place_position(tmp, 6, icons[6]["x"], icons[6]["z"])
     check("moving it back gives the file back byte for byte", read(tmp, layout.WORLD_PLACES) == places_text)
-    refused("new icons are refused with a message",
-            lambda: worldmod.add_icon(tw, None, None, None, 100, 100, 1, 1, 0))
-    refused("the game's icons can't be removed", lambda: worldmod.remove_icon(tw, None, None, None, 0))
+
+    # ---- new town icons: rows after the ship's, their triggers follow them ------------
+    from gsmap.names import Names
+    from gsmap.scenes import Scenes
+    tp, tsc, tnames = Project(tmp), Scenes(tmp), Names(tmp)
+    places_text = read(tmp, layout.WORLD_PLACES)
+    sprites = worldmod.icon_sprites(tp, tsc, tnames)
+    check("new icons can use the world map's pictures of places",
+          sprites and all(tnames.sprite_name(s["sprite"]) for s in sprites), sprites[:3])
+    stock = len(icons)
+    one = worldmod.add_icon(tw, tp, tsc, tnames, 10300, 8400, sprites[0]["sprite"], 16, 0)
+    two = worldmod.add_icon(tw, tp, tsc, tnames, 10400, 8400, sprites[1]["sprite"], 17, 0)
+    check("a new icon goes after the ship's row, with trigger 100 + its row",
+          one["actor"] == stock and one["trigger"] == 100 + stock and two["actor"] == stock + 1, (one, two))
+    now = worldmod.world_places(tw, tp, tsc, tnames)["icons"]
+    check("both are listed as added, leading where they were told",
+          [(i["added"], i["lead"] and i["lead"]["scene"]) for i in now[-3:]] == [(False, None), (True, 16), (True, 17)],
+          [(i["added"], i["lead"]) for i in now[-3:]])
+    check("the original rows are untouched", worldmod.place_icons(tmp)[:stock] == icons)
+    check("the English edition's rows only: the last original row is the ship's",
+          stock == 81 and icons[-1]["marker"] == worldmod.SHIP_MARKER, stock)
+    refused("one of the game's own places can't be removed", lambda: worldmod.remove_icon(tw, tp, tsc, tnames, 5))
+    worldmod.remove_icon(tw, tp, tsc, tnames, one["actor"])
+    now = worldmod.world_places(tw, tp, tsc, tnames)["icons"]
+    check("removing the first moves the second up, its trigger with it",
+          len(now) == stock + 1 and now[-1]["lead"] and now[-1]["lead"]["scene"] == 17, now[-1])
+    worldmod.remove_icon(tw, tp, tsc, tnames, stock)
+    check("removing both gives the places table back byte for byte", read(tmp, layout.WORLD_PLACES) == places_text)
+    check("and the world map's triggers and exits as they were",
+          not worldmod.world_places(tw, tp, tsc, tnames)["icons"][stock:])
 
     # ---- battles ---------------------------------------------------------------------
     e = Encounters(tmp)

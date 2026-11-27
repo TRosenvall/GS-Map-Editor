@@ -1,4 +1,4 @@
-<!-- translated from README.md @ befa893a5380 -->
+<!-- translated from README.md @ 35b39514d0db -->
 # GS Map Editor
 
 [English](README.md) · **Español** · [Deutsch](README.de.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md)
@@ -214,7 +214,7 @@ Pulsa **Cofre** (K).
 
 El editor se ocupa del resto, incluida la marca que recuerda que un cofre se ha abierto o una piedra se ha usado, para que siga así cuando vuelvas. Un lugar puede tener como máximo **10 cofres y Piedras de Psinergía**. Los demás sitios que examinar no cuentan para el límite de 10.
 
-En **The Lost Age**, la herramienta Cofre también muestra los objetos escondidos en jarrones, barriles y en el suelo, y las tablillas de invocación. Un cofre también puede contener un **Mímico**. Una escena puede tener como máximo **16** de estos en total. Los jarrones y los barriles no pueden convertirse en una piedra ni en un Mímico, y las tablillas de invocación no se pueden cambiar.
+En **The Lost Age**, la herramienta Cofre también muestra los objetos escondidos en jarrones, barriles y en el suelo, y las tablillas de invocación. Un cofre también puede contener un **Mímico**. Una escena puede tener como máximo **16** de estos en total. Elige **Tablilla de invocación** para crear una tablilla que enseñe una de las invocaciones que enseñan las tablillas del juego, de Zagan a Iris, o para cambiar cuál enseña una tablilla. Un cofre, una piedra o una tablilla pueden convertirse en cualquiera de los otros dos. Los jarrones y los barriles no pueden convertirse en una piedra, un Mímico ni una tablilla.
 
 ## Eventos: personas, letreros y mensajes
 
@@ -296,7 +296,7 @@ Pulsa **Mover personas** (P).
 2. Arrástralos por el mapa. Mantén ⇧ al soltar para ajustar a los 8 píxeles más cercanos.
 3. Guarda.
 
-Los puntos de llegada son donde aparece el grupo al entrar en un lugar. En The Lost Age, la mayoría pertenecen al propio lugar y no a una escena, y el panel los muestra como propios del lugar. Unas pocas personas de The Lost Age están en uno de los sitios numerados del lugar en vez de en una posición propia; se dibujan ahí, pero no se pueden arrastrar. Pasa el cursor sobre una persona para ver quién es y qué dice. Las personas que esperan fuera del mapa hasta que la historia las trae están juntas, normalmente en la esquina superior izquierda, dibujadas una sola vez con un número como "×6"; arrastra una fuera para colocarla.
+Los puntos de llegada son donde aparece el grupo al entrar en un lugar. En The Lost Age, la mayoría pertenecen al propio lugar y no a una escena, y el panel los muestra como propios del lugar. Unas pocas personas de The Lost Age están en uno de los sitios numerados del lugar en vez de en una posición propia. Al arrastrar una, recibe una posición propia donde la sueltes. El sitio se queda donde está, así que lo demás que esté sobre él no se mueve. Si otro lugar usa las mismas personas, no se pueden arrastrar. Pasa el cursor sobre una persona para ver quién es y qué dice. Las personas que esperan fuera del mapa hasta que la historia las trae están juntas, normalmente en la esquina superior izquierda, dibujadas una sola vez con un número como "×6"; arrastra una fuera para colocarla.
 
 ## Sello: copiar y pegar
 
@@ -360,7 +360,7 @@ Elige el mapa del mundo arriba del todo de la lista de lugares. Pulsa **← Luga
 - Cuando mueves un pueblo, **mover también sus puntos de llegada** hace que sigas apareciendo junto a él al salir. Está activado por defecto.
 - Los cambios se guardan mientras pintas. **Deshacer** quita el último trazo, y **Rehacer** lo devuelve.
 - El mapa de la pantalla de pausa es una imagen aparte, así que no seguirá tus cambios, y los iconos nuevos no tienen marca en él.
-- El mapa del mundo de **The Lost Age** es más grande y no tiene versiones alternativas. Sus pueblos y mazmorras se pueden mover y hacer que lleven a otro sitio, lo que también mueve sus marcas en el mapa de la pantalla de pausa, pero aún no se pueden añadir ni quitar. Las partes del mapa que el juego deja vacías no se pueden pintar.
+- El mapa del mundo de **The Lost Age** es más grande y no tiene versiones alternativas. Sus pueblos y mazmorras se pueden mover y hacer que lleven a otro sitio, lo que también mueve sus marcas en el mapa de la pantalla de pausa. Se pueden añadir y quitar nuevos como en The Broken Seal, hasta 128 en total. Las partes del mapa que el juego deja vacías no se pueden pintar.
 
 ## Revisar: encontrar problemas
 
@@ -450,7 +450,6 @@ En Windows y Linux, usa Ctrl en lugar de ⌘ y Alt en lugar de ⌥.
 ## Lo que todavía no puede hacer
 
 - **Ediciones que no sean la inglesa.**
-- **The Lost Age:** pueblos y mazmorras nuevos en el mapa del mundo, y arrastrar a las personas que están en uno de los sitios numerados de un lugar.
 - **Windows o Linux** como app empaquetada.
 - **Lugares totalmente nuevos:** no hay ningún botón para añadir uno.
 - **Combates y datos del juego:** no se pueden editar los monstruos, los objetos, las tiendas ni la música. Puedes elegir cuáles de los grupos de enemigos del juego aparecen en cada sitio, y con qué frecuencia, pero no crear grupos nuevos.

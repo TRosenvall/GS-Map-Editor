@@ -211,7 +211,7 @@ Press **Chest** (K).
 
 The editor handles the rest, including the flag that remembers a chest has been opened or a stone used, so it stays that way when you come back. A place can hold at most **10 chests and Psynergy Stones**. Other search spots don't count toward the 10.
 
-In **The Lost Age**, the Chest tool also shows the items hidden in jars, barrels and the ground, and the summon tablets. A chest can hold a **Mimic** as well. A scene can hold at most **16** of these together. Jars and barrels can't become a stone or a Mimic, and summon tablets can't be changed.
+In **The Lost Age**, the Chest tool also shows the items hidden in jars, barrels and the ground, and the summon tablets. A chest can hold a **Mimic** as well. A scene can hold at most **16** of these together. Pick **Summon tablet** to make a tablet that teaches one of the summons the game's tablets teach, Zagan to Iris, or to change which one a tablet teaches. A chest, stone or tablet can turn into either of the others. Jars and barrels can't become a stone, a Mimic or a tablet.
 
 ## Events: people, signs and messages
 
@@ -293,7 +293,7 @@ Press **Move people** (P).
 2. Drag them on the map. Hold ⇧ as you let go to snap to the nearest 8 pixels.
 3. Save.
 
-Arrival points are where the party appears on entering a place. In The Lost Age most of them belong to the place itself rather than a scene, and the panel lists them as the place's own. A few people in The Lost Age stand on one of the place's numbered spots instead of a position of their own; they're drawn there but can't be dragged. Hover over a person to see who they are and what they say. People waiting off the map until the story brings them in sit together, usually in the top-left corner, drawn once with a count such as "×6"; drag one out to place them.
+Arrival points are where the party appears on entering a place. In The Lost Age most of them belong to the place itself rather than a scene, and the panel lists them as the place's own. A few people in The Lost Age stand on one of the place's numbered spots instead of a position of their own. Dragging one gives them a position of their own where you drop them. The spot stays where it is, so anything else standing on it doesn't move. Where another place uses the same people, they can't be dragged. Hover over a person to see who they are and what they say. People waiting off the map until the story brings them in sit together, usually in the top-left corner, drawn once with a count such as "×6"; drag one out to place them.
 
 ## Stamp: copy and paste
 
@@ -357,7 +357,7 @@ Choose the world map at the top of the place list. Press **← Places** to go ba
 - When you move a town, **move its arrival points too** keeps you appearing next to it when you leave. It's on by default.
 - Changes save as you paint. **Undo** takes back the last stroke, and **Redo** puts it back.
 - The pause-screen map is a separate picture, so it won't follow your changes, and new icons get no marker on it.
-- **The Lost Age's** world map is bigger and has no alternate versions. Its towns and dungeons can be moved and pointed somewhere else, which moves their pause-screen markers too, but not added or removed yet. Parts of the map the game leaves empty can't be painted.
+- **The Lost Age's** world map is bigger and has no alternate versions. Its towns and dungeons can be moved and pointed somewhere else, which moves their pause-screen markers too. New ones can be added and removed as in The Broken Seal, up to 128 in all. Parts of the map the game leaves empty can't be painted.
 
 ## Check: finding problems
 
@@ -447,7 +447,6 @@ On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
 ## What it can't do yet
 
 - **Editions other than English.**
-- **The Lost Age:** new towns and dungeons on the world map, and dragging people who stand on a place's numbered spots.
 - **Windows or Linux** as a packaged app.
 - **Brand new places:** there's no button for adding one.
 - **Battles and game data:** monsters, items, shops and music can't be edited. You can choose which of the game's groups of enemies appear where, and how often, but not make new groups.

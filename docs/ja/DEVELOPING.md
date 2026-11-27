@@ -1,4 +1,4 @@
-<!-- translated from docs/DEVELOPING.md @ b12901ad6270 -->
+<!-- translated from docs/DEVELOPING.md @ 0a8a3c749b0c -->
 # GS Map Editor の開発
 
 *これは英語版 [DEVELOPING.md](../DEVELOPING.md) の翻訳です。内容が異なる場合は英語版が最新です。*
@@ -160,10 +160,10 @@ Actions ページの **Run workflow** は、リリースせずにイメージを
 The Lost Age で異なる点（ファイル別）:
 
 - **場所:** `field/map_resources.s` が各場所のタイルシートを指定します（The Broken Seal の `map/resources.s` と同じ `map` 行）。`contents.tsv` は7ブロック（`shape_grid` と `scene` があり、`markers` はなし）。高さは `shape_grid.tsv` で、場所はグリッドとは別にこれを借りられます（`grid.SHAPE_GRIDS`）。`grid_shape.tsv` には各セルの属性フラグ（0x20 段差、0x40 よじ登れる、0x80 ジャンプ）があり、歩行計算は挙動 252 と 253 の代わりにこれを読みます。高さの種類 10、11、14、15 は異なります（`walk.py`）。
-- **宝箱** は `field/scene_items.s` の行（`scene_items Scene, flag`、続いて `item kind, point, flag, contents`）で、場所の `points.tsv` の番号付きの地点の上に置かれます（`gsmap/treasure.py`）。つぼ、たる、地面のアイテム、ミミック、召喚の石版も行で、シーンごとに最大 16 個です。ほかの場所の地点を借りている場所（`empty_map` のもの）は、最初に宝箱を編集したときに自分の地点を持ちます。
+- **宝箱** は `field/scene_items.s` の行（`scene_items Scene, flag`、続いて `item kind, point, flag, contents`）で、場所の `points.tsv` の番号付きの地点の上に置かれます（`gsmap/treasure.py`）。つぼ、たる、地面のアイテム、ミミック、召喚の石版も行で、シーンごとに最大 16 個です。石版のフラグと中身はどちらもその召喚です（`SUMMON_ZAGAN` 以降）。ほかの場所の地点を借りている場所（`empty_map` のもの）は、最初に宝箱を編集したときに自分の地点を持ちます。
 - **到着地点:** まずシーンの C の行、次に場所自身の `entrances.tsv`（`gsmap/map_entrances.py`）。`Field_ApplyEntrance` と同じ順です。ほとんどの場所には後者しかありません。
 - **シーン:** `scenes.s` の行は引数が6つで、種類は `enum SceneType` から名付けます。エントリーテーブルには7つ目のゲッター `Scene_PrepareMap` があり、歩行計算の部屋の切り替えもこれに従います。オーバーレイは汎用的なテーブル名を使い回す（`gSceneExits` は 108 ファイルにある）ので、オーバーレイの C ファイルは `system/overlay/overlay.ld` のそのブロックから取ります。イベントセルは 1 から 230 です。
-- **ワールドマップ:** 32×32 のチャンク、レイヤー 1 はチャンク + 1024、別バージョンなし。セルのワードのビット 24-29 が地域、30 が着地、31 が浜辺で、各地域は4つのグラフィックセットから1つを選びます（`region // 10`）。町アイコンは `field/world_map_places.s` の行で、i 行目が移動トリガー 100 + i を起こし、ポーズ画面のマップの印も兼ねます。1つを移動するとその行を書き換えます。アイコンの追加と削除は今のところ受け付けません。
+- **ワールドマップ:** 32×32 のチャンク、レイヤー 1 はチャンク + 1024、別バージョンなし。セルのワードのビット 24-29 が地域、30 が着地、31 が浜辺で、各地域は4つのグラフィックセットから1つを選びます（`region // 10`）。町アイコンは `field/world_map_places.s` の行で、i 行目が移動トリガー 100 + i を起こし、ポーズ画面のマップの印も兼ねます。1つを移動するとその行を書き換えます。新しいアイコンは船の行（元のゲームの最後の行）の後ろに置く行なので、番号が変わるものはありません。1つを削除すると、その後ろの追加した行がトリガーごと1つずつ繰り上がります。`.ifdef TLA_EDITION_JA` の下の行（印1つと、ある場所のバトル規則）は別の版のものなので飛ばします（`layout.assembled`）。
 - **バトル:** 場所の規則ごとに2つの区域（通常の地面と2つ目の区域の地面）、船の規則、地域 % 20。
 - **MOD:** `system/main_routine.c` に同じフック行。MOD は `overlays.list.o(.rodata)` の後にリンクされ、自分の `.data` を加えます。`struct SceneEntries` に `placements` と `SceneRegion`。ROM の空きは約 538 KiB です。
 
@@ -178,7 +178,7 @@ The Lost Age で異なる点（ファイル別）:
 - `python3 tests/legacy_maps.py`: 古い構成のマップファイル（`map.txt`、`cell_pictures.tsv`、`map.inc`）を、アップデートと同じようにテーブルのファイルへ変換し、宝箱の行をマージすること。
 - `python3 tests/i18n.py`: コードが表示するすべてのメッセージがすべての言語に翻訳されていること、各翻訳が `{placeholders}`、HTML タグ、キー（⌘ ⇧ ⌥ ▶）を保っていること。
 - `python3 tests/tla_scenes.py`: The Lost Age のシーン。すべてのシーンのテーブル、イベント、ドア、到着地点、部屋のセルの変化、歩行計算の読み込み。Daila、Madra、Lemuria、Magma Rock が C と一致すること（ドアが正しい到着地点へつながる、人物のセリフ、シーンの地点に立つ人物）。マップ自身の `entrances.tsv` がバイト単位でそのまま保存し直せること。コピーを渡してください（`--quick` で歩行計算を省きます）。
-- `python3 tests/tla_chests.py` と `python3 tests/tla_world.py`: The Lost Age の宝箱（すべてのシーンの行の読み込み、コピー上での追加・移動・削除、バイト単位で元どおり）と、ワールドマップ、バトル、歩行計算（世界が描画されて往復できること、すべての場所の規則と地域が読めること、すべての場所で歩行計算が組めること）。
+- `python3 tests/tla_chests.py` と `python3 tests/tla_world.py`: The Lost Age の宝箱（すべてのシーンの行の読み込み、コピー上での追加・移動・削除、バイト単位で元どおり）と召喚の石版、そしてワールドマップ、バトル、歩行計算（世界が描画されて往復できること、町アイコンを追加・削除して同じバイトに戻ること、すべての場所の規則と地域が読めること、すべての場所で歩行計算が組めること）。
 - `python3 tests/roundtrip.py`: すべてのマップグリッド、セルと形状のテーブル、宝箱リスト、ワールドマップのブロックを、どちらの構成でも読み込んで保存し直します（9bf56b6993 ではデバッグルームの MOD 入りで 1,235 ファイル、素のチェックアウトで 1,223 ファイル。古い構成のチェックアウトでは 721 ファイル）。すべてがバイト単位で同一でなければなりません。これにより、マップを保存しても編集した部分しか変わらないことが保証されます。
 
 ### 言語

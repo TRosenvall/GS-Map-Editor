@@ -312,18 +312,35 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
         info = project.maps[n]
         points = map_entrances.read_points(info) if layout.MAP_POINTS else {}
 
-        def scene_point_people(rows):
+        def scene_point_people(rows, shared):
             # People standing on a scene point (The Lost Age): x is the point's
-            # number. The page draws them at the point and doesn't drag them.
+            # number. The page draws them at the point; dragging one makes it
+            # an ordinary placement at the drop point, unless the overlay also
+            # serves another map (`shared`), where the same number is elsewhere.
             out = []
             for r in rows:
                 if r.get("flags", 0) & AT_SCENE_POINT:
                     at = points.get(r["x"])
-                    r = {**r, "point": r["x"], "px": at[0] if at else 0, "pz": at[1] if at else 0}
+                    r = {**r, "point": r["x"], "px": at[0] if at else 0, "pz": at[1] if at else 0,
+                         "point_shared": shared or at is None}
                 out.append(r)
             return out
 
         rows = info.gmaps_rows()
+        map_rows = set(rows)
+
+        def table_elsewhere(o, sc, name, kind):
+            # Whether a scene of another map gets this table from the same
+            # overlay (its getter says so, or can't be read).
+            for other in scenes().scenes:
+                if other["overlay"] != sc["overlay"] or other["layered_row"] in map_rows:
+                    continue
+                try:
+                    if name in scene_tables(project.tbs, o, kind, other["name"]):
+                        return True
+                except ValueError:
+                    return True
+            return False
         ov = Overrides(project.root)
         out = []
         for sc in scenes().for_rows(rows):
@@ -346,7 +363,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 over = ov.get(o.id, name)
                 rows = over["rows"] if over else o.rows(name)
                 if t["kind"] == "placements" and layout.MAP_POINTS:
-                    rows = scene_point_people(rows)
+                    rows = scene_point_people(rows, table_elsewhere(o, sc, name, t["kind"]))
                 tables.append({
                     "symbol": name, "kind": t["kind"], "editable": t["editable"],
                     "overridden": over is not None,
@@ -753,6 +770,10 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     # The Lost Age's chests don't need the scene overlays (gsmap.treasure).
                     return self.send_json(ChestEditor(project, None if layout.GAME == "tla" else scenes(), names)
                                           .list(project.maps[m.group(1)]))
+                if path == "/api/summons":
+                    # What a summon tablet can teach (The Lost Age; none elsewhere).
+                    from gsmap.treasure import TreasureEditor
+                    return self.send_json(TreasureEditor(project, names).summons() if layout.SUMMON_NAMES else [])
                 m = re.fullmatch(r"/api/map/(\w+)/scenes", path)
                 if m and m.group(1) in project.maps:
                     return self.send_json(map_scenes(m.group(1)))
@@ -881,7 +902,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                             ov.remove(ovl, sym)
                         else:
                             # What the page was told about people on scene points isn't table data.
-                            body["rows"] = [{k: v for k, v in r.items() if k not in ("point", "px", "pz")}
+                            body["rows"] = [{k: v for k, v in r.items() if k not in ("point", "px", "pz", "point_shared")}
                                             if isinstance(r, dict) else r for r in body["rows"]]
                             try:
                                 validate_rows(t["kind"], body["rows"])

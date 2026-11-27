@@ -383,7 +383,7 @@ def model():
     """What the world map page needs to know about this game's world."""
     m = {"chunks": layout.WORLD_CHUNKS, "region_mask": layout.WORLD_REGION_MASK,
          "step_last": layout.WORLD_STEP_LAST, "encounter_regions": layout.WORLD_ENCOUNTER_REGIONS,
-         "can_add_icons": layout.WORLD_PLACES is None}
+         "can_add_icons": True}
     if layout.WORLD_REGION_SETS is not None:
         m["colours"] = {k: "rgb({},{},{})".format(*c[:3]) for k, c in region_colours().items()}
     return m
@@ -416,6 +416,8 @@ def read_places(root):
         raise ValueError(tr("Can't find {name} in the game source.", name="gWorldMapPlaces"))
     out = []
     for m in PLACE_ROW.finditer(text, start):
+        if not layout.assembled(text, m.start(), start):
+            continue  # another edition's row (`.ifdef TLA_EDITION_JA`)
         args = [a.strip() for a in m.group(2).split(",")]
         if len(args) != len(PLACE_FIELDS):
             continue
@@ -435,20 +437,34 @@ def _sprite_numbers(root):
         return {}
 
 
+SHIP_MARKER = 15  # WORLD_MAP_MARKER_SHIP: the ship's row, the last of the original game's
+PLACE_COUNT = 128  # MAP_SCREEN_PLACE_COUNT: gWorldMap_PlacedActors' slots
+NEW_PLACE = "120"  # the place number the game's own unvisitable icons share
+
+
+def stock_places(rows):
+    """How many of gWorldMapPlaces' rows are the original game's: through the
+    ship's row, after which the editor adds its own (so none renumbers)."""
+    ship = next((i for i, r in enumerate(rows) if int(r["marker"], 0) == SHIP_MARKER), None)
+    return len(rows) if ship is None else ship + 1
+
+
 def place_icons(root):
     """The icons as world_places gives them, without where they lead: row i is
     actor i, touching it raises trigger 100 + i (WorldMap_UpdatePlacedActors).
     Its markers are the pause map's (map_marker, 0 none) and the world map's."""
     sprites = _sprite_numbers(root)
     out = []
-    for i, r in enumerate(read_places(root)):
+    rows = read_places(root)
+    stock = stock_places(rows)
+    for i, r in enumerate(rows):
         sprite = sprites.get(r["sprite"])
         if sprite is None:
             try:
                 sprite = int(r["sprite"], 0)
             except ValueError:
                 sprite = -1
-        out.append({"actor": i, "row": i, "sprite": sprite, "x": r["x"], "z": r["z"], "added": False,
+        out.append({"actor": i, "row": i, "sprite": sprite, "x": r["x"], "z": r["z"], "added": i >= stock,
                     "marker": int(r["marker"], 0), "map_marker": int(r["map_marker"], 0),
                     "place": int(r["number"], 0), "visit": r["visit"]})
     return out
@@ -841,7 +857,13 @@ def icon_sprites(project, scenes, names):
     from collections import Counter
     from .doors import DoorEditor
     if layout.WORLD_PLACES is not None:
-        return []  # new icons are The Broken Seal's only (add_icon)
+        # The world map's own pictures of places (SPRITE_WORLD_MAP_*), not the
+        # hidden markers and the ship.
+        numbers = _sprite_numbers(project.root)
+        counts = Counter(r["sprite"] for r in read_places(project.root)
+                         if r["sprite"].startswith("SPRITE_WORLD_MAP_") and r["sprite"] in numbers)
+        return [{"sprite": numbers[sp], "name": names.sprite_name(numbers[sp]) or tr("Sprite {n}", n=numbers[sp])}
+                for sp, _ in counts.most_common()]
     de = DoorEditor(project, scenes, names)
     sc = next(s for s in scenes.scenes if s["id"] == WORLD_SCENE)
     o = scenes.overlay(sc["overlay"])
@@ -856,11 +878,7 @@ def add_icon(world, project, scenes, names, x, z, sprite, target_scene, target_e
     from .doors import EVENT_EXIT
     from .sceneedit import EVENTS_END, FIRST_ACTOR, MAX_ACTOR
     if layout.WORLD_PLACES is not None:
-        # An icon there is a gWorldMapPlaces row with a slot in the game's
-        # fixed-size actor list and a pause-map flag of its own, and its
-        # trigger is an exit row in the overlay's table: too much to add safely.
-        raise ValueError(tr("New town icons can't be added in this game yet. You can move an icon, "
-                            "or make a step spot instead."))
+        return _add_place(world, project, scenes, names, x, z, sprite, target_scene, target_entrance)
     de, o, ov = _step_tables(project, scenes, names)
     de._check_target(target_scene, target_entrance)
     if not (0 <= x < 8192 and 0 <= z < 8192):
@@ -910,8 +928,7 @@ def remove_icon(world, project, scenes, names, actor):
     from .doors import EVENT_EXIT
     from .sceneedit import EVENTS_END
     if layout.WORLD_PLACES is not None:
-        raise ValueError(tr("This is one of the game's own places, so it can't be removed. You can move it, "
-                            "or change where it leads."))
+        return _remove_place(world, project, scenes, names, actor)
     de, o, ov = _step_tables(project, scenes, names)
     placements = de._tables([o], ov, "placements")
     main = next(r for _, name, r in placements if name == layout.WORLD_PLACEMENTS)
@@ -960,3 +977,92 @@ def extend_step(world, project, scenes, names, gx, gy, code):
         raise ValueError(tr("That square isn't a step spot."))
     apply_world_edits(world, [{"gx": gx, "gy": gy, "layer": 0, "code": code}])
     return {"code": code, "cells": len(_cells_with_code(world, code))}
+
+
+# ---- The Lost Age's new town icons: gWorldMapPlaces rows after the ship's ----------------
+
+def _place_line_span(text, row):
+    """Where row's whole line sits in the file, its newline included."""
+    a, b = row["span"]
+    start = text.rfind("\n", 0, a) + 1
+    end = text.find("\n", b)
+    return start, len(text) if end < 0 else end + 1
+
+
+def _add_place(world, project, scenes, names, x, z, sprite, target_scene, target_entrance):
+    """add_icon for The Lost Age: a gWorldMapPlaces row after the last (the
+    original's end with the ship's, so none renumbers), which shows its
+    sprite always and is on neither map's list of places, and an exit event
+    for its trigger (100 + its row) with the exit, in the world map's overlay."""
+    from .doors import EVENT_EXIT
+    from .sceneedit import EVENTS_END
+    de, o, ov = _step_tables(project, scenes, names)
+    de._check_target(target_scene, target_entrance)
+    if not (0 <= x < cells_across() * 32 and 0 <= z < cells_across() * 32):
+        raise ValueError(tr("that spot is outside the world"))
+    by_number = {v: k for k, v in _sprite_numbers(project.root).items()}
+    if int(sprite) not in {s["sprite"] for s in icon_sprites(project, scenes, names)} or int(sprite) not in by_number:
+        raise ValueError(tr("Pick one of the pictures the game's own towns use."))
+    rows = read_places(project.root)
+    actor = len(rows)
+    if actor >= PLACE_COUNT:
+        raise ValueError(tr("The world map already has as many icons as the game allows."))
+    trigger = ICON_TRIGGER + actor
+    events = de._tables([o], ov, "events")
+    exits = de._tables([o], ov, "exits")
+    if trigger > 0xFF or any(r["trigger"] == trigger for _, _, rs in events for r in rs if r["control"] != EVENTS_END) or \
+            any((w >> 16) & 0xFF == trigger for row in ground_rows(world) for w in row if w is not None):
+        raise ValueError(tr("The world map has no room for another icon."))
+    used = _used_kinds(de, o, events, exits)
+    kind = next((k for k in range(0xFE, 0, -1) if k not in used), None)
+    if kind is None:
+        raise ValueError(tr("The world map has no room for another icon."))
+    text = _places_text(project.root)
+    _, end = _place_line_span(text, rows[-1])
+    line = (f"\tplace {NEW_PLACE}, 0, 0, {by_number[int(sprite)]}, {int(x)}, {int(z)}, FACING_SOUTH, -1, "
+            "never, -2, none, -1\n")
+    for _, _, rs in events:
+        e_end = next(i for i, r in enumerate(rs) if r["control"] == EVENTS_END)
+        rs.insert(e_end, {"control": EVENT_EXIT, "trigger": trigger, "condition": -1, "value": kind})
+    de._set_exit(exits, WORLD_SCENE, kind, target_scene, target_entrance)
+    atomic_write(os.path.join(project.root, layout.WORLD_PLACES), text[:end] + line + text[end:])
+    de._save(ov, events + exits)
+    return {"actor": actor, "trigger": trigger, "kind": kind, "label": names.scene_label(target_scene)}
+
+
+def _remove_place(world, project, scenes, names, actor):
+    """remove_icon for The Lost Age: an added gWorldMapPlaces row, its exit
+    event and exit; added rows after it move up one, their triggers too."""
+    from .doors import EVENT_EXIT
+    from .sceneedit import EVENTS_END
+    rows = read_places(project.root)
+    actor = int(actor)
+    if not 0 <= actor < len(rows):
+        raise ValueError(f"no icon {actor}")
+    stock = stock_places(rows)
+    if actor < stock:
+        raise ValueError(tr("This is one of the game's own places, so it can't be removed. You can move it, "
+                            "or change where it leads."))
+    de, o, ov = _step_tables(project, scenes, names)
+    events = de._tables([o], ov, "events")
+    exits = de._tables([o], ov, "exits")
+    trigger = ICON_TRIGGER + actor
+    kind, _ = de._exit_kind(events, trigger)
+    added = {ICON_TRIGGER + a for a in range(stock, len(rows))}
+    for _, _, rs in events:
+        kept = []
+        for r in rs:
+            if r["control"] != EVENTS_END and r["control"] & 0xF == EVENT_EXIT and r["trigger"] in added \
+                    and r["trigger"] >= trigger:
+                if r["trigger"] == trigger:
+                    continue
+                r = dict(r, trigger=r["trigger"] - 1)
+            kept.append(r)
+        rs[:] = kept
+    if kind is not None:
+        _drop_exit(de, o, events, exits, kind)
+    text = _places_text(project.root)
+    a, b = _place_line_span(text, rows[actor])
+    atomic_write(os.path.join(project.root, layout.WORLD_PLACES), text[:a] + text[b:])
+    de._save(ov, events + exits)
+    return {"actor": actor}

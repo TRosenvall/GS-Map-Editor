@@ -1,4 +1,4 @@
-<!-- translated from docs/SPEC.md @ 7418f93436ae -->
+<!-- translated from docs/SPEC.md @ 189ded4a7d86 -->
 # gs-mapedit: especificación del editor y plan de construcción
 
 *Esta es una traducción del documento en inglés [SPEC.md](../SPEC.md); si los dos difieren, el inglés es el actualizado.*
@@ -99,7 +99,7 @@ La lista de comprobación está en `local-connections.md` §6:
 Salvedades:
 - El mapa de la pantalla de pausa (`picture.png`) es arte aparte, así que hay que repintarlo a mano después de editar la costa.
 - No hay variantes del mapa del mundo por idioma en TBS.
-- El mapa del mundo de The Lost Age es distinto (2048 trozos, 32×32, cuatro conjuntos de gráficos, los iconos de pueblo en una sola tabla); ahí aún no se pueden añadir iconos nuevos.
+- El mapa del mundo de The Lost Age es distinto (2048 trozos, 32×32, cuatro conjuntos de gráficos, los iconos de pueblo en una sola tabla, `gWorldMapPlaces`); los iconos nuevos son filas después de la del barco, así que los del propio juego nunca se renumeran.
 
 ## Plan de construcción
 

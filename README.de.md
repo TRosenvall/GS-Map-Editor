@@ -1,4 +1,4 @@
-<!-- translated from README.md @ befa893a5380 -->
+<!-- translated from README.md @ 35b39514d0db -->
 # GS Map Editor
 
 [English](README.md) · [Español](README.es.md) · **Deutsch** · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md)
@@ -214,7 +214,7 @@ Drück auf **Truhe** (K).
 
 Den Rest erledigt der Editor, auch das Flag, das sich merkt, dass eine Truhe geöffnet oder ein Stein benutzt wurde, sodass es so bleibt, wenn du zurückkommst. Ein Ort kann höchstens **10 Truhen und Psynergie-Steine** haben. Andere Stellen zum Untersuchen zählen nicht zu den 10.
 
-In **The Lost Age** zeigt das Truhen-Werkzeug auch die Gegenstände, die in Krügen, Fässern und im Boden versteckt sind, und die Beschwörungstafeln. Eine Truhe kann außerdem einen **Mimic** enthalten. Eine Szene kann davon zusammen höchstens **16** haben. Krüge und Fässer können kein Stein und kein Mimic werden, und Beschwörungstafeln lassen sich nicht ändern.
+In **The Lost Age** zeigt das Truhen-Werkzeug auch die Gegenstände, die in Krügen, Fässern und im Boden versteckt sind, und die Beschwörungstafeln. Eine Truhe kann außerdem einen **Mimic** enthalten. Eine Szene kann davon zusammen höchstens **16** haben. Wähle **Beschwörungstafel**, um eine Tafel zu erstellen, die eine der Beschwörungen lehrt, die die Tafeln des Spiels lehren, Zagan bis Iris, oder um zu ändern, welche eine Tafel lehrt. Eine Truhe, ein Stein oder eine Tafel kann zu jedem der beiden anderen werden. Krüge und Fässer können kein Stein, kein Mimic und keine Tafel werden.
 
 ## Ereignisse: Personen, Schilder und Nachrichten
 
@@ -296,7 +296,7 @@ Drück auf **Personen verschieben** (P).
 2. Zieh sie auf der Karte. Halte beim Loslassen ⇧ gedrückt, um sie auf die nächsten 8 Pixel einrasten zu lassen.
 3. Speichere.
 
-Ankunftspunkte sind die Stellen, an denen die Gruppe erscheint, wenn sie einen Ort betritt. In The Lost Age gehören die meisten zum Ort selbst statt zu einer Szene, und der Bereich führt sie als die eigenen des Orts auf. Einige Personen in The Lost Age stehen auf einer der nummerierten Stellen des Orts statt an einer eigenen Position; sie werden dort gezeichnet, lassen sich aber nicht ziehen. Fahr mit der Maus über eine Person, um zu sehen, wer sie ist und was sie sagt. Personen, die außerhalb der Karte warten, bis die Geschichte sie herbringt, stehen zusammen, meist in der oberen linken Ecke, einmal gezeichnet mit einer Zahl wie „×6“; zieh eine heraus, um sie zu platzieren.
+Ankunftspunkte sind die Stellen, an denen die Gruppe erscheint, wenn sie einen Ort betritt. In The Lost Age gehören die meisten zum Ort selbst statt zu einer Szene, und der Bereich führt sie als die eigenen des Orts auf. Einige Personen in The Lost Age stehen auf einer der nummerierten Stellen des Orts statt an einer eigenen Position. Wenn du eine davon ziehst, bekommt sie dort, wo du sie loslässt, eine eigene Position. Die Stelle bleibt, wo sie ist, sodass sich alles andere, was darauf steht, nicht bewegt. Wenn ein anderer Ort dieselben Personen verwendet, lassen sie sich nicht ziehen. Fahr mit der Maus über eine Person, um zu sehen, wer sie ist und was sie sagt. Personen, die außerhalb der Karte warten, bis die Geschichte sie herbringt, stehen zusammen, meist in der oberen linken Ecke, einmal gezeichnet mit einer Zahl wie „×6“; zieh eine heraus, um sie zu platzieren.
 
 ## Stempel: kopieren und einfügen
 
@@ -360,7 +360,7 @@ Wähl die Weltkarte ganz oben in der Ortsliste. Drück auf **← Orte**, um zur�
 - Wenn du eine Stadt verschiebst, sorgt **auch die Ankunftspunkte mitnehmen** dafür, dass du beim Verlassen neben ihr erscheinst. Es ist standardmäßig eingeschaltet.
 - Änderungen werden beim Malen gespeichert. **Rückgängig** nimmt den letzten Pinselstrich zurück, und **Wiederholen** stellt ihn wieder her.
 - Die Karte im Pausenbildschirm ist ein eigenes Bild und folgt deinen Änderungen deshalb nicht; neue Symbole bekommen dort keine Markierung.
-- Die Weltkarte von **The Lost Age** ist größer und hat keine alternativen Fassungen. Ihre Städte und Dungeons lassen sich verschieben und woandershin führen lassen, was auch ihre Markierungen auf der Pausenkarte verschiebt, aber noch nicht hinzufügen oder entfernen. Teile der Karte, die das Spiel leer lässt, lassen sich nicht bemalen.
+- Die Weltkarte von **The Lost Age** ist größer und hat keine alternativen Fassungen. Ihre Städte und Dungeons lassen sich verschieben und woandershin führen lassen, was auch ihre Markierungen auf der Pausenkarte verschiebt. Neue lassen sich wie in The Broken Seal hinzufügen und entfernen, insgesamt bis zu 128. Teile der Karte, die das Spiel leer lässt, lassen sich nicht bemalen.
 
 ## Prüfen: Probleme finden
 
@@ -450,7 +450,6 @@ Unter Windows und Linux nimmst du Strg statt ⌘ und Alt statt ⌥.
 ## Was er noch nicht kann
 
 - **Andere Ausgaben als die englische.**
-- **The Lost Age:** neue Städte und Dungeons auf der Weltkarte und das Ziehen von Personen, die auf einer der nummerierten Stellen eines Orts stehen.
 - **Windows oder Linux** als fertig gepackte App.
 - **Ganz neue Orte:** Es gibt keinen Knopf, um einen hinzuzufügen.
 - **Kämpfe und Spieldaten:** Monster, Gegenstände, Läden und Musik lassen sich nicht bearbeiten. Du kannst wählen, welche der Gegnergruppen des Spiels wo auftauchen und wie oft, aber keine neuen Gruppen machen.

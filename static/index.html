@@ -274,6 +274,8 @@
         <input id="chestCoins" type="number" min="1" max="65535" value="100" style="width:90px"></div>
       <div class="row"><label title="A stone the party can use once to restore all PP"><input type="radio" name="chestKind" value="stone"> Psynergy Stone</label><img id="stoneIcon" alt=""></div>
       <div class="row" id="chestMimicRow" style="display:none"><label><input type="radio" name="chestKind" value="mimic"> Mimic</label></div>
+      <div class="row" id="chestSummonRow" style="display:none"><label title="A tablet that teaches a summon when read"><input type="radio" name="chestKind" value="summon"> Summon tablet</label>
+        <select id="chestSummon" style="flex:1;min-width:90px"></select></div>
       <div class="row"><button id="chestOk" class="primary">Add chest</button><button id="chestRemove">Remove chest</button><button id="chestCancel">Cancel</button></div>
     </div>
     <datalist id="itemList"></datalist>

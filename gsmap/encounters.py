@@ -219,6 +219,8 @@ class Encounters:
 
         out = []
         for m in re.finditer(r"^\s*encounter_rule\s+(\w+),\s*(-?\w+),\s*(-?\w+),\s*(\d+),\s*(\d+)", text, re.M):
+            if not layout.assembled(text, m.start()):
+                continue  # another edition's rule
             rule = {"scene": m.group(1), "entrance": int(m.group(2), 0), "flag": flag(m.group(3))}
             if layout.SCENE_RULE_TWO_ZONES:
                 ground, second = int(m.group(4)), int(m.group(5))

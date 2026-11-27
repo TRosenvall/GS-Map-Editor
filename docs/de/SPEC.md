@@ -1,4 +1,4 @@
-<!-- translated from docs/SPEC.md @ 7418f93436ae -->
+<!-- translated from docs/SPEC.md @ 189ded4a7d86 -->
 # gs-mapedit: Editor-Spezifikation und Bauplan
 
 *Dies ist eine Übersetzung der englischen [SPEC.md](../SPEC.md). Wenn sich die beiden unterscheiden, ist die englische Fassung aktuell.*
@@ -99,7 +99,7 @@ Die Checkliste steht in `local-connections.md` §6:
 Einschränkungen:
 - Die Karte im Pausenmenü (`picture.png`) ist eigene Grafik und muss nach Änderungen an der Küste von Hand neu gemalt werden.
 - In TBS gibt es keine sprachspezifischen Oberwelt-Varianten.
-- Die Oberwelt von The Lost Age ist anders (2048 Chunks, 32×32, vier Grafiksets, Stadtsymbole in einer Tabelle); neue Symbole lassen sich dort noch nicht hinzufügen.
+- Die Oberwelt von The Lost Age ist anders (2048 Chunks, 32×32, vier Grafiksets, Stadtsymbole in einer Tabelle, `gWorldMapPlaces`); neue Symbole sind Zeilen nach der des Schiffs, sodass die des Spiels nie neu nummeriert werden.
 
 ## Bauplan
 

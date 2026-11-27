@@ -4,6 +4,7 @@ gsmap/preflight.py is what says so. Paths are relative to the checkout.
 """
 
 import os
+import re
 
 # The game the editor is working on: "tbs" (The Broken Seal) or "tla" (The
 # Lost Age). select() rebinds every path below for it; modules read them as
@@ -204,7 +205,7 @@ def _bind(game):
     # Chests (gsmap.chests). The Broken Seal's are cell markers with events;
     # FREE_CHEST_FLAGS is the editor's list of opened flags nothing uses (gsmap/data).
     FREE_CHEST_FLAGS = "flags.json"
-    SCENE_ITEMS = TREASURE_ENUMS = None
+    SCENE_ITEMS = TREASURE_ENUMS = SUMMON_NAMES = None
     # The mod (gsmap.modgen): the overlay table's struct and the members the
     # editor's kinds of table are got through, the build's define for the
     # English edition, and the title screen's entrance at power-on.
@@ -222,6 +223,7 @@ def _bind(game):
         SCENE_ITEMS = f"{SRC}/field/scene_items.s"
         TREASURE_ENUMS = (f"{SRC}/field/field_sequence_internal.h", f"{INCLUDE}/field/scene_tables.h",
                           f"{INCLUDE}/game/game.h")
+        SUMMON_NAMES = f"{INCLUDE}/game/game.h"  # enum SummonId: what a summon tablet teaches
         FREE_CHEST_FLAGS = "flags_tla.json"
         # Cell codes a chest can't stand on besides EVENT_CODES: the search
         # spots of jars, barrels, boxes and graves, and walls.
@@ -301,6 +303,27 @@ def select(game):
 
 
 _bind("tbs")
+
+
+_COND = re.compile(r"^\s*\.(ifdef|ifndef|else|endif)\b[ \t]*(\w*)", re.M)
+
+
+def assembled(text, at, start=0):
+    """Whether the assembly line at `at` is assembled in the English edition:
+    the .ifdef/.ifndef/.else/.endif on edition names (TLA_EDITION_JA..) from
+    `start` to it, as world_map_places.s and encounter_rules.s keep another
+    edition's rows."""
+    stack = []
+    for m in _COND.finditer(text, start, at):
+        op, name = m.group(1), m.group(2)
+        if op in ("ifdef", "ifndef"):
+            on = name == EDITION_DEFINE
+            stack.append(on if op == "ifdef" else not on)
+        elif op == "else" and stack:
+            stack[-1] = not stack[-1]
+        elif op == "endif" and stack:
+            stack.pop()
+    return all(stack)
 
 
 def first_existing(root, paths):

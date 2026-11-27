@@ -1,4 +1,4 @@
-<!-- translated from README.md @ befa893a5380 -->
+<!-- translated from README.md @ 35b39514d0db -->
 # GS Map Editor
 
 [English](README.md) · [Español](README.es.md) · [Deutsch](README.de.md) · **Français** · [Italiano](README.it.md) · [日本語](README.ja.md)
@@ -214,7 +214,7 @@ Appuyez sur **Coffre** (K).
 
 L'éditeur s'occupe du reste, y compris du drapeau qui retient qu'un coffre a été ouvert ou une pierre utilisée, pour que cela reste ainsi quand vous revenez. Un lieu peut contenir au maximum **10 coffres et Pierres de Psynergie**. Les autres endroits à fouiller ne comptent pas dans les 10.
 
-Dans **The Lost Age**, l'outil Coffre montre aussi les objets cachés dans les jarres, les tonneaux et le sol, ainsi que les tablettes d'invocation. Un coffre peut aussi contenir un **Mimic**. Une scène peut en contenir au maximum **16** en tout. Les jarres et les tonneaux ne peuvent pas devenir une pierre ni un Mimic, et les tablettes d'invocation ne peuvent pas être modifiées.
+Dans **The Lost Age**, l'outil Coffre montre aussi les objets cachés dans les jarres, les tonneaux et le sol, ainsi que les tablettes d'invocation. Un coffre peut aussi contenir un **Mimic**. Une scène peut en contenir au maximum **16** en tout. Choisissez **Tablette d'invocation** pour créer une tablette qui enseigne l'une des invocations qu'enseignent les tablettes du jeu, de Zagan à Iris, ou pour changer celle qu'une tablette enseigne. Un coffre, une pierre ou une tablette peut devenir l'un des deux autres. Les jarres et les tonneaux ne peuvent devenir ni une pierre, ni un Mimic, ni une tablette.
 
 ## Événements : personnages, panneaux et messages
 
@@ -296,7 +296,7 @@ Appuyez sur **Déplacer les personnages** (P).
 2. Faites-les glisser sur la carte. Maintenez ⇧ en relâchant pour les aligner sur les 8 pixels les plus proches.
 3. Enregistrez.
 
-Les points d'arrivée sont les endroits où le groupe apparaît en entrant dans un lieu. Dans The Lost Age, la plupart appartiennent au lieu lui-même plutôt qu'à une scène, et le panneau les présente comme ceux du lieu. Quelques personnages de The Lost Age se tiennent sur l'une des cases numérotées du lieu au lieu d'une position propre ; ils y sont dessinés mais ne peuvent pas être déplacés. Survolez un personnage pour voir qui il est et ce qu'il dit. Les personnages qui attendent hors de la carte jusqu'à ce que l'histoire les amène sont regroupés, en général dans le coin supérieur gauche, dessinés une seule fois avec un nombre comme « ×6 » ; faites-en glisser un pour le placer.
+Les points d'arrivée sont les endroits où le groupe apparaît en entrant dans un lieu. Dans The Lost Age, la plupart appartiennent au lieu lui-même plutôt qu'à une scène, et le panneau les présente comme ceux du lieu. Quelques personnages de The Lost Age se tiennent sur l'une des cases numérotées du lieu au lieu d'une position propre. En faire glisser un lui donne une position propre là où vous le lâchez. La case reste où elle est, donc ce qui s'y tient d'autre ne bouge pas. Si un autre lieu utilise les mêmes personnages, ils ne peuvent pas être déplacés. Survolez un personnage pour voir qui il est et ce qu'il dit. Les personnages qui attendent hors de la carte jusqu'à ce que l'histoire les amène sont regroupés, en général dans le coin supérieur gauche, dessinés une seule fois avec un nombre comme « ×6 » ; faites-en glisser un pour le placer.
 
 ## Tampon : copier et coller
 
@@ -360,7 +360,7 @@ Choisissez la carte du monde en haut de la liste des lieux. Appuyez sur **← Li
 - Quand vous déplacez une ville, **déplacer aussi ses points d'arrivée** fait que vous réapparaissez à côté d'elle en la quittant. C'est activé par défaut.
 - Les modifications sont enregistrées pendant que vous peignez. **Annuler** défait le dernier trait, et **Rétablir** le remet.
 - La carte de l'écran de pause est une image séparée : elle ne suivra pas vos modifications, et les nouvelles icônes n'y ont pas de repère.
-- La carte du monde de **The Lost Age** est plus grande et n'a pas de versions alternatives. Ses villes et donjons peuvent être déplacés et redirigés ailleurs, ce qui déplace aussi leurs repères sur la carte de l'écran de pause, mais pas encore ajoutés ni supprimés. Les parties de la carte que le jeu laisse vides ne peuvent pas être peintes.
+- La carte du monde de **The Lost Age** est plus grande et n'a pas de versions alternatives. Ses villes et donjons peuvent être déplacés et redirigés ailleurs, ce qui déplace aussi leurs repères sur la carte de l'écran de pause. On peut en ajouter et en supprimer de nouveaux comme dans The Broken Seal, jusqu'à 128 en tout. Les parties de la carte que le jeu laisse vides ne peuvent pas être peintes.
 
 ## Vérifier : trouver les problèmes
 
@@ -450,7 +450,6 @@ Sous Windows et Linux, utilisez Ctrl pour ⌘ et Alt pour ⌥.
 ## Ce qu'il ne sait pas encore faire
 
 - **Les éditions autres que l'anglaise.**
-- **The Lost Age :** de nouvelles villes et de nouveaux donjons sur la carte du monde, et déplacer les personnages qui se tiennent sur les cases numérotées d'un lieu.
 - **Windows ou Linux** en tant qu'application empaquetée.
 - **Des lieux entièrement nouveaux :** il n'y a pas de bouton pour en ajouter un.
 - **Les combats et les données du jeu :** les monstres, les objets, les boutiques et la musique ne peuvent pas être modifiés. Vous pouvez choisir lesquels des groupes d'ennemis du jeu apparaissent à chaque endroit, et à quelle fréquence, mais pas créer de nouveaux groupes.

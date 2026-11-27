@@ -1,4 +1,4 @@
-<!-- translated from docs/SPEC.md @ 7418f93436ae -->
+<!-- translated from docs/SPEC.md @ 189ded4a7d86 -->
 # gs-mapedit: specifica dell'editor e piano di sviluppo
 
 *Questa è una traduzione del file inglese [SPEC.md](../SPEC.md); se i due differiscono, vale quello inglese.*
@@ -99,7 +99,7 @@ La lista di controllo è in `local-connections.md` §6:
 Avvertenze:
 - La mappa della schermata di pausa (`picture.png`) è una grafica separata, quindi va ridipinta a mano dopo le modifiche alle coste.
 - In TBS non ci sono varianti del mondo esterno per lingua.
-- Il mondo esterno di The Lost Age è diverso (2048 chunk, 32×32, quattro set grafici, le icone delle città in un'unica tabella); lì non si possono ancora aggiungere nuove icone.
+- Il mondo esterno di The Lost Age è diverso (2048 chunk, 32×32, quattro set grafici, le icone delle città in un'unica tabella, `gWorldMapPlaces`); le nuove icone sono righe dopo quella della nave, quindi quelle del gioco non vengono mai rinumerate.
 
 ## Piano di sviluppo
 

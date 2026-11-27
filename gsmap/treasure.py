@@ -37,6 +37,7 @@ KIND_NAMES = {CHEST: "CONTAINER_CHEST", MIMIC: "CONTAINER_MIMIC", STONE: "CONTAI
               GROUND: "CONTAINER_GROUND", TABLET: "CONTAINER_STONE_TABLET", POND: "CONTAINER_POND"}
 SPOT_MAX = 16  # TREASURE_SPOT_MAX
 COINS = 0x8000  # CONTAINER_COINS
+FIRST_TABLET_SUMMON = "SUMMON_ZAGAN"  # enum SummonId: the Djinn's summons come before it
 MIMIC_COUNT = 9  # MIMIC_KANDOREAN_TEMPLE .. MIMIC_MARS_LIGHTHOUSE
 FIND_ITEM, FIND_COINS, FIND_STONE, FIND_MIMIC = 0x100000, 0x200000, 0x300000, 0x500000  # as chests.py words them
 TEMP_FLAGS = range(0x200, 0x400)  # scene and area flags: cleared on entering
@@ -400,10 +401,26 @@ class TreasureEditor:
             return FIND_COINS | (c & 0x7FFF)
         return FIND_ITEM | c if c else None
 
+    def summons(self):
+        """[{id, name}]: the summons a tablet can teach, each named after its
+        token (SUMMON_MOLOCH: Moloch). enum SummonId lists the Djinn's summons
+        first; tablets teach those from SUMMON_ZAGAN on."""
+        try:
+            with open(os.path.join(self.root, layout.SUMMON_NAMES), encoding="utf-8") as f:
+                values = enum_values(f.read(), "SummonId")
+        except (OSError, TypeError):
+            return []
+        first = values.get(FIRST_TABLET_SUMMON, 0)
+        return sorted(({"id": v, "name": n[len("SUMMON_"):].replace("_", " ").title()}
+                       for n, v in values.items() if n.startswith("SUMMON_") and v >= first), key=lambda r: r["id"])
+
+    def _summon_name(self, n):
+        return next((r["name"] for r in self.summons() if r["id"] == n), str(n))
+
     def _words(self, s, sym):
         k, c = s["k"], s["c"]
         if k == TABLET:
-            return tr("a stone tablet")
+            return tr("a summon tablet ({summon})", summon=self._summon_name(c)) if c is not None else tr("a stone tablet")
         value = self._value(s)
         if value is not None:
             return self.names.find_value(value)
@@ -426,6 +443,7 @@ class TreasureEditor:
             out.append({"x": x, "z": z, "code": s["p"], "point": s["p"], "kind": s["kind"],
                         "chest": not stone and value is not None, "stone": stone,
                         "mimic": s["k"] == MIMIC, "flag": s["f"], "value": value,
+                        "tablet": s["c"] if s["k"] == TABLET else None,
                         "contents": self._words(s, sym),
                         "scenes": sorted({t["scene"] for t in spots if t["p"] == s["p"]})})
         return out
@@ -524,6 +542,15 @@ class TreasureEditor:
         """{"item"}, {"coins"}, {"stone"} or {"mimic"} -> (kind or None to keep, contents token)."""
         if contents.get("stone") is True:
             return STONE, "0"
+        if "summon" in contents:
+            # A summon tablet: its contents and its flag are both the summon
+            # (Summon_LearnFar teaches it, and the flag hides the tablet after:
+            # a second tablet for one summon is gone once either is read).
+            n = int(contents["summon"])
+            token = next((t for t, v in sym.values.items() if t.startswith("SUMMON_") and v == n), None)
+            if token is None or n < sym.values.get(FIRST_TABLET_SUMMON, 0):
+                raise ValueError(tr("pick a summon"))
+            return TABLET, token
         if "mimic" in contents:
             n = contents["mimic"]
             n = mimic_was if n is True or n is None else int(n)
@@ -560,7 +587,7 @@ class TreasureEditor:
             if sum(len(b["rows"]) for b in items.blocks_of(name)) >= SPOT_MAX:
                 raise ValueError(tr("A place can hold at most {n} chests and Psynergy Stones.", n=SPOT_MAX))
         pid = self._new_point(info, pts, items, sym)
-        flag = self._stone_flag(items, sym) if kind == STONE else self._chest_flag(items, sym)
+        flag = token if kind == TABLET else self._stone_flag(items, sym) if kind == STONE else self._chest_flag(items, sym)
         for sid, name, *_ in scenes:
             items.add_row(name, KIND_NAMES[kind], pid, flag, token)
         pts.add(pid, *self._pixels(info, x, z))
@@ -585,18 +612,22 @@ class TreasureEditor:
         first = rows[0]
         mimic_was = first["c"] if first["k"] == MIMIC else None
         kind, token = self._contents(contents, sym, first["k"], mimic_was)
-        # A summon tablet teaches its summon; a jar, barrel, pond or buried
-        # find can hold something else but can't become a chest or a stone.
-        if first["k"] == TABLET or first["k"] is None or (kind is not None and first["k"] not in (CHEST, MIMIC, STONE)):
+        # Chests, Mimics, stones and summon tablets turn into one another; a
+        # jar, barrel, pond or buried find can hold something else but can't
+        # become one of those.
+        own = (CHEST, MIMIC, STONE, TABLET)
+        if first["k"] is None or (kind is not None and first["k"] not in own):
             raise ValueError(tr("This one is controlled by the story, so it can't be changed here."))
         if kind is not None:
             new_kind = kind
         else:
-            new_kind = CHEST if first["k"] in (STONE, MIMIC) else first["k"]
+            new_kind = CHEST if first["k"] in (STONE, MIMIC, TABLET) else first["k"]
         flag = None
-        if new_kind == STONE and first["k"] != STONE:
+        if new_kind == TABLET:
+            flag = token  # the summon is its flag too
+        elif new_kind == STONE and first["k"] != STONE:
             flag = self._stone_flag(items, sym)
-        elif new_kind != STONE and first["k"] == STONE:
+        elif new_kind != STONE and first["k"] in (STONE, TABLET):
             flag = self._chest_flag(items, sym)
         for r in rows:  # set_row keeps every line where it is
             # A kind with no name of ours (a jar's) is spelled as the first row spells it.

@@ -1,4 +1,4 @@
-<!-- translated from README.md @ befa893a5380 -->
+<!-- translated from README.md @ 35b39514d0db -->
 # GS Map Editor
 
 [English](README.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · **Italiano** · [日本語](README.ja.md)
@@ -214,7 +214,7 @@ Premi **Forziere** (K).
 
 L'editor pensa al resto, compreso il flag che ricorda che un forziere è stato aperto o una pietra usata, così resta tale quando torni. Un luogo può contenere al massimo **10 forzieri e Psynergy Stone**. Gli altri punti da esaminare non contano nei 10.
 
-In **The Lost Age**, lo strumento Forziere mostra anche gli oggetti nascosti in giare, barili e nel terreno, e le tavolette di evocazione. Un forziere può anche contenere un **Mimic**. Una scena può contenerne al massimo **16** in tutto. Giare e barili non possono diventare una pietra o un Mimic, e le tavolette di evocazione non si possono cambiare.
+In **The Lost Age**, lo strumento Forziere mostra anche gli oggetti nascosti in giare, barili e nel terreno, e le tavolette di evocazione. Un forziere può anche contenere un **Mimic**. Una scena può contenerne al massimo **16** in tutto. Scegli **Tavoletta di evocazione** per creare una tavoletta che insegna una delle evocazioni insegnate dalle tavolette del gioco, da Zagan a Iris, o per cambiare quale insegna una tavoletta. Un forziere, una pietra o una tavoletta può diventare uno qualsiasi degli altri due. Giare e barili non possono diventare una pietra, un Mimic o una tavoletta.
 
 ## Eventi: persone, cartelli e messaggi
 
@@ -296,7 +296,7 @@ Premi **Sposta persone** (P).
 2. Trascinali sulla mappa. Tieni premuto ⇧ mentre li lasci per agganciarli agli 8 pixel più vicini.
 3. Salva.
 
-I punti di arrivo sono dove compare il gruppo quando entra in un luogo. In The Lost Age la maggior parte appartiene al luogo stesso invece che a una scena, e il pannello li elenca come propri del luogo. Alcune persone in The Lost Age stanno su uno dei punti numerati del luogo invece che in una posizione propria; sono disegnate lì ma non si possono trascinare. Passa sopra una persona con il mouse per vedere chi è e cosa dice. Le persone che aspettano fuori dalla mappa finché la storia non le porta qui stanno insieme, di solito nell'angolo in alto a sinistra, disegnate una volta sola con un numero come "×6"; trascinane una fuori per posizionarla.
+I punti di arrivo sono dove compare il gruppo quando entra in un luogo. In The Lost Age la maggior parte appartiene al luogo stesso invece che a una scena, e il pannello li elenca come propri del luogo. Alcune persone in The Lost Age stanno su uno dei punti numerati del luogo invece che in una posizione propria. Trascinarne una le dà una posizione propria dove la lasci. Il punto resta dov'è, quindi qualsiasi altra cosa vi stia sopra non si sposta. Se un altro luogo usa le stesse persone, non si possono trascinare. Passa sopra una persona con il mouse per vedere chi è e cosa dice. Le persone che aspettano fuori dalla mappa finché la storia non le porta qui stanno insieme, di solito nell'angolo in alto a sinistra, disegnate una volta sola con un numero come "×6"; trascinane una fuori per posizionarla.
 
 ## Timbro: copia e incolla
 
@@ -360,7 +360,7 @@ Scegli la mappa del mondo in cima alla lista dei luoghi. Premi **← Luoghi** pe
 - Quando sposti una città, **sposta anche i suoi punti di arrivo** fa sì che, uscendo, tu compaia ancora accanto a essa. È attivo per impostazione predefinita.
 - Le modifiche si salvano mentre dipingi. **Annulla** toglie l'ultima pennellata e **Ripeti** la rimette.
 - La mappa della schermata di pausa è un'immagine separata, quindi non seguirà le tue modifiche, e le nuove icone non vi hanno un segno.
-- La mappa del mondo di **The Lost Age** è più grande e non ha versioni alternative. Le sue città e i suoi dungeon si possono spostare e far portare altrove, il che sposta anche i loro segni sulla mappa della schermata di pausa, ma non ancora aggiungere o togliere. Le parti della mappa che il gioco lascia vuote non si possono dipingere.
+- La mappa del mondo di **The Lost Age** è più grande e non ha versioni alternative. Le sue città e i suoi dungeon si possono spostare e far portare altrove, il che sposta anche i loro segni sulla mappa della schermata di pausa. Se ne possono aggiungere e togliere di nuovi come in The Broken Seal, fino a 128 in tutto. Le parti della mappa che il gioco lascia vuote non si possono dipingere.
 
 ## Controlla: trovare i problemi
 
@@ -450,7 +450,6 @@ Su Windows e Linux, usa Ctrl al posto di ⌘ e Alt al posto di ⌥.
 ## Cosa non sa ancora fare
 
 - **Edizioni diverse da quella inglese.**
-- **The Lost Age:** nuove città e nuovi dungeon sulla mappa del mondo, e trascinare le persone che stanno su uno dei punti numerati di un luogo.
 - **Windows o Linux** come app pacchettizzata.
 - **Luoghi completamente nuovi:** non c'è un pulsante per aggiungerne uno.
 - **Battaglie e dati di gioco:** mostri, oggetti, negozi e musica non si possono modificare. Puoi scegliere quali dei gruppi di nemici del gioco compaiono in ogni posto, e quanto spesso, ma non creare gruppi nuovi.

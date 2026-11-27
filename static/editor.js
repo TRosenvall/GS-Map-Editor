@@ -1634,8 +1634,8 @@ function startPointDrag(e) {
     const [x, y] = pointPx(t, r), d = Math.hypot(x - mx, y - my);
     if (d < bd) { bd = d; best = i; }
   });
-  if (best != null && rowsOf(t)[best].point != null)  // The Lost Age: placed at a numbered spot of the map
-    return status(`<span class="warn">${T('This person stands on one of the place\'s numbered spots, so they can\'t be dragged.')}</span>`);
+  if (best != null && rowsOf(t)[best].point_shared)  // The Lost Age: a numbered spot another place's map numbers too
+    return status(`<span class="warn">${T('This person stands on a numbered spot that another place shares, so they can\'t be dragged.')}</span>`);
   if (best != null) S.pointDrag = { t, i: best, x: e.clientX, y: e.clientY };
 }
 
@@ -1646,7 +1646,13 @@ function endPointDrag(e) {
   if (e.shiftKey) { x = Math.round(x / 8) * 8; y = Math.round(y / 8) * 8; }
   editTable(t, rows => {
     if (t.kind === 'entrances') { rows[i].x = x; rows[i].z = y; }
-    else { rows[i].x = x * 65536; rows[i].z = y * 65536; }
+    else {
+      if (rows[i].point != null) {  // off its numbered spot: an ordinary placement now (The Lost Age)
+        rows[i].flags &= ~0x02; rows[i].y = 0;
+        delete rows[i].point; delete rows[i].px; delete rows[i].pz; delete rows[i].point_shared;
+      }
+      rows[i].x = x * 65536; rows[i].z = y * 65536;
+    }
   });
   const who = t.kind === 'entrances' ? T('Entrance {n}', { n: rowsOf(t)[i].entrance })
     : (S.advanced ? T('Actor {n}', { n: actorNumber(rowsOf(t), i) }) : T('Person'));
@@ -1954,17 +1960,20 @@ function chestSelect(x, z, mk) {
   if (!$('#itemList').options.length)
     $('#itemList').innerHTML = S.names.items.filter(i => !i.unused && i.id && i.name).map(i => `<option value="${esc(i.name)}">`).join('');
   const c = mk && S.chests?.find(c => c.x === x && c.z === z);
-  if (mk && !c?.chest && !c?.stone) {
+  if (mk && !c?.chest && !c?.stone && c?.tablet == null) {
     chestDeselect(); drawAll();
     return status(T('This is {what}; it can be moved but not changed here.', { what: esc(S.legend[String(mk.id)]?.[0] || T('a Psynergy Stone or scripted find')) }));
   }
   S.chestAt = { x, z, chest: c || null };
   $('#chestForm').style.display = 'block';
   $('#chestRemove').style.display = c ? '' : 'none';
-  $('#chestRemove').textContent = c?.stone ? T('Remove stone') : T('Remove chest');
-  // A Mimic can be chosen where the game has them (The Lost Age).
-  $('#chestMimicRow').style.display = typeof GAME !== 'undefined' && GAME === 'tla' ? '' : 'none';
-  const kind = c?.stone ? 'stone' : c?.mimic ? 'mimic' : c && c.value >> 20 === 2 ? 'coins' : 'item';
+  $('#chestRemove').textContent = c?.stone ? T('Remove stone') : c?.tablet != null ? T('Remove tablet') : T('Remove chest');
+  // Mimics and summon tablets can be chosen where the game has them (The Lost Age).
+  const tla = typeof GAME !== 'undefined' && GAME === 'tla';
+  $('#chestMimicRow').style.display = tla ? '' : 'none';
+  $('#chestSummonRow').style.display = tla ? '' : 'none';
+  if (tla) loadSummons(c?.tablet);
+  const kind = c?.stone ? 'stone' : c?.mimic ? 'mimic' : c?.tablet != null ? 'summon' : c && c.value >> 20 === 2 ? 'coins' : 'item';
   document.querySelector(`input[name=chestKind][value=${kind}]`).checked = true;
   if (c && kind === 'coins') $('#chestCoins').value = c.value & 0xffff;
   if (c && kind === 'item') $('#chestItem').value = S.names.itemById[c.value & 0xffff]?.name || '';
@@ -1972,6 +1981,7 @@ function chestSelect(x, z, mk) {
   const stone = stoneImage();
   $('#stoneIcon').src = stone?.src || ''; $('#stoneIcon').style.visibility = stone ? 'visible' : 'hidden';
   $('#chestInfo').innerHTML = (c?.stone ? T('A Psynergy Stone: using it restores all PP, once.')
+    : c?.tablet != null ? T('A summon tablet: reading it teaches {what}.', { what: `<b>${esc(c.contents)}</b>` })
     : c ? T('Chest holding {what}.', { what: `<b>${esc(c.contents)}</b>` })
     : T('New here: a chest holding an item or coins, or a Psynergy Stone.'))
     + (c && S.advanced ? ' ' + T('Code {code}, opened flag {flag}.', { code: hex(c.code), flag: hex(c.flag) }) : '');
@@ -1979,9 +1989,21 @@ function chestSelect(x, z, mk) {
 }
 // The button says what pressing it does: change what's here, or add the kind picked.
 function chestButton() {
-  const stone = document.querySelector('input[name=chestKind]:checked')?.value === 'stone';
-  $('#chestOk').textContent = S.chestAt?.chest ? T('Change') : stone ? T('Add stone') : T('Add chest');
+  const kind = document.querySelector('input[name=chestKind]:checked')?.value;
+  $('#chestOk').textContent = S.chestAt?.chest ? T('Change') : kind === 'stone' ? T('Add stone')
+    : kind === 'summon' ? T('Add tablet') : T('Add chest');
 }
+// The summons a tablet can teach, asked for once (The Lost Age).
+async function loadSummons(selected) {
+  if (!S.summons) {
+    const r = await api('/api/summons');
+    if (r.error) return;
+    S.summons = r;
+    $('#chestSummon').innerHTML = r.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  }
+  if (selected != null) $('#chestSummon').value = String(selected);
+}
+$('#chestSummon').onchange = () => { document.querySelector('input[name=chestKind][value=summon]').checked = true; chestButton(); };
 for (const r of document.querySelectorAll('input[name=chestKind]')) r.addEventListener('change', chestButton);
 function updateChestIcon() {
   const it = itemByName($('#chestItem').value);
@@ -1998,6 +2020,7 @@ async function chestAction(action) {
     const kind = document.querySelector('input[name=chestKind]:checked').value;
     if (kind === 'stone') contents = { stone: true };
     else if (kind === 'mimic') contents = { mimic: true };
+    else if (kind === 'summon') contents = { summon: +$('#chestSummon').value };
     else if (kind === 'coins') contents = { coins: +$('#chestCoins').value };
     else {
       const it = itemByName($('#chestItem').value);
@@ -2013,12 +2036,14 @@ async function chestAction(action) {
   await openMap(n);
   chestDeselect();
   const what = `<b>${esc(r.contents)}</b>`, stone = contents.stone === true, was = at.chest?.stone;
-  status(`<span class="ok">${action === 'add' ? (stone ? T('Added a Psynergy Stone.') : T('Added a chest with {what}.', { what }))
-    : action === 'remove' ? (was ? T('Removed the Psynergy Stone.') : T('Removed the chest.'))
-    : stone ? T('This is now a Psynergy Stone.') : T('The chest now holds {what}.', { what })}</span> ${T('Press ▶ Play to try it.')}`);
+  const tablet = contents.summon != null, wasTablet = at.chest?.tablet != null;
+  status(`<span class="ok">${action === 'add' ? (stone ? T('Added a Psynergy Stone.') : tablet ? T('Added {what}.', { what }) : T('Added a chest with {what}.', { what }))
+    : action === 'remove' ? (was ? T('Removed the Psynergy Stone.') : wasTablet ? T('Removed the summon tablet.') : T('Removed the chest.'))
+    : stone ? T('This is now a Psynergy Stone.') : tablet ? T('This is now {what}.', { what }) : T('The chest now holds {what}.', { what })}</span> ${T('Press ▶ Play to try it.')}`);
 }
 $('#chestOk').onclick = () => chestAction(S.chestAt?.chest ? 'contents' : 'add');
-$('#chestRemove').onclick = () => confirm(S.chestAt?.chest?.stone ? T('Remove this Psynergy Stone?') : T('Remove this chest?')) && chestAction('remove');
+$('#chestRemove').onclick = () => confirm(S.chestAt?.chest?.stone ? T('Remove this Psynergy Stone?')
+  : S.chestAt?.chest?.tablet != null ? T('Remove this summon tablet?') : T('Remove this chest?')) && chestAction('remove');
 
 // ---- events: what people say, signs and step messages, in words -----------------------
 const EV = { data: null, sel: null, stage: null, spot: null };

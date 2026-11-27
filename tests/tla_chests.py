@@ -212,6 +212,33 @@ try:
     treasure.restore_scenes(tmp, original, ["Daila"])
     check("Reset of Daila gives the original table back", read(items_path) == original)
 
+    # ---- summon tablets: the summon is both the contents and the flag
+    tablet = place("madra_catacombs_tablet")
+    items_before = read(items_path)
+    stone = next(c for c in te.list(tablet) if c["tablet"] is not None)
+    summons = {s["name"]: s["id"] for s in te.summons()}
+    check("tablets teach Zagan to Iris, not the Djinn's summons",
+          "Moloch" in summons and "Iris" in summons and "Venus" not in summons and "Ramses" not in summons, summons)
+    check("the tablet lists what it teaches", stone["contents"] == "a summon tablet (Moloch)", stone)
+    refused("a Djinn's summon can't go on a tablet", lambda: ce.set_contents(tablet, stone["x"], stone["z"], {"summon": 0}))
+    ce.set_contents(tablet, stone["x"], stone["z"], {"summon": summons["Iris"]})
+    check("another summon is written as both its contents and its flag",
+          "\titem CONTAINER_STONE_TABLET, 2, SUMMON_IRIS, SUMMON_IRIS" in read(items_path))
+    r = ce.set_contents(tablet, stone["x"], stone["z"], {"item": herb})
+    check("a tablet can become a chest, with a chest's flag", r["contents"] == "Herb"
+          and "\titem CONTAINER_CHEST, 2, 0x" in read(items_path), r)
+    ce.set_contents(tablet, stone["x"], stone["z"], {"summon": summons["Moloch"]})
+    check("and back, to the original line", read(items_path) == items_before)
+    col_t = p.load_grid(tablet, "collision").cells
+    spot = next((x, z) for z in range(len(col_t)) for x in range(len(col_t[0])) if col_t[z][x] == 0
+                and not any((c["x"], c["z"]) == (x, z) for c in te.list(tablet)))
+    r = ce.add(tablet, *spot, {"summon": summons["Eclipse"]})
+    check("a new tablet is added", r["contents"] == "a summon tablet (Eclipse)"
+          and f"\titem CONTAINER_STONE_TABLET, {r['code']}, SUMMON_ECLIPSE, SUMMON_ECLIPSE" in read(items_path), r)
+    ce.remove(tablet, *spot)
+    check("removing it gives the table back", read(items_path) == items_before)
+    git(tmp, "checkout", "-q", "--", ".")
+
     # ---- checks
     check("the unmodified table's shared flags are found (two barrels, one Oil Drop)",
           any(len({(pt, ct) for _, pt, ct in who}) > 1 for who in te.opened_flags().values()))
