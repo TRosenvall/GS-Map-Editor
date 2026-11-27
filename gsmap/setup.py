@@ -374,9 +374,9 @@ def start(action, root, workspace=None):
     if action == "bootstrap":
         # From scratch: alchemy's compiler rule never rebuilds compilers that exist.
         return Job(tr("Compilers"), [["rm", "-rf", "tools/out/compilers", "tools/out/compiler-runtime"],
-                                     ["make", "bootstrap"]], cwd=root), None
+                                     ["make", f"JOBS={layout.build_jobs()}", "bootstrap"]], cwd=root), None
     if action == "build":
-        return Job(tr("First build"), [["make", "-j4", *layout.editions(root)]], cwd=root), None
+        return Job(tr("First build"), [["make", f"-j{layout.build_jobs()}", *layout.editions(root)]], cwd=root), None
     raise ValueError(f"unknown step {action}")
 
 

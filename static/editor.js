@@ -2946,6 +2946,19 @@ async function followUpdate() {
   $('#upClose').textContent = T('Close');
   if (s.ok) {
     $('#updateBtn').style.display = 'none';
+    // The editor starts over on the new version and the page reloads with it.
+    const r = await api('/api/game', { game: GAME, restart: true });
+    if (r.ok) {
+      $('#upMsg').innerHTML = `<span class="ok">${T('Updated to {to}. Restarting the editor…', { to: esc(s.result.to) })}</span>`;
+      // The command line restarts on this address: wait until it has gone and answers again.
+      let gone = r.go.startsWith('http');
+      for (let i = 0; i < 240; i++) {
+        await new Promise(res => setTimeout(res, 500));
+        try { await fetch('/i18n-strings.js', { cache: 'no-store' }); if (gone || i >= 6) break; } catch (e) { gone = true; }
+      }
+      location.href = r.go;
+      return;
+    }
     $('#upMsg').innerHTML = `<span class="ok">${T('Updated to {to}. Quit the app and open it again to keep editing. Undo starts afresh, since the old history names files as the old version had them.', { to: esc(s.result.to) })}</span>`;
   } else {
     $('#upGo').disabled = false;

@@ -394,7 +394,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
     build_env = setupmod.build_env()
 
     def make(target):
-        p = subprocess.Popen(["make", f"-j{os.cpu_count() or 4}", target], cwd=project.root, env=build_env,
+        p = subprocess.Popen(["make", f"-j{layout.build_jobs()}", target], cwd=project.root, env=build_env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                              start_new_session=True)
         setupmod.RUNNING.add(p)
@@ -841,7 +841,8 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     game = body.get("game")
                     if game not in layout.games(project.root):
                         return self.send_json({"error": tr("This version of the game source can't be edited for that game yet.")}, 400)
-                    if game == layout.GAME:
+                    # restart: the same game started over, as after an update.
+                    if game == layout.GAME and not body.get("restart"):
                         return self.send_json({"ok": True, "go": "/"})
                     if not switch_game:
                         return self.send_json({"error": tr("This copy of the editor can't switch games.")}, 409)

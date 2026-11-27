@@ -494,7 +494,7 @@ class Update:
             self.bootstrapped = True
             self._rebuild_compilers()
         self.say(tr("Building the game with your mod…"))
-        self._run_cmd(["make", "-j4", *layout.editions(root)])
+        self._run_cmd(["make", f"-j{layout.build_jobs()}", *layout.editions(root)])
         problems = preflight.check(root)
         if problems:
             raise Stop(str(problems[0]))
@@ -517,7 +517,7 @@ class Update:
             self._clear_build_state()
         if self.bootstrapped:
             self._rebuild_compilers()
-        self._run_cmd(["make", "-j4", *layout.editions(root)])
+        self._run_cmd(["make", f"-j{layout.build_jobs()}", *layout.editions(root)])
 
     def _rebuild_compilers(self):
         """make bootstrap, from scratch: alchemy's compiler rule has no
@@ -525,7 +525,7 @@ class Update:
         The Lost Age needs options newer compilers have)."""
         for rel in ("tools/out/compilers", "tools/out/compiler-runtime"):
             shutil.rmtree(os.path.join(self.root, rel), ignore_errors=True)
-        self._run_cmd(["make", "bootstrap"])
+        self._run_cmd(["make", f"JOBS={layout.build_jobs()}", "bootstrap"])
 
     def _clear_build_state(self):
         root = self.root

@@ -1239,5 +1239,6 @@
  "…and {n} more": "…ほか {n} 件",
  "← Back to {place}": "← {place} に戻る",
  "← Places": "← 場所",
- "▶ Play": "▶ プレイ"
+ "▶ Play": "▶ プレイ",
+ "Updated to {to}. Restarting the editor…": "{to} に更新しました。エディターを再起動しています…"
 }

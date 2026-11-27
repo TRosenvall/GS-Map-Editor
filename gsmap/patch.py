@@ -256,7 +256,7 @@ def stock_rom(root, cache_dir, env, log, edition=None, settings=None):
             os.rmdir(dest)
         if not os.path.exists(dest):
             os.symlink(os.path.join(root, rel), dest)
-    p = subprocess.Popen(["make", "-j4", edition], cwd=src, env=env, stdout=subprocess.PIPE,
+    p = subprocess.Popen(["make", f"-j{layout.build_jobs()}", edition], cwd=src, env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True)
     for line in p.stdout:
         log(line.rstrip("\n"))
@@ -309,7 +309,7 @@ def export(root, out_dir, cache_dir, env, log, name, author="", description="", 
     edition = edition or layout.EDITION
     title = EDITIONS[edition.split("-")[0]]
     log(tr("Building your mod…"))
-    p = subprocess.Popen(["make", "-j4", edition], cwd=root, env=env, stdout=subprocess.PIPE,
+    p = subprocess.Popen(["make", f"-j{layout.build_jobs()}", edition], cwd=root, env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True)
     for line in p.stdout:
         log(line.rstrip("\n"))

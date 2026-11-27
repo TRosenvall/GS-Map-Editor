@@ -1239,5 +1239,6 @@
  "…and {n} more": "…y {n} más",
  "← Back to {place}": "← Volver a {place}",
  "← Places": "← Lugares",
- "▶ Play": "▶ Jugar"
+ "▶ Play": "▶ Jugar",
+ "Updated to {to}. Restarting the editor…": "Actualizado a {to}. Reiniciando el editor…"
 }

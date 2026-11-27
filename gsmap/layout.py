@@ -326,6 +326,26 @@ def assembled(text, at, start=0):
     return all(stack)
 
 
+def _memory_bytes():
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError, AttributeError):
+        pass
+    try:
+        import subprocess
+        return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout)
+    except (OSError, ValueError):
+        return 0
+
+
+def build_jobs():
+    """How many compile jobs a build may run at once: one per 4 GB of memory,
+    no more than the processors, at least one. An 8 GB computer gets two;
+    more froze one while building the compilers."""
+    gb = _memory_bytes() // (1 << 30)
+    return max(1, min(os.cpu_count() or 1, gb // 4 if gb else 2))
+
+
 def first_existing(root, paths):
     """The first of these paths this checkout has (the first when none is there)."""
     return next((p for p in paths if os.path.exists(os.path.join(root, p))), paths[0])
