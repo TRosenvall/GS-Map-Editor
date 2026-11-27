@@ -812,7 +812,9 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
             # While the game source is being updated, and after (until the editor is
             # reopened on the new version), nothing may change it.
             job = state.get("update")
-            if job and (not job.done or job.ok) and path not in ("/api/language", "/api/update/start"):
+            # After an update only a restart (the game menu, or the update's own) gets through.
+            allowed = ("/api/language", "/api/update/start") + (("/api/game",) if job and job.ok else ())
+            if job and (not job.done or job.ok) and path not in allowed:
                 return self.send_json({"error": tr("The game source is being updated. Wait for it to finish.")
                                        if not job.done else tr("The game source was updated. Quit the app and open it again.")}, 409)
             state["conn"] = None  # links may change
