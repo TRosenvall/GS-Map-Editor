@@ -7,6 +7,7 @@ Run: python3 tests/features.py [path/to/built/alchemy]
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -71,10 +72,24 @@ def fixture(tmp):
     for name in ("ld_script.ld", "objects.tsv"):
         if os.path.exists(os.path.join(real, name)):
             shutil.copy(os.path.join(real, name), os.path.join(tbs, name))
-    os.makedirs(os.path.join(tbs, "src/system"))
-    shutil.copy(os.path.join(real, "src/system/main_routine.c"), os.path.join(tbs, "src/system/main_routine.c"))
-    for name in ("src/scene", "src/debug", "src/field", "src/game", "src/gamepak", "include"):
-        os.symlink(os.path.join(real, name), os.path.join(tbs, name))
+    # Linked, except the files the editor writes or a check changes: the
+    # hook's file and the resource directory (src/system, or src/game and
+    # src/gamepak before alchemy d9f01a96fb), copied into real folders.
+    copied = {os.path.relpath(layout.hook_file(source), layout.GAME_DIR),
+              os.path.relpath(layout.directory(source), layout.GAME_DIR)}
+    for name in ("src/scene", "src/debug", "src/field", "src/game", "src/gamepak", "src/system", "include"):
+        if not os.path.exists(os.path.join(real, name)):
+            continue
+        if not any(c.startswith(name + "/") for c in copied):
+            os.symlink(os.path.join(real, name), os.path.join(tbs, name))
+            continue
+        os.makedirs(os.path.join(tbs, name))
+        for entry in os.listdir(os.path.join(real, name)):
+            rel = f"{name}/{entry}"
+            if rel in copied:
+                shutil.copy(os.path.join(real, rel), os.path.join(tbs, rel))
+            else:
+                os.symlink(os.path.join(real, rel), os.path.join(tbs, rel))
     for name in os.listdir(os.path.join(real, "src/graphics")):
         if name != "tileset":
             os.symlink(os.path.join(real, "src/graphics", name), os.path.join(tbs, "src/graphics", name))
@@ -281,7 +296,14 @@ with tempfile.TemporaryDirectory() as etmp:
     zones_path = os.path.join(etmp, layout.ENCOUNTER_ZONES)
     original = read(zones_path)
     e = enc.Encounters(etmp)
-    last = max(e.editable_zones())
+
+    def split_comment(zone):
+        # alchemy d9f01a96fb's formatter broke some zones' monster comment in two
+        # with a blank line; a rewritten comment is one paragraph again.
+        a, b = enc._entries(original, "gEncounterZones")[zone]
+        return re.search(r"//[^\n]*\n\s*\n\s*//", original[a:b]) is not None
+
+    last = max(z for z in e.editable_zones() if not split_comment(z))
     z = e.zones[last]
     groups = [{"formation": f, "weight": wt} for f, wt in zip(z["formations"], z["weights"])]
     e.set_zone(last, 100, [{"formation": groups[0]["formation"], "weight": 255}] * enc.MAX_GROUPS)

@@ -380,9 +380,11 @@ class Encounters:
         if not seen:
             return []
         text = (seen[0] if len(seen) == 1 else ", ".join(seen[:-1]) + " and " + seen[-1]) + "."
+        # The file's own width: 100 columns since alchemy d9f01a96fb, 80 before.
+        width = 100 if any(len(l) > 80 for l in re.findall(r"^[ \t]*//.*$", self.text, re.M)) else 80
         out, line = [], "        //"
         for word in text.split(" "):
-            if len(line) + 1 + len(word) > 80 and line != "        //":
+            if len(line) + 1 + len(word) > width and line != "        //":
                 out.append(line)
                 line = "        //"
             line += " " + word

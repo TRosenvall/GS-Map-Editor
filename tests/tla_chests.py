@@ -250,16 +250,20 @@ try:
     ov.data["playable"] = True
     generate(tmp, NoScenes(), ov)
     mod = read(os.path.join(tmp, layout.MOD, "mod.c"))
-    check("mod.c is The Lost Age's", "#ifdef TLA_EDITION_EN" in mod and "struct SceneEntries *entries" in mod
-          and "gMainRoutineState" in mod and "TITLE_START" in mod and "field/scene.h" not in mod, mod[:400])
+    sgl = layout.sgl(tmp)  # SGL's names since alchemy d9f01a96fb
+    check("mod.c is The Lost Age's", "#ifdef TLA_EDITION_EN" in mod
+          and ("struct SCENE_ENTRY_TABLE *entries" if sgl else "struct SceneEntries *entries") in mod
+          and ("MainRoutineStateWork" if sgl else "gMainRoutineState") in mod and "TITLE_START" in mod
+          and "field/scene.h" not in mod, mod[:400])
     ld = read(os.path.join(tmp, layout.GAME_DIR, "ld_script.ld"))
     check("the mod links after the overlays' list",
           '"*/games/tla/src/system/overlay/overlays.list.o"(.rodata)\n        "*/games/tla/src/mod/mod.o"(.text)' in ld)
-    hook = read(os.path.join(tmp, layout.HOOK_FILE))
-    check("the hook follows the overlay load", "&gOverlayArea);\n  MOD_SCENE_LOADED(gMainRoutineState.next, &gOverlayArea);" in hook
-          and '#include "../mod/mod_hook.h"' in hook)
-    check("its header names struct SceneEntries", "struct SceneEntries;" in read(os.path.join(tmp, layout.MOD, "mod_hook.h")))
-    before = {f: read(os.path.join(tmp, f)) for f in (layout.HOOK_FILE, "games/tla/ld_script.ld")}
+    hook = read(os.path.join(tmp, layout.hook_file(tmp)))
+    load, call = layout.hook(tmp)
+    check("the hook follows the overlay load", load + call in hook and '#include "../mod/mod_hook.h"' in hook)
+    check("its header names struct SceneEntries", ("struct SCENE_ENTRY_TABLE;" if sgl else "struct SceneEntries;")
+          in read(os.path.join(tmp, layout.MOD, "mod_hook.h")))
+    before = {f: read(os.path.join(tmp, f)) for f in (layout.hook_file(tmp), "games/tla/ld_script.ld")}
     ov.data["playable"] = False
     generate(tmp, NoScenes(), ov)
     check("generating again adds nothing twice", all(read(os.path.join(tmp, f)) == t for f, t in before.items()))

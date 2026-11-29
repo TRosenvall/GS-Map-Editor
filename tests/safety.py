@@ -51,10 +51,24 @@ def fixture(tmp):
     for name in ("ld_script.ld", "objects.tsv"):
         if os.path.exists(os.path.join(real, name)):
             shutil.copy(os.path.join(real, name), os.path.join(tbs, name))
-    os.makedirs(os.path.join(tbs, "src/system"))
-    shutil.copy(os.path.join(real, "src/system/main_routine.c"), os.path.join(tbs, "src/system/main_routine.c"))
-    for name in ("src/scene", "src/debug", "src/field", "src/game", "src/gamepak", "include"):
-        os.symlink(os.path.join(real, name), os.path.join(tbs, name))
+    # Linked, except the files the editor writes or a check changes: the
+    # hook's file and the resource directory (src/system, or src/game and
+    # src/gamepak before alchemy d9f01a96fb), copied into real folders.
+    copied = {os.path.relpath(layout.hook_file(source), layout.GAME_DIR),
+              os.path.relpath(layout.directory(source), layout.GAME_DIR)}
+    for name in ("src/scene", "src/debug", "src/field", "src/game", "src/gamepak", "src/system", "include"):
+        if not os.path.exists(os.path.join(real, name)):
+            continue
+        if not any(c.startswith(name + "/") for c in copied):
+            os.symlink(os.path.join(real, name), os.path.join(tbs, name))
+            continue
+        os.makedirs(os.path.join(tbs, name))
+        for entry in os.listdir(os.path.join(real, name)):
+            rel = f"{name}/{entry}"
+            if rel in copied:
+                shutil.copy(os.path.join(real, rel), os.path.join(tbs, rel))
+            else:
+                os.symlink(os.path.join(real, rel), os.path.join(tbs, rel))
     for name in os.listdir(os.path.join(real, "src/graphics")):
         if name != "tileset":
             os.symlink(os.path.join(real, "src/graphics", name), os.path.join(tbs, "src/graphics", name))
@@ -478,9 +492,7 @@ with tempfile.TemporaryDirectory() as tmp:
                                               bool(lone) and own_tileset(p, p.maps[lone[0]])), lone)
 
     # ---- a layout the editor can't read says so
-    os.remove(os.path.join(tmp, "games/tbs/src/gamepak"))
-    shutil.copytree(os.path.join(source, "games/tbs/src/gamepak"), os.path.join(tmp, "games/tbs/src/gamepak"))
-    directory = os.path.join(tmp, "games/tbs/src/gamepak/resource_directory.s")
+    directory = os.path.join(tmp, layout.directory(tmp))  # a copy (make_project)
     text = read(directory)
     with open(directory, "w", encoding="utf-8") as f:
         # before an unused row, or since 2026-11-25 (no such rows) the first overlay
@@ -500,14 +512,15 @@ with tempfile.TemporaryDirectory() as tmp:
         f.write(text)
 
     # ---- hook
-    main = os.path.join(tmp, "games/tbs/src/system/main_routine.c")
+    main = os.path.join(tmp, layout.hook_file(tmp))
     objects = os.path.join(tmp, layout.object_list(tmp)[0])
+    ensure_hook(tmp)  # a fresh copy of the source has none yet
     a, b = read(main), read(objects)
     ensure_hook(tmp)
     check("the hook isn't installed twice", read(main) == a and read(objects) == b)
     with open(objects, "w", encoding="utf-8") as f:
         f.write("nothing to anchor to\n")
-    plain = a.replace("  MOD_SCENE_LOADED(gMainRoutineWork.next, &gOverlayArea);\n", "").replace('#include "../mod/mod_hook.h"\n', "")
+    plain = a.replace(layout.hook(tmp)[1], "").replace('#include "../mod/mod_hook.h"\n', "")
     with open(main, "w", encoding="utf-8") as f:
         f.write(plain)
     try:

@@ -499,7 +499,9 @@ class Project:
                 folder = os.path.dirname(path)
                 for part, file, *_ in read_rows(path)[1]:
                     png = os.path.join(folder, file.split(".")[0] + ".png")
-                    self.symbols["Tileset_" + camel(os.path.basename(folder)) + camel(part)] = png
+                    name = camel(os.path.basename(folder)) + camel(part)
+                    # Tileset_ValeTilesA, TilesetValeTilesA since alchemy d9f01a96fb: both are looked up exactly.
+                    self.symbols["Tileset_" + name] = self.symbols["Tileset" + name] = png
             maps_dir = os.path.join(self.root, layout.MAPS)
             for placed in sorted(glob.glob(os.path.join(maps_dir, "*", "placed.tsv"))):
                 for label, file, *_ in read_rows(placed)[1]:

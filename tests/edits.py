@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from gsmap import layout  # noqa: E402
 from gsmap.project import Project  # noqa: E402
 from gsmap.walk import Walk  # noqa: E402
 
@@ -32,7 +33,8 @@ with tempfile.TemporaryDirectory() as tmp:
     src = os.path.join(tmp, "games/tbs/src")
     os.makedirs(src)
     shutil.copytree(os.path.join(root, "games/tbs/src/map"), os.path.join(src, "map"))
-    shutil.copytree(os.path.join(root, "games/tbs/src/gamepak"), os.path.join(src, "gamepak"))
+    folder = os.path.dirname(layout.directory(root))  # src/system, src/gamepak before alchemy d9f01a96fb
+    shutil.copytree(os.path.join(root, folder), os.path.join(tmp, folder))
     for name in ("games/tbs/src/graphics",):
         os.symlink(os.path.join(root, name), os.path.join(tmp, name))
     p = Project(tmp)

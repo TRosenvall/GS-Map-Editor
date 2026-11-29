@@ -53,12 +53,21 @@ check("every overlay names its C", len(sources) >= 110 and all(sources.values())
 check("Daila Rooms' overlay is daila_rooms.c and what it includes",
       sources["DailaRooms"][0].endswith("scene/daila_rooms.c")
       and any(x.endswith("shared/scene_entrances_default.c") for x in sources["DailaRooms"]))
+# Names as this checkout spells them: SGL's since alchemy d9f01a96fb.
+SGL = layout.sgl(root)
+
+
+def nm(old, new):
+    return new if SGL else old
+
+
 check("the getters' order: Scene_PrepareMap at 0x34", s.overlay(by_name["Daila"]["overlay"]).getter_name("prepareMap")
-      == "Scene_PrepareMap")
+      == nm("Scene_PrepareMap", "scPrepareMap"))
 madra = s.overlay(by_name["Madra"]["overlay"])
 check("a getter on story flags gives every stage (Madra's triggers)",
       tables_for_scene(p.tbs, madra, "events", "Madra")
-      == ["gMadra_TriggersBeforeRaid", "gMadra_TriggersAfterRaid", "gMadra_TriggersOnReturn"])
+      == (["gMadra_TriggersBeforeRaid", "gMadra_TriggersAfterRaid", "gMadra_TriggersOnReturn"] if not SGL
+          else ["MadraCuesBeforeRaid", "MadraCuesAfterRaid", "MadraCuesOnReturn"]))
 trial = s.overlay(by_name["TrialRoadStages"]["overlay"])
 check("a getter returning one of a list of tables gives the list's tables",
       len(tables_for_scene(p.tbs, trial, "events", "TrialRoadStages") or []) == 8)
@@ -103,13 +112,13 @@ check("Daila Rooms Sanctum's arrival 1 is in its map's table", target[1].get("ma
 madra_doors = {d["code"]: d for d in de.list(de.scene_map(by_name["Madra"]["id"]))[by_name["Madra"]["id"]]}
 check("Madra: a door to the Catacombs' ladders, arrival 1",
       madra_doors[15]["scene"] == by_name["MadraCatacombsLadders"]["id"] and madra_doors[15]["entrance"] == 1)
-ev = ee.describe(de.scene_map(by_name["Madra"]["id"]), by_name["Madra"]["id"], "gMadra_TriggersBeforeRaid")
-check("Madra: the people of a stage the tables don't name", ev["people_table"] == "gMadra_Placements")
+ev = ee.describe(de.scene_map(by_name["Madra"]["id"]), by_name["Madra"]["id"], nm("gMadra_TriggersBeforeRaid", "MadraCuesBeforeRaid"))
+check("Madra: the people of a stage the tables don't name", ev["people_table"] == nm("gMadra_Placements", "MadraPlacements"))
 talk = [e for e in ev["events"] if e["kind"] == "talk" and e["text"]]
 check("Madra: people's lines resolve", len(talk) > 5 and talk[0]["text"].startswith("The town elder"),
       talk[0]["text"][:40] if talk else None)
 lem = ee.describe(de.scene_map(by_name["Lemuria"]["id"]), by_name["Lemuria"]["id"])
-check("Lemuria: gSceneEvents is its events table", lem["symbol"] == "gSceneEvents" and lem["people_table"])
+check("Lemuria: gSceneEvents is its events table", lem["symbol"] == nm("gSceneEvents", "SceneCues") and lem["people_table"])
 madra_cells = room_changes(p.tbs, madra, "Madra")
 check("Madra: sealing the Champa's hole is a cell change", (109, 14, 3, 3, 45, 14, False) in madra_cells
       and (51, 10, 3, 3, 45, 10, "picture") in madra_cells, madra_cells[:4])
