@@ -175,9 +175,13 @@ def ensure_hook(root):
         atomic_write(path, new)
     mod_dir = os.path.join(root, layout.MOD)
     os.makedirs(mod_dir, exist_ok=True)
+    # The editor's own header, written as this version spells the entry table
+    # (an update can change that: SCENE_ENTRY_POINTS since alchemy d9f01a96fb).
     path = os.path.join(mod_dir, "mod_hook.h")
-    if not os.path.exists(path):
-        atomic_write(path, engine_spelling(root, HOOK_H.replace("ENTRY_STRUCT", layout.ENTRY_STRUCT)))
+    want = engine_spelling(root, HOOK_H.replace("ENTRY_STRUCT", layout.ENTRY_STRUCT))
+    have = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+    if have != want:
+        atomic_write(path, want)
 
 
 def fingerprint(overlay, symbol):

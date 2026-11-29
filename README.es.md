@@ -1,4 +1,4 @@
-<!-- translated from README.md @ 35b39514d0db -->
+<!-- translated from README.md @ c97a2408e57e -->
 # GS Map Editor
 
 [English](README.md) · **Español** · [Deutsch](README.de.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md)
@@ -11,7 +11,7 @@ El editor funciona sobre [alchemy](https://github.com/PascalPixel/alchemy), un p
 
 > **Versión preliminar: se buscan testers.** El editor cubre las ediciones inglesas de The Broken Seal y The Lost Age, en macOS y, como prueba temprana, en Windows. Se ha probado sobre todo en un solo Mac con Intel, y la versión de Windows nunca se ha ejecutado en un PC con Windows de verdad, así que cada informe ayuda, incluido "me funcionó": [descárgalo](https://github.com/TRosenvall/GS-Map-Editor/releases), pruébalo y [cuéntanos qué tal fue](https://github.com/TRosenvall/GS-Map-Editor/issues/new?template=bug_report.md). Guarda una copia de seguridad de cualquier mod que te importe.
 
-**Versión de alchemy:** este editor está probado con el commit de alchemy [`a87775874b`](https://github.com/PascalPixel/alchemy/commit/a87775874b8209f3bdad62e882e324a1407b7826) (2026-11-26). La instalación descarga exactamente ese commit. Alchemy cambia rápido, así que puede que una copia más nueva no funcione hasta que el editor se ponga al día. Cuando una nueva versión del editor se prueba con un commit más nuevo, una copia instalada antes muestra **Actualizar el código fuente…** en la barra superior: guarda tus cambios como copia de seguridad, lleva la copia a ese commit con tu mod y construye el juego para comprobarlo. Si algo no se puede trasladar, la copia vuelve a quedar exactamente como estaba.
+**Versión de alchemy:** este editor está probado con el commit de alchemy [`d9f01a96fb`](https://github.com/PascalPixel/alchemy/commit/d9f01a96fbbe8c6fd8000027916523215eeda380) (2026-11-29). La instalación descarga exactamente ese commit. Alchemy cambia rápido, así que puede que una copia más nueva no funcione hasta que el editor se ponga al día. Cuando una nueva versión del editor se prueba con un commit más nuevo, una copia instalada antes muestra **Actualizar el código fuente…** en la barra superior: guarda tus cambios como copia de seguridad, lleva la copia a ese commit con tu mod y construye el juego para comprobarlo. Si algo no se puede trasladar, la copia vuelve a quedar exactamente como estaba.
 
 ## Contenido
 

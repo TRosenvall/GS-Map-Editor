@@ -495,6 +495,10 @@ class Update:
             self._rebuild_compilers()
         self.say(tr("Building the game with your mod…"))
         self._run_cmd(["make", f"-j{layout.build_jobs()}", *layout.editions(root)])
+        # Again from the new build, whose overlays name the tables as the new
+        # version does: saved edits take those names, and mod.c with them.
+        if self._regenerate():
+            self._run_cmd(["make", f"-j{layout.build_jobs()}", *layout.editions(root)])
         problems = preflight.check(root)
         if problems:
             raise Stop(str(problems[0]))
@@ -519,6 +523,24 @@ class Update:
             self._rebuild_compilers()
         self._run_cmd(["make", f"-j{layout.build_jobs()}", *layout.editions(root)])
 
+    def _regenerate(self):
+        """Write each game's mod.c again from the build just made; True when one changed."""
+        from .modgen import Overrides, generate
+        from .scenes import Scenes
+        root, open_game, changed = self.root, layout.GAME, False
+        try:
+            for game in layout.games(root):
+                layout.select(game)
+                mod = os.path.join(root, layout.MOD, "mod.c")
+                if not os.path.exists(os.path.join(root, layout.MOD, "overrides.json")):
+                    continue
+                before = open(mod, encoding="utf-8").read() if os.path.exists(mod) else None
+                generate(root, Scenes(root), Overrides(root))
+                changed |= open(mod, encoding="utf-8").read() != before
+        finally:
+            layout.select(open_game)
+        return changed
+
     def _rebuild_compilers(self):
         """make bootstrap, from scratch: alchemy's compiler rule has no
         prerequisites, so compilers built from the old source would stay (and
@@ -528,12 +550,24 @@ class Update:
         self._run_cmd(["make", f"JOBS={layout.build_jobs()}", "bootstrap"])
 
     def _clear_build_state(self):
+        """Everything built from the other version goes, so the next build is
+        a whole one. Files the old version's asset tools wrote stay "up to
+        date" for make while their sources are unchanged, and alchemy
+        d9f01a96fb's tools name labels differently (MonsterBat for
+        Monster_Bat): kept, they break the link."""
         root = self.root
-        for path in glob.glob(os.path.join(root, "out", "*", "deps.mk")) + glob.glob(os.path.join(root, "out", "*", "objects.mk")):
-            os.remove(path)
+        for path in glob.glob(os.path.join(root, "out", "*")):
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
         shutil.rmtree(os.path.join(root, "tools", "out", "obj"), ignore_errors=True)
         for path in glob.glob(os.path.join(root, "tools", "out", "ags-*")):
             os.remove(path)
+        # The tools on their own first: the files they write beside the game's
+        # sources (the packed lists' list.s, ignored by git) are remade only
+        # when a tool is newer, and make doesn't see that when one run builds
+        # both. Alchemy d9f01a96fb's ags-list names labels MonsterBat, the old
+        # one Monster_Bat: an old list.s left in place breaks the link.
+        self._run_cmd(["make", f"JOBS={layout.build_jobs()}", f"-j{layout.build_jobs()}", "tools"])
 
     def _retire_history(self):
         """Undo history names files as the old version laid them out: undoing
