@@ -368,6 +368,15 @@ class Encounters:
         """Zones the world map or a place uses for random battles."""
         return self.world_zones() | {r["zone"] for r in self.scene_rules if r["zone"]}
 
+    def _comment_width(self):
+        """The width the file's comments are wrapped to: 100 columns since
+        alchemy d9f01a96fb, 80 before. A comment breaks a line only where its
+        next word wouldn't fit, so every break the file has goes past it."""
+        lines = self.text.split("\n")
+        breaks = [len(a) + 1 + len(b.strip()[2:].split()[0]) for a, b in zip(lines, lines[1:])
+                  if re.match(r"^\s*//", a) and re.match(r"^\s*//\s*\S", b)]
+        return 100 if breaks and min(breaks) > 100 else 80
+
     def _monster_comment(self, formations):
         """The comment over a zone's formations: the monsters they bring, by
         English name, first seen first, wrapped as clang-format would."""
@@ -380,8 +389,7 @@ class Encounters:
         if not seen:
             return []
         text = (seen[0] if len(seen) == 1 else ", ".join(seen[:-1]) + " and " + seen[-1]) + "."
-        # The file's own width: 100 columns since alchemy d9f01a96fb, 80 before.
-        width = 100 if any(len(l) > 80 for l in re.findall(r"^[ \t]*//.*$", self.text, re.M)) else 80
+        width = self._comment_width()
         out, line = [], "        //"
         for word in text.split(" "):
             if len(line) + 1 + len(word) > width and line != "        //":
