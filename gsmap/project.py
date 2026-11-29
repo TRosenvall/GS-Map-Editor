@@ -157,6 +157,16 @@ def _field_label(name):
     return f"Field_Map{name}" if name.isdigit() else f"Field_{name}"
 
 
+def _label_key(label, family):
+    """What a label names after its family: Field_Vale and FieldVale (since
+    alchemy d9f01a96fb labels drop the underscore) are both Vale."""
+    if label and label.startswith(family + "_"):
+        return label[len(family) + 1:]
+    if label and label.startswith(family) and label[len(family):][:1].isupper():
+        return label[len(family):]
+    return None
+
+
 def _preprocess(text, defined):
     return "\n".join(line for _, line in _kept_lines(text, defined))
 
@@ -257,7 +267,8 @@ def _norm(label):
 # contents.tsv names the packed file a block is built from; its source table
 # sits beside it: map_es.grid.lz -> grid_picture_es.tsv, shapes.table.lz ->
 # shapes.tsv, cell_tiles.delta1.lz -> cell_tiles.tsv.
-CONTENT_KINDS = {"cell_tiles": "CELL_PICTURES", "shapes": "SHAPES", "grid": "GRID",
+# The cell pictures' block is metatile_tiles since alchemy d9f01a96fb (cell_tiles before).
+CONTENT_KINDS = {"metatile_tiles": "CELL_PICTURES", "cell_tiles": "CELL_PICTURES", "shapes": "SHAPES", "grid": "GRID",
                  "animation": "ANIMATION", "blend": "BLEND", "shape_grid": "SHAPE_GRID"}
 
 
@@ -403,7 +414,12 @@ class MapInfo:
     def cells_path(self):
         """The cell pictures table (cell_tiles.tsv, or cell_pictures.tsv before
         2026-11-25), possibly in another map's folder."""
-        return self.source("CELL_PICTURES", "cell_tiles.tsv" if self.tables_layout() else "cell_pictures.tsv")
+        if not self.tables_layout():
+            return self.source("CELL_PICTURES", "cell_pictures.tsv")
+        named = "metatile_tiles.tsv"  # since d9f01a96fb
+        if not os.path.exists(os.path.join(self.folder, named)):
+            named = "cell_tiles.tsv"
+        return self.source("CELL_PICTURES", named)
 
     def grid_paths(self):
         """Every file of the grid: the four tables, or map.txt."""
@@ -452,14 +468,14 @@ class Project:
                 path = os.path.join(maps_dir, folder)
                 if not os.path.exists(os.path.join(path, layout.MAP_HEADER)):
                     continue
-                key = label[len("Field_"):] if label.startswith("Field_") else camel(folder)
+                key = _label_key(label, "Field") or camel(folder)
                 self.maps[key] = MapInfo.from_tables(key, path, maps_dir, os.path.join(self.root, "games"))
             return
         paths = (p for name in layout.MAP_FILES for p in glob.glob(os.path.join(self.root, layout.MAPS, "*", name)))
         for path in sorted(paths):
             text = open(path, encoding="utf-8").read()
             # Field_Altin, or a numbered map Field_Map001 (most were numbered before 2026-11-13).
-            m = re.search(r"^Field_(?:Map(\d+)|(\w+)):", text, re.M)
+            m = re.search(r"^Field_?(?:Map(\d+)|(\w+)):", text, re.M)
             if m and "map_header" in text:
                 key = m.group(1) or m.group(2)
                 self.maps[key] = MapInfo(
@@ -507,9 +523,9 @@ class Project:
 
     def directory_entries(self):
         """The resource directory as an ordered list of labels, macros expanded."""
-        path = os.path.join(self.root, layout.DIRECTORY)
+        path = os.path.join(self.root, layout.directory(self.root))
         text = _preprocess(open(path, encoding="utf-8").read(), {EDITION})
-        text = text.split(layout.DIRECTORY_LABEL, 1)[1]
+        text = text.split(layout.directory_label(text), 1)[1]
         out = []
         for line in text.split("\n"):
             s = line.split("@")[0].strip()
@@ -594,7 +610,7 @@ class Project:
             base = entries.index(layout.first_map_entry(entries))
             rows = [[entries[base + v] for v in values] for values in rows]
         for row, labels in enumerate(rows):
-            m = re.fullmatch(r"Field_(?:Map(\d+)|(\w+))", labels[0] or "")
+            m = re.fullmatch(r"Field_?(?:Map(\d+)|(\w+))", labels[0] or "")
             key = m and (m.group(1) or m.group(2))
             info = self.maps.get(key)
             if info is None:
@@ -613,9 +629,9 @@ class Project:
             r = info.resources
             if r is None:
                 continue
-            setm = re.match(r"Tileset_(\w+?)Tiles[A-D]$", r["blocks"][0] or "")
+            setm = re.match(r"Tileset_?(\w+?)Tiles[A-D]$", r["blocks"][0] or "")
             info.tileset = setm.group(1) if setm else r["blocks"][0]
-            palm = re.match(r"Tileset_Palette(\w+)$", r["palette"] or "")
+            palm = re.match(r"Tileset_?Palette(\w+)$", r["palette"] or "")
             info.palette = palm.group(1) if palm else None
 
     # ---- assets ----------------------------------------------------------

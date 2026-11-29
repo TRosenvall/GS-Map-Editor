@@ -29,6 +29,7 @@ from . import layout
 from .fsio import atomic_write
 from .i18n import N_, tr, translate
 from .messages import Messages
+from .scenes import enum_pattern
 
 # Paths: layout.ENCOUNTER_ZONES, ENCOUNTER_RULES, ENCOUNTER_RULE_NAMES, SCENE_ENCOUNTER_RULES,
 # FORMATIONS and ENEMY_IDS (per game).
@@ -80,10 +81,20 @@ def _constants(root):
     return out
 
 
+def _label_pattern(name):
+    """A regex for a table's name as either version spells it: gWorldMap_EncounterRules,
+    or since alchemy d9f01a96fb WorldMapEncounterRules. A tuple names alternatives."""
+    if not isinstance(name, str):
+        return "(?:" + "|".join(_label_pattern(n) for n in name) + ")"
+    bare = name[1:] if re.match(r"g[A-Z]", name) else name
+    return ("g?" if bare != name else "") + "_?".join(re.escape(p) for p in bare.split("_"))
+
+
 def _array_body(text, name):
     """The text between the braces of `name[...] = { ... };`. Braces inside
     comments don't count."""
-    m = re.search(rf"\b{name}\s*\[[^\]]*\]\s*=\s*\{{", text)
+    m = re.search(rf"\b{_label_pattern(name)}\s*\[[^\]]*\]\s*=\s*\{{", text)
+    name = name if isinstance(name, str) else name[0]
     if not m:
         raise ValueError(tr("Can't find {name} in the game source.", name=name))
     depth, i = 1, m.end()
@@ -265,7 +276,7 @@ class Encounters:
 
     def _enemies(self):
         text = _strip_comments(_read(self.root, layout.ENEMY_IDS))
-        m = re.search(r"enum\s+EnemyId\s*\{(.*?)\}", text, re.S)
+        m = re.search(r"enum\s+" + enum_pattern("EnemyId") + r"\s*\{(.*?)\}", text, re.S)
         if not m:
             raise ValueError(tr("Can't find the enemy list ({path}).", path=layout.ENEMY_IDS))
         # Rows in order, each `NAME` or `NAME = ENEMY_ID_FIRST + n`; since
@@ -301,7 +312,9 @@ class Encounters:
             if at:
                 out += [[] for _ in range(int(at.group(1)) - len(out))]
             members = [rows.get(x) for x in re.findall(r"ENEMY_ROW\((\w+)\)", _field(entry, "memberIds") or "")]
-            low, high = _ints(_field(entry, "minimumCounts")), _ints(_field(entry, "maximumCounts"))
+            # minCounts and maxCounts since d9f01a96fb
+            low = _ints(_field(entry, "minimumCounts") or _field(entry, "minCounts"))
+            high = _ints(_field(entry, "maximumCounts") or _field(entry, "maxCounts"))
             out.append([{"enemy": m, "min": low[i] if i < len(low) else 0, "max": high[i] if i < len(high) else 0}
                         for i, m in enumerate(members) if m is not None])
         return out

@@ -74,7 +74,8 @@ def _read_items(root, msgs):
     """{id: item}: rows of gItem_DefinitionTable in order, named from the text.
     A row whose name is only question marks is a blank the game never hands out."""
     text = _source(root, layout.ITEM_TABLE)
-    text = text[text.find("gItem_DefinitionTable"):]
+    at = text.find("gItem_DefinitionTable")
+    text = text[at if at >= 0 else max(text.find("ItemDefinitionTable"), 0):]  # no g_ since d9f01a96fb
     parts = re.split(r"^\s*\[(ITEM_\w+(?:\s*\.\.\.\s*ITEM_\w+)?)\]\s*=", text, flags=re.M)[1:]  # rows hold nested braces
     # Since 2026-11-17 the table leaves out blank rows and writes the spares as
     # one range, so each row's number comes from its name in enum ItemId;
@@ -100,7 +101,7 @@ def _read_items(root, msgs):
 
 def _enum_values(text, enum):
     """{NAME: value} for `enum <enum> { ... }`, counting on from each `= n`."""
-    m = re.search(rf"enum {enum}\s*\{{(.*?)\}}", text, re.S)
+    m = re.search(rf"enum {scenemod.enum_pattern(enum)}\s*\{{(.*?)\}}", text, re.S)
     body = re.sub(r"/\*.*?\*/|//[^\n]*", "", m.group(1), flags=re.S) if m else ""
     out, n = {}, 0
     for part in body.split(","):
@@ -160,7 +161,7 @@ def _read_places(root, msgs):
 def _read_sprites(root):
     """{id: sprite}: the frames we preview, named from enum SpriteId. A row the
     game's source hasn't named yet keeps its number."""
-    enum = re.search(r"enum SpriteId\s*\{(.*?)\}", _source(root, layout.SPRITE_NAMES), re.S)
+    enum = re.search(r"enum " + scenemod.enum_pattern("SpriteId") + r"\s*\{(.*?)\}", _source(root, layout.SPRITE_NAMES), re.S)
     body = re.sub(r"/\*.*?\*/|//[^\n]*", "", enum.group(1), flags=re.S) if enum else ""
     names, n = {}, 0
     for part in body.split(","):
@@ -365,7 +366,7 @@ class Names:
                 folder = os.path.dirname(layout.ITEM_ICON_LIST)
                 with open(listed, encoding="utf-8") as f:
                     names = [r[1] for r in (line.rstrip("\n").split("\t") for line in f)
-                             if len(r) > 1 and r[0] == "gItemIcons"]
+                             if len(r) > 1 and r[0] in ("gItemIcons", "ItemIcons")]
                 self._icon_paths = {n: f"{folder}/{name}.png" for n, name in enumerate(names)}
                 return self._icon_paths.get(icon) or layout.ITEM_ICON.format(icon=icon)
             try:
@@ -374,7 +375,7 @@ class Names:
                     text = _preprocess(f.read(), {EDITION})  # some pictures differ by edition
             except OSError:
                 text = ""
-            table = re.search(r"^gItemIcons:\s*\n((?:\s*\.4byte\s+\w+\s*\n)+)", text, re.M)
+            table = re.search(r"^g?ItemIcons:\s*\n((?:\s*\.4byte\s+\w+\s*\n)+)", text, re.M)
             files = dict(re.findall(r"^(\w+):\s*\n\s*\.incbin\s+\"([^\"]+)\"", text, re.M))
             for n, label in enumerate(re.findall(r"\.4byte\s+(\w+)", table.group(1) if table else "")):
                 if label in files:

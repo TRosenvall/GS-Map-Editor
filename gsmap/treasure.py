@@ -72,7 +72,7 @@ class ItemsFile:
 
     def _parse(self):
         self.blocks, self.end = [], None
-        start = next((i for i, l in enumerate(self.lines) if l.strip() == "gSceneItems:"), None)
+        start = next((i for i, l in enumerate(self.lines) if l.strip() in ("gSceneItems:", "SceneItems:")), None)
         if start is None:
             raise ValueError(tr("this version of the game source keeps its chests differently; the editor needs updating for it"))
         for i in range(start + 1, len(self.lines)):

@@ -206,9 +206,20 @@ def _macro_rows(text, macro):
     return rows
 
 
+# Enums alchemy names in SGL's capitals since d9f01a96fb (ItemId is ITEM_ID)
+# where the rule doesn't give the new name.
+ENUM_ALIASES = {"SpriteId": "SPR_ID"}
+
+
+def enum_pattern(enum):
+    """A regex alternation matching an enum's name in either spelling."""
+    sgl = ENUM_ALIASES.get(enum) or re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", enum).upper()
+    return f"(?:{enum}|{sgl})"
+
+
 def enum_values(text, enum):
     """{NAME: value} of a C enum, counting as the compiler does."""
-    m = re.search(r"enum\s+" + enum + r"\s*\{(.*?)\}", text, re.S)
+    m = re.search(r"enum\s+" + enum_pattern(enum) + r"\s*\{(.*?)\}", text or "", re.S)
     out, n = {}, 0
     if not m:
         return out
@@ -244,12 +255,14 @@ def overlay_numbers(root):
     from .i18n import tr
     from .project import DirectoryError
     out, row, inside = {}, 0, False
-    lines = _asm_lines(_read(root, layout.DIRECTORY))
+    text = _read(root, layout.directory(root))
+    label = layout.directory_label(text or "")
+    lines = _asm_lines(text)
     if not any(re.match(r"\s*overlay\s+\w", line) for line in lines):
         return out
     for line in lines:
         s = line.strip()
-        if s == layout.DIRECTORY_LABEL:
+        if s == label:
             inside = True
             continue
         if not inside or not s or s.startswith("."):
@@ -295,7 +308,10 @@ def read_scene_table(root):
         return table[value]
 
     # The Lost Age's rows name their kind (enum SceneType) and add attributes.
-    kinds = enum_values(_read(root, layout.SCENE_KINDS), "SceneType") if layout.SCENE_KINDS else {}
+    kinds = {}
+    if layout.SCENE_KINDS:
+        rel = layout.first_existing(root, (layout.SCENE_KINDS, getattr(layout, "SCENE_KINDS_SGL", layout.SCENE_KINDS)))
+        kinds = enum_values(_read(root, rel), "SceneType")
     rows = []
     for args in _macro_rows(text, "scene"):
         if len(args) < 5:

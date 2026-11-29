@@ -28,8 +28,9 @@ def _bind(game):
     MAP_TABLES = (f"{SRC}/map/resources.s", f"{SRC}/map/resources.c", f"{SRC}/map/maps.c")
                                                        # gMaps: each map's resources (resources.c before 2026-11-25, maps.c before 2026-11-17)
     TILESETS = f"{SRC}/graphics/tileset"               # <set>/packed.tsv: each part's packed file, its picture beside it (since 2026-11-25)
-    DIRECTORY = f"{SRC}/gamepak/resource_directory.s"  # Resource_DirectoryTable
-    DIRECTORY_LABEL = "Resource_DirectoryTable:"
+    # syResourceDirectoryTable in system/ since alchemy d9f01a96fb; Resource_DirectoryTable in gamepak/ before.
+    DIRECTORIES = (f"{SRC}/system/resource_directory.s", f"{SRC}/gamepak/resource_directory.s")
+    DIRECTORY_LABELS = ("syResourceDirectoryTable:", "Resource_DirectoryTable:")
     FIRST_MAP_ENTRIES = ("Field_EmptyMap", "Field_Map001")  # what gMaps' positions count from (Map001 before 2026-11-17)
 
     # Scenes
@@ -41,18 +42,23 @@ def _bind(game):
     SCENE_SOURCES = (f"{SRC}/scene", f"{SRC}/debug")   # where the overlays' C lives
     EXIT_NAMES = f"{INCLUDE}/scene_exits.h"
     EXIT_REQUEST = "Import_EventSetExitRequest"        # what a scene script calls to leave
+    EXIT_REQUESTS = (EXIT_REQUEST, "syImportScriptSetExitRequest")  # and its name since alchemy d9f01a96fb
     EXIT_REQUEST_HELPERS = ()                          # header inlines that only pass their argument on to it
-    WORLD_PLACEMENTS = "gWorldMapActorPlacements"
+    WORLD_PLACEMENTS = ("gWorldMapActorPlacements", "WorldMapActorPlacements")  # WorldMap... since d9f01a96fb
     # Pause-map markers, actor 11 + row: gMapScreen_AreaMarkers in map_screen_markers.c since
     # 2026-11-25, gWorldPicture_AreaMarkers before (scripts.s before 2026-11-17).
     AREA_MARKERS = (f"{SRC}/field/map_screen_markers.c", f"{SRC}/field/world_picture_markers.c", f"{SRC}/field/scripts.s")
-    AREA_MARKERS_LABELS = ("gMapScreen_AreaMarkers", "gWorldPicture_AreaMarkers")
-    SCENE_HEADERS = {f"{INCLUDE}/field/scene.h": ["struct SceneEntryPoints) == 48", "struct SceneExitRegion) == 16"],
-                     f"{INCLUDE}/field/scene_tables.h": ["struct SceneEntrance) == 24", "struct ActorPlacement) == 24",
-                                                         "struct Trigger) == 12"]}
+    AREA_MARKERS_LABELS = ("gMapScreen_AreaMarkers", "gWorldPicture_AreaMarkers", "MapScreenAreaMarkers")
+    # Each check is met by any one of its spellings (SGL's typedefs since d9f01a96fb).
+    SCENE_HEADERS = {f"{INCLUDE}/field/scene.h": [("struct SceneEntryPoints) == 48", "(SCENE_ENTRY_POINTS) == 48"),
+                                                  ("struct SceneExitRegion) == 16", "(SCENE_EXIT_REGION) == 16")],
+                     f"{INCLUDE}/field/scene_tables.h": [("struct SceneEntrance) == 24", "(SCENE_ENTRANCE) == 24"),
+                                                         ("struct ActorPlacement) == 24", "(ACTOR_PLACE) == 24"),
+                                                         ("struct Trigger) == 12", "(CUE) == 12")]}
 
     # What a table's name says it holds (scene overlay symbols), for gsmap.scenes.
-    TABLE_WORDS = (("entrances", "Entrances"), ("exits", "Exits"), ("placements", "Placements"),
+    # Trigger tables are ...Cues since d9f01a96fb.
+    TABLE_WORDS = (("events", "Cues"), ("entrances", "Entrances"), ("exits", "Exits"), ("placements", "Placements"),
                    ("events", "Triggers"), ("regions", "Regions"))
     # Offsets of the getter pointers in the overlay's entry table (struct
     # SceneEntryPoints, field/scene.h). The editor's kinds keep their own names:
@@ -70,9 +76,11 @@ def _bind(game):
     # they copy: "attributes" (where the party can walk and the height), "whole"
     # (that and the picture). Arguments: source x, y, width, height, then the
     # destination x, y, in grid cells.
-    CELL_COPIES = {"CopyCellAttributes": "attributes", "CopyCellAttributeRect": "attributes",
+    CELL_COPIES = {"CopyMetatileAttributes": "attributes", "CopyMetatileAttributeRect": "attributes",  # since d9f01a96fb
+                   "CopyMetatiles": "whole", "CopyMetatileTilesMetatilesRect": "whole",
+                   "CopyCellAttributes": "attributes", "CopyCellAttributeRect": "attributes",
                    "CopyCells": "whole", "CopyCellPictureCellsRect": "whole", "CopyCellTilesCellsRect": "whole"}
-    CELL_COPY_PREFIX = r"MapGrid_"                     # those calls' names start so (some through a `Far` stand-in)
+    CELL_COPY_PREFIX = r"(?:MapGrid_|fdMapGrid)"       # those calls' names start so (some through a `Far` stand-in)
     CELL_COPY_ORDER = {}                               # calls whose arguments come in another order
     CELL_SETS = {}                                     # calls that set one cell's behavior: name -> (x, z, layer, value) argument positions
     CHARACTERS = 7                                     # the party's characters, named from MsgCharacterName
@@ -94,7 +102,9 @@ def _bind(game):
     # The world map
     WORLD_BLOCKS = f"{SRC}/map/world/blocks.tsv"
     # Newest first: cell_tiles.tsv and collision.tsv since 2026-11-25.
-    WORLD_CELLS = (f"{SRC}/map/default/cell_tiles.tsv", f"{SRC}/map/default/cell_pictures.tsv")
+    # metatile_tiles.tsv since alchemy d9f01a96fb
+    WORLD_CELLS = (f"{SRC}/map/default/metatile_tiles.tsv", f"{SRC}/map/default/cell_tiles.tsv",
+                   f"{SRC}/map/default/cell_pictures.tsv")
     WORLD_COLLISION = (f"{SRC}/map/default/collision.tsv", f"{SRC}/map/default/collision.txt")
     WORLD_GRAPHICS = f"{SRC}/graphics/world_map"
     # The world's shape (gsmap.world): chunks of 16x16 cells per side, and
@@ -117,11 +127,17 @@ def _bind(game):
 
     # The mod's folder and hook
     MOD = f"{SRC}/mod"
-    HOOK_FILE = f"{SRC}/system/main_routine.c"
+    # gmLoadOverlay in game/main_routine.c since d9f01a96fb; Scene_LoadOverlay in system/ before.
+    HOOK_FILES = (f"{SRC}/game/main_routine.c", f"{SRC}/system/main_routine.c")
     # The line Scene_LoadOverlay loads a scene's overlay with, and the mod's call
     # after it. Alchemy renamed gMainRoutineWork to gMainRoutineState after
     # 0240eeebad; older copies have the first spelling.
     HOOKS = (
+        ("    syOverlayLoad(table[MainRoutineStateWork.next].resourceId, &OverlayArea);\n",
+         "    MOD_SCENE_LOADED(MainRoutineStateWork.next, &OverlayArea);\n"),
+        # The Lost Age's OverlayArea is an array of words (system/globals.h).
+        ("    syOverlayLoad(table[MainRoutineStateWork.next].resourceId, OverlayArea);\n",
+         "    MOD_SCENE_LOADED(MainRoutineStateWork.next, (void *)OverlayArea);\n"),
         ("  Overlay_Load(table[gMainRoutineState.next].resourceId, &gOverlayArea);\n",
          "  MOD_SCENE_LOADED(gMainRoutineState.next, &gOverlayArea);\n"),
         ("  Overlay_Load(table[gMainRoutineWork.next].resourceId, &gOverlayArea);\n",
@@ -151,10 +167,12 @@ def _bind(game):
         # Scene_PrepareMap; the tables have no static asserts to check, so the
         # formats are checked by their members.
         SCENE_KINDS = f"{INCLUDE}/system/main_routine_state.h"
+        SCENE_KINDS_SGL = f"{INCLUDE}/game/main_routine_state.h"  # since d9f01a96fb
         GETTER_OFFSETS = {**GETTER_OFFSETS, "prepareMap": 0x34}
         SCENE_HEADERS = {f"{INCLUDE}/field/scene_tables.h": [
-            "struct SceneEntries {", "u32 prepareMapVeneer;", "struct SceneEntrance {", "struct ActorPlacement {",
-            "struct Trigger {", "struct SceneRegion {"]}
+            ("struct SceneEntries {", "struct SCENE_ENTRY_TABLE\n{"), ("u32 prepareMapVeneer;", "prepareMapStub;"),
+            ("struct SceneEntrance {", "struct SCENE_ENTRANCE\n{"), ("struct ActorPlacement {", "struct ACTOR_PLACE\n{"),
+            ("struct Trigger {", "struct CUE\n{"), ("struct SceneRegion {", "struct SCENE_REGION\n{")]}
         # Most trigger tables are gSceneEvents; the generic names (gSceneExits is
         # in 108 files) say nothing of which overlay they're in: the overlay's
         # block in overlay.ld does (`#elif defined(OVERLAY_Daila)`, `SCENE(daila)`).
@@ -171,15 +189,24 @@ def _bind(game):
                        "MapGrid_CopyCellsLayered": "picture", "MapGrid_CopyCellTilesCellsRect": "picture",
                        "MapGrid_CopyCellsTo": "picture", "MapGrid_CopyCellTilesIndicesRect": "picture"}
         # These two take the destination before the size: their arguments in the order above.
-        CELL_COPY_ORDER = {"MapGrid_CopyCellsTo": (0, 1, 4, 5, 2, 3), "MapGrid_CopyCellTilesIndicesRect": (0, 1, 4, 5, 2, 3)}
+        CELL_COPIES.update({  # SGL's names since d9f01a96fb
+            "fdMapGridCopyMetatileAttributes": "attributes", "fdMapCopyMetatileAttributeRect": "attributes",
+            "fdMapGridCopyMetatiles": "whole", "fdMapCopyMetatilesRect": "whole", "fdMapCopyRawMetatilesRect": "whole",
+            "fdMapGridCopyMetatilesLayered": "picture", "fdMapGridCopyMetatileTilesMetatilesRect": "picture",
+            "fdMapGridCopyMetatilesTo": "picture", "fdMapGridCopyMetatileTilesIndicesRect": "picture"})
+        CELL_COPY_ORDER = {"MapGrid_CopyCellsTo": (0, 1, 4, 5, 2, 3), "MapGrid_CopyCellTilesIndicesRect": (0, 1, 4, 5, 2, 3),
+                           "fdMapGridCopyMetatilesTo": (0, 1, 4, 5, 2, 3),
+                           "fdMapGridCopyMetatileTilesIndicesRect": (0, 1, 4, 5, 2, 3)}
         CELL_COPY_PREFIX = ""
         # (x, z, layer, value) positions; x and z are 16.16 pixels on the layer
         # (event_commands_field_psynergy.c, field_tile_animation.c).
         CELL_SETS = {"MapGrid_SetCellBehavior": (0, 1, 2, 3), "FieldMapGrid_SetCellBehavior": (0, 1, 2, 3),
-                     "MapGrid_SetCellBehaviorAt": (1, 2, 0, 3), "Field_SetCellBehaviorAt": (1, 2, 0, 3)}
+                     "MapGrid_SetCellBehaviorAt": (1, 2, 0, 3), "Field_SetCellBehaviorAt": (1, 2, 0, 3),
+                     "fdMapGridSetMetatileBehavior": (0, 1, 2, 3), "syFieldMapGridSetMetatileBehavior": (0, 1, 2, 3),
+                     "fdMapGridSetMetatileBehaviorAt": (1, 2, 0, 3), "fdSetMetatileBehaviorAt": (1, 2, 0, 3)}
         CHARACTERS = 8
         # field/event_inline.h: static inline FieldEvent_SetExitRequest(exit) calls Import_EventSetExitRequest(exit).
-        EXIT_REQUEST_HELPERS = ("FieldEvent_SetExitRequest",)
+        EXIT_REQUEST_HELPERS = ("FieldEvent_SetExitRequest", "syFieldScriptSetExitRequest")
         # Arrival points a scene's C doesn't list come from its map's entrances.tsv
         # (Field_ApplyEntrance, field/field_sequence_run.c), beside the scene
         # block contents.tsv names; points.tsv beside it holds the scene points.
@@ -190,7 +217,7 @@ def _bind(game):
         # a row, 4 per block) and their walkability default/attributes.tsv
         # (bytes, 16 a row). gWorldMap_GraphicsResources (field/facing.c) picks
         # a set by region // 10: tiles 1-2 ground, 3-4 overlay, own attributes.
-        WORLD_CELLS = (f"{SRC}/map/default/cells.tsv",)
+        WORLD_CELLS = (f"{SRC}/map/default/metatiles.tsv", f"{SRC}/map/default/cells.tsv")  # metatiles.tsv since d9f01a96fb
         WORLD_COLLISION = (f"{SRC}/map/default/attributes.tsv",)
         WORLD_CHUNKS, WORLD_LAYER1 = 32, 1024
         WORLD_REGION_MASK = 0x3F
@@ -222,7 +249,8 @@ def _bind(game):
         # finds, standing on the points of its map's points.tsv (gsmap.treasure).
         SCENE_ITEMS = f"{SRC}/field/scene_items.s"
         TREASURE_ENUMS = (f"{SRC}/field/field_sequence_internal.h", f"{INCLUDE}/field/scene_tables.h",
-                          f"{INCLUDE}/game/game.h")
+                          f"{INCLUDE}/game/game.h",
+                          f"{SRC}/field/field_mode_internal.h", f"{INCLUDE}/field/field_mode_functions.h")  # since d9f01a96fb
         SUMMON_NAMES = f"{INCLUDE}/game/game.h"  # enum SummonId: what a summon tablet teaches
         FREE_CHEST_FLAGS = "flags_tla.json"
         # Cell codes a chest can't stand on besides EVENT_CODES: the search
@@ -249,7 +277,7 @@ def _bind(game):
     # BATTLE_ENVIRONMENT_*, WORLD_MAP_ENCOUNTER_REGION_* (in module/field/field.h before 2026-11-17),
     # and since 2026-11-25 ENCOUNTER_ZONE_* (enum EncounterZoneId), which the rules name zones by.
     ENCOUNTER_RULE_NAMES = (f"{INCLUDE}/field/field.h", f"{INCLUDE}/module/field/field.h",
-                            f"{INCLUDE}/field/field_sequence.h")
+                            f"{INCLUDE}/field/field_sequence.h", f"{INCLUDE}/field/field_mode.h")  # zones: field_mode.h since d9f01a96fb
     SCENE_ENCOUNTER_RULES = f"{SRC}/field/encounter_rules.s"  # gScene_EncounterRules: places' zones
     FORMATIONS = f"{SRC}/battle/formations.c"
     ENEMY_IDS = f"{INCLUDE}/enemy_ids.h"
@@ -271,8 +299,9 @@ def _bind(game):
         # The rules name their regions in an enum inside the rules file, the
         # environments in field/map_grid.h, a zone in the file or event_commands.h.
         ENCOUNTER_RULE_NAMES = (ENCOUNTER_RULES, f"{INCLUDE}/field/map_grid.h",
-                                f"{INCLUDE}/field/event_commands.h", f"{INCLUDE}/flags.h")
-        SHIP_ENCOUNTER_RULES = "gWorldMap_ShipEncounterRules"
+                                f"{INCLUDE}/field/event_commands.h", f"{INCLUDE}/field/script_commands.h",
+                                f"{INCLUDE}/flags.h")
+        SHIP_ENCOUNTER_RULES = ("gWorldMap_ShipEncounterRules", "WorldMapShipEncounterRules")
         BATTLE_FORESTS = (2, 6, 12)    # and BATTLE_ENVIRONMENT_BLIZZARD_FOREST
         SCENE_RULE_TWO_ZONES = True
         WALK_FLAGS = {"ledge": 0x20, "climb": 0x40, "jump": 0x80}
@@ -351,6 +380,21 @@ def first_existing(root, paths):
     return next((p for p in paths if os.path.exists(os.path.join(root, p))), paths[0])
 
 
+def directory(root):
+    """The resource directory's file, as this checkout places it."""
+    return first_existing(root, DIRECTORIES)
+
+
+def directory_label(text):
+    """The directory table's label line, as this file spells it."""
+    return next((l for l in DIRECTORY_LABELS if l in text), DIRECTORY_LABELS[0])
+
+
+def hook_file(root):
+    """The file whose overlay-loading line the mod hooks."""
+    return first_existing(root, HOOK_FILES)
+
+
 def first_map_entry(entries):
     """The directory label gMaps' positions count from, as this checkout names it."""
     return next((e for e in FIRST_MAP_ENTRIES if e in entries), FIRST_MAP_ENTRIES[0])
@@ -383,7 +427,7 @@ def object_list(root):
 
 def hook(root):
     """(the overlay-loading line, the mod's call) as this checkout spells them."""
-    text = _read(root, HOOK_FILE) or ""
+    text = _read(root, hook_file(root)) or ""
     return next((h for h in HOOKS if h[1] in text or h[0] in text), HOOKS[0])
 
 
@@ -407,8 +451,22 @@ def state_names(root):
     return os.path.exists(os.path.join(root, INCLUDE, "system/main_routine_state.h"))
 
 
+# Since d9f01a96fb: what declares the engine's state, the window colour, the
+# scene script calls, the frame count and the entry table.
+MOD_INCLUDES_SGL = {
+    "tbs": ("types.h", "field/scene.h", "field/scene_tables.h", "system/globals.h", "game/main_routine_state.h",
+            "field/field_state.h", "field/field_mode.h", "field/script.h", "scene_ids.h", "scene_exits.h",
+            "game/game.h", "window/window.h"),
+    "tla": ("types.h", "field/scene_tables.h", "system/globals.h", "field/field_state.h",
+            "field/field_mode_functions.h", "scene_ids.h", "scene_exits.h", "game/game_functions.h",
+            "window/window.h"),
+}
+
+
 def mod_includes(root):
     """The headers mod.c includes, as this checkout lays them out."""
+    if sgl(root):
+        return MOD_INCLUDES_SGL[GAME]
     if MOD_INCLUDES_GAME:
         return MOD_INCLUDES_GAME
     if os.path.isdir(os.path.join(root, INCLUDE, "module")):
@@ -422,6 +480,16 @@ ENGINE_NAMES = {True: {"MAIN": "gMainRoutineState", "INIT": "MainRoutineState_In
                 False: {"MAIN": "gMainRoutineWork", "INIT": "MainRoutineWork_InitializeDefaults", "FIELD": "gFieldWork"}}
 
 
+# Since alchemy d9f01a96fb (SGL's names): bare globals, SGL's prefixes.
+ENGINE_NAMES_SGL = {"MAIN": "MainRoutineStateWork", "INIT": "gmMainRoutineStateInitDefaults", "FIELD": "FieldStateWork"}
+
+
+def sgl(root):
+    """Whether this checkout writes the engine in Sega SGL's names (alchemy
+    d9f01a96fb and later): the main routine in game/, SCENE_ENTRY_POINTS, cues."""
+    return os.path.exists(os.path.join(root, GAME_DIR, "src/game/main_routine.c"))
+
+
 def engine_names(root):
-    return ENGINE_NAMES[state_names(root)]
+    return ENGINE_NAMES_SGL if sgl(root) else ENGINE_NAMES[state_names(root)]
 

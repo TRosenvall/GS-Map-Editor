@@ -1466,12 +1466,28 @@ const KIND_ORDER = ['entrances', 'placements', 'exits', 'events', 'regions'];
 const KIND_LABEL = { entrances: T('Arrival points'), placements: T('People'), exits: T('Exits'), events: T('Events'), regions: T('Areas') };
 // A table's kind as its note above the rows names it.
 const KIND_WORD = { entrances: T('entrances'), placements: T('placements'), exits: T('exits'), events: T('events'), regions: T('regions') };
-// gValeHome_ActorPlacementsAfterKalay -> "After Kalay"; plain table -> "normal"
-function variantName(sym) {
-  const kinds = /_?(Entrances|Exits|ActorPlacements|Placements|Triggers|Regions)(.*)$/, m = sym.match(kinds);
+const TABLE_KINDS = /_?(Entrances|Exits|ActorPlacements|Placements|Triggers|Cues|Regions)(.*)$/;
+// What a table's name has before its kind word: gValePlaza_Storm, RockRoomsSealed.
+function tableStem(sym) {
+  const m = sym.match(TABLE_KINDS);
+  return m ? sym.slice(0, m.index).replace(/^g(?=[A-Z])/, '') : '';
+}
+// gValeHome_ActorPlacementsAfterKalay -> "After Kalay"; plain table -> "normal".
+// `peers` are the other tables of the scene: since alchemy d9f01a96fb names have
+// no underscore after the place (RockRoomsSealedCues), so the place is the start
+// they all share, cut at a capital.
+function variantName(sym, peers = []) {
+  const m = sym.match(TABLE_KINDS);
   // The stage is named after the table's kind (gVale_TriggersAfterKalay) or before
   // it, following the place's name (gValePlaza_StormTriggers).
-  const before = m ? sym.slice(0, m.index).replace(/^g/, '') : '', lead = before.includes('_') ? before.split('_').pop() : '';
+  const before = tableStem(sym);
+  let lead = before.includes('_') ? before.split('_').pop() : '';
+  if (!before.includes('_') && peers.length) {
+    let place = before;
+    for (const p of peers.map(tableStem).filter(Boolean)) while (place && !p.startsWith(place)) place = place.slice(0, -1);
+    while (place && place.length < before.length && !/[A-Z0-9]/.test(before[place.length])) place = place.slice(0, -1);
+    lead = before.slice(place.length);
+  }
   const v = ((m && m[2]) || lead).replace(/^_/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
   return (v || T('normal')) + (S.advanced ? ` [${sym}]` : '');
 }
@@ -1498,7 +1514,7 @@ function fillTables(prefer) {
   if (!sc) return;
   const tables = [...sc.tables].sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
   for (const t of tables)
-    sel.insertAdjacentHTML('beforeend', `<option value="${esc(t.symbol)}">${KIND_LABEL[t.kind]}: ${esc(variantName(t.symbol))}${t.overridden ? ' ✎' : ''}${t.editable ? '' : ' ' + T('(read-only)')}</option>`);
+    sel.insertAdjacentHTML('beforeend', `<option value="${esc(t.symbol)}">${KIND_LABEL[t.kind]}: ${esc(variantName(t.symbol, sc.tables.map(u => u.symbol)))}${t.overridden ? ' ✎' : ''}${t.editable ? '' : ' ' + T('(read-only)')}</option>`);
   const def = tables.find(t => t.kind === 'entrances') || tables[0];
   sel.value = prefer && tables.some(t => t.symbol === prefer) ? prefer : (def ? def.symbol : '');
   renderTable(); drawAllSoon();
@@ -1590,7 +1606,7 @@ function peopleLines(t) {
   if (key in PEOPLE_LINES) return PEOPLE_LINES[key];
   PEOPLE_LINES[key] = null;
   (async () => {
-    for (const guess of [t.symbol.replace('ActorPlacements', 'Triggers'), null]) {
+    for (const guess of [t.symbol.replace('ActorPlacements', 'Triggers'), t.symbol.replace('ActorPlacements', 'Cues'), null]) {
       const r = await api(`/api/map/${S.map.number}/events?scene=${sc.id}` + (guess ? `&table=${encodeURIComponent(guess)}` : ''));
       if (!r.error && r.people_table === t.symbol) { PEOPLE_LINES[key] = r.events; return; }
     }
@@ -2062,7 +2078,7 @@ async function loadEvents() {
   if (EV.ask !== ask || S.map !== map) return;  // asked again, or another place opened, meanwhile
   if (r.error) { $('#evList').innerHTML = `<div class="err">${esc(r.error)}</div>`; return; }
   EV.data = r; EV.stage = r.symbol; staleStand();
-  $('#evStage').innerHTML = r.tables.map(t => `<option value="${esc(t)}" ${t === r.symbol ? 'selected' : ''}>${esc(variantName(t))}</option>`).join('');
+  $('#evStage').innerHTML = r.tables.map(t => `<option value="${esc(t)}" ${t === r.symbol ? 'selected' : ''}>${esc(variantName(t, [...r.tables, ...(scene()?.tables || []).map(u => u.symbol)]))}</option>`).join('');
   $('#evShared').style.display = r.shared_with.length ? '' : 'none';
   $('#evShared').textContent = r.shared_with.length ? T('This scene shares its people and events with {places}: changes show there too.', { places: r.shared_with.slice(0, 3).join(', ') + (r.shared_with.length > 3 ? '…' : '') }) : '';
   if (!S.flags) {  // a failed answer is asked again next time, not kept

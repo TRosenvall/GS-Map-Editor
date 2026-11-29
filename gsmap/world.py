@@ -130,10 +130,11 @@ def _cell_tiles(path):
     plain header), cells.tsv (16 a row: 4 blocks) or cell_pictures.tsv (a
     typed table)."""
     name = os.path.basename(path)
-    if name in ("cell_tiles.tsv", "cells.tsv"):
+    # metatile_tiles.tsv and metatiles.tsv: the same two, renamed in alchemy d9f01a96fb.
+    if name in ("cell_tiles.tsv", "cells.tsv", "metatile_tiles.tsv", "metatiles.tsv"):
         with open(path, encoding="utf-8") as f:
             lines = f.read().strip("\n").split("\n")[1:]
-        if name == "cell_tiles.tsv":
+        if name in ("cell_tiles.tsv", "metatile_tiles.tsv"):
             return [[int(v) for v in line.split("\t")[:4]] for line in lines]
         flat = [int(v) for line in lines for v in line.split("\t")]
         return [flat[i:i + 4] for i in range(0, len(flat) - 3, 4)]
@@ -412,6 +413,9 @@ def read_places(root):
     and `span`, where the row's arguments sit in the file."""
     text = _places_text(root)
     start = text.find("gWorldMapPlaces:")
+    if start < 0:  # WorldMapPlaces since alchemy d9f01a96fb
+        m = re.search(r"^WorldMapPlaces:", text, re.M)
+        start = m.start() if m else -1
     if start < 0:
         raise ValueError(tr("Can't find {name} in the game source.", name="gWorldMapPlaces"))
     out = []
@@ -518,7 +522,7 @@ def world_places(world, project, scenes, names, stock=False):
     else:
         icons = []
         rows = de._tables([o], ov, "placements")
-        main = next((r for _, name, r in rows if name == layout.WORLD_PLACEMENTS), [])
+        main = next((r for _, name, r in rows if name in layout.WORLD_PLACEMENTS), [])
         stock = stock_icons(scenes)
         for i, (actor, r) in enumerate(zip(actor_numbers(main), main)):
             icons.append({"actor": actor, "row": i, "sprite": r["sprite"], "x": r["x"] >> 16, "z": r["z"] >> 16,
@@ -627,7 +631,7 @@ def move_icon(project, scenes, names, actor, x, z, move_arrivals=True):
     o = scenes.overlay(sc["overlay"])
     ov = Overrides(project.root)
     placements = de._tables([o], ov, "placements")
-    main = next(r for _, name, r in placements if name == layout.WORLD_PLACEMENTS)
+    main = next(r for _, name, r in placements if name in layout.WORLD_PLACEMENTS)
     numbers = actor_numbers(main)
     if actor not in numbers:
         raise ValueError(f"no icon {actor}")
@@ -639,7 +643,7 @@ def move_icon(project, scenes, names, actor, x, z, move_arrivals=True):
     for t in placements:
         _, name, rows = t
         for i, r in enumerate(rows):
-            if r["sprite"] == sprite and (r["x"] >> 16, r["z"] >> 16) == (ox, oz) and (name != layout.WORLD_PLACEMENTS or i == row):
+            if r["sprite"] == sprite and (r["x"] >> 16, r["z"] >> 16) == (ox, oz) and (name not in layout.WORLD_PLACEMENTS or i == row):
                 r["x"], r["z"] = x << 16, z << 16
                 if t not in changed:
                     changed.append(t)
@@ -822,6 +826,11 @@ def remove_step(world, project, scenes, names, gx, gy):
 
 # ---- new town icons ------------------------------------------------------------------------
 
+def world_placements(overlay):
+    """The world map overlay's main placements table, as this checkout names it."""
+    return next((n for n in layout.WORLD_PLACEMENTS if n in overlay.tables), layout.WORLD_PLACEMENTS[0])
+
+
 FIRST_MARKER_ACTOR = 11  # the pause map's area markers' row i is actor 11 + i (layout.AREA_MARKERS)
 
 
@@ -867,7 +876,7 @@ def icon_sprites(project, scenes, names):
     de = DoorEditor(project, scenes, names)
     sc = next(s for s in scenes.scenes if s["id"] == WORLD_SCENE)
     o = scenes.overlay(sc["overlay"])
-    main = o.rows(layout.WORLD_PLACEMENTS)
+    main = o.rows(world_placements(o))
     counts = Counter(r["sprite"] for r in main if r["sprite"] > 7 and (r["x"] or r["z"]))
     return [{"sprite": sp, "name": names.sprite_name(sp) or tr("Sprite {n}", n=sp)} for sp, _ in counts.most_common()]
 
@@ -886,7 +895,7 @@ def add_icon(world, project, scenes, names, x, z, sprite, target_scene, target_e
     if int(sprite) not in {s["sprite"] for s in icon_sprites(project, scenes, names)}:
         raise ValueError(tr("Pick one of the pictures the game's own towns use."))
     placements = de._tables([o], ov, "placements")
-    main = next(r for _, name, r in placements if name == layout.WORLD_PLACEMENTS)
+    main = next(r for _, name, r in placements if name in layout.WORLD_PLACEMENTS)
     end = next(i for i, r in enumerate(main) if r["sprite"] < 0)
     actor = FIRST_ACTOR + sum(1 for a in actor_numbers(main) if a >= FIRST_ACTOR)
     if actor > MAX_ACTOR:
@@ -909,7 +918,7 @@ def add_icon(world, project, scenes, names, x, z, sprite, target_scene, target_e
         e_end = next(i for i, r in enumerate(rows) if r["control"] == EVENTS_END)
         rows.insert(e_end, {"control": EVENT_EXIT, "trigger": trigger, "condition": -1, "value": kind})
     de._set_exit(exits, WORLD_SCENE, kind, target_scene, target_entrance)
-    main_table = next(t for t in placements if t[1] == layout.WORLD_PLACEMENTS)
+    main_table = next(t for t in placements if t[1] in layout.WORLD_PLACEMENTS)
     de._save(ov, [main_table] + events + exits)
     return {"actor": actor, "trigger": trigger, "kind": kind, "label": names.scene_label(target_scene)}
 
@@ -918,7 +927,7 @@ def stock_icons(scenes):
     if layout.WORLD_PLACES is not None:
         return len(read_places(scenes.root))
     sc = next(s for s in scenes.scenes if s["id"] == WORLD_SCENE)
-    stock = scenes.overlay(sc["overlay"]).rows(layout.WORLD_PLACEMENTS)
+    stock = scenes.overlay(sc["overlay"]).rows(world_placements(scenes.overlay(sc["overlay"])))
     return next((i for i, r in enumerate(stock) if r["sprite"] < 0), len(stock))
 
 
@@ -931,7 +940,7 @@ def remove_icon(world, project, scenes, names, actor):
         return _remove_place(world, project, scenes, names, actor)
     de, o, ov = _step_tables(project, scenes, names)
     placements = de._tables([o], ov, "placements")
-    main = next(r for _, name, r in placements if name == layout.WORLD_PLACEMENTS)
+    main = next(r for _, name, r in placements if name in layout.WORLD_PLACEMENTS)
     numbers = actor_numbers(main)
     if int(actor) not in numbers:
         raise ValueError(f"no icon {actor}")
@@ -957,7 +966,7 @@ def remove_icon(world, project, scenes, names, actor):
             kept.append(r)
         rows[:] = kept
     _drop_exit(de, o, events, exits, kind)
-    main_table = next(t for t in placements if t[1] == layout.WORLD_PLACEMENTS)
+    main_table = next(t for t in placements if t[1] in layout.WORLD_PLACEMENTS)
     de._save(ov, [main_table] + events + exits)
     return {"actor": int(actor)}
 

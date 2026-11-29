@@ -78,7 +78,8 @@ def _tables(games_root):
         text = re.sub(r"/\*.*?\*/|//[^\n]*", "", f.read(), flags=re.S)
     out = []
     # The weights are gTerrain_RoundedSquareMask since 2026-11-25.
-    for names in (("gTerrain_RoundedSquareMask", "gTerrain_LerpWeightTable"), ("gTerrain_SampleIndexTable",)):
+    for names in (("gTerrain_RoundedSquareMask", "gTerrain_LerpWeightTable", "TerrainRoundedSquareMask"),
+                  ("gTerrain_SampleIndexTable", "TerrainSampleIndexTable")):  # no g_ since d9f01a96fb
         m = next(filter(None, (re.search(rf"{name}\s*\[\s*256\s*\]\s*=\s*\{{(.*?)\}}", text, re.S) for name in names)), None)
         if not m:
             raise ValueError(f"{names[-1]} isn't in {layout.TERRAIN_TABLES}")

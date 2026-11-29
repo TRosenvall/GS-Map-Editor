@@ -38,7 +38,7 @@ def _calls(prefix, names):
     key = (prefix, tuple(names))
     if key not in _CALLS:
         alternatives = "|".join(sorted(map(re.escape, names), key=len, reverse=True))
-        _CALLS[key] = re.compile(r"\b" + prefix + r"(" + alternatives + r")(?:Far)?\(([^;{}]*?)\)\s*;")
+        _CALLS[key] = re.compile(r"\b" + prefix + r"(" + alternatives + r")(?:Far|Stub)?\(([^;{}]*?)\)\s*;")
     return _CALLS[key]
 
 

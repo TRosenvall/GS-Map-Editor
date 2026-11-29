@@ -246,7 +246,7 @@ class Update:
             # The hook's two lines go back by the editor, into wherever the new
             # version keeps those files.
             # The compilers are the new version's own, never carried over.
-            redone = [p for p in (layout.HOOK_FILE, layout.object_list(root)[0], "alchemy-gcc") if p]
+            redone = [p for p in (layout.hook_file(root), layout.object_list(root)[0], "alchemy-gcc") if p]
             redone += [rel for rel, _, _ in self.markers.values()]  # carried by _carry_markers
             redone += [f"{layout.MAPS}/{folder}/{name}" for folder, files in (self.maps or {}).items()
                        for name in files]  # carried by _carry_maps

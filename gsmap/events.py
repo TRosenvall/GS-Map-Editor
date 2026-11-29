@@ -123,9 +123,10 @@ class EventEditor(DoorEditor):
         when it can't be told. The source names most pairs alike; otherwise it's the
         scene's only people table, or the one sharing the most words of the name.
         A wrong guess would put new people in a stage that never loads them."""
-        wants = [symbol.replace("Triggers", "ActorPlacements")]
+        # Cue tables are ...Cues since alchemy d9f01a96fb, ...Triggers before.
+        wants = [re.sub(r"Triggers|Cues", "ActorPlacements", symbol)]
         if layout.GAME == "tla":  # gMadra_TriggersOnReturn and gMadra_PlacementsOnReturn
-            wants.append(symbol.replace("Triggers", "Placements"))
+            wants.append(re.sub(r"Triggers|Cues", "Placements", symbol))
         for want in wants:
             for _, name, rows in placement_tables:
                 if name == want:
@@ -134,7 +135,7 @@ class EventEditor(DoorEditor):
             return placement_tables[0][1], placement_tables[0][2]
 
         def words(name):
-            return set(re.findall(r"[A-Z][a-z]+|[a-z]+", name)) - {"g", "Triggers", "Actor", "Placements", "Other", "No", "None", "After"}
+            return set(re.findall(r"[A-Z][a-z]+|[a-z]+", name)) - {"g", "Triggers", "Cues", "Actor", "Placements", "Other", "No", "None", "After"}
 
         mine = words(symbol)
         scored = sorted(((len(mine & words(name)), name, rows) for _, name, rows in placement_tables

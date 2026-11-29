@@ -164,7 +164,7 @@ def ensure_hook(root):
     # Both are worked out before either is written, so a source this editor
     # can't hook is reported with nothing changed.
     changes = {}
-    for rel, change in ((layout.HOOK_FILE, hook), (objects_path, objects)):
+    for rel, change in ((layout.hook_file(root), hook), (objects_path, objects)):
         path = os.path.join(root, rel)
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
@@ -177,7 +177,7 @@ def ensure_hook(root):
     os.makedirs(mod_dir, exist_ok=True)
     path = os.path.join(mod_dir, "mod_hook.h")
     if not os.path.exists(path):
-        atomic_write(path, HOOK_H.replace("ENTRY_STRUCT", layout.ENTRY_STRUCT))
+        atomic_write(path, engine_spelling(root, HOOK_H.replace("ENTRY_STRUCT", layout.ENTRY_STRUCT)))
 
 
 def fingerprint(overlay, symbol):
@@ -281,6 +281,8 @@ def step_message_functions(messages):
 def window_colour_fields(root):
     """The window colour settings' fields in the main routine's state: two
     named ones since alchemy 35909133bc, an array of two before."""
+    if layout.sgl(root):  # named fields in both games since d9f01a96fb
+        return "windowHue", "windowBrightness"
     for rel in ("include/system/main_routine_state.h", "include/system/main_routine_work.h",
                 "include/main_routine_work.h"):
         path = os.path.join(root, layout.GAME_DIR, rel)
@@ -291,12 +293,35 @@ def window_colour_fields(root):
     return "windowColor[0]", "windowColor[1]"
 
 
+# The rest of what mod.c names, in SGL's names (alchemy d9f01a96fb and later).
+SGL_SPELLING = (
+    (r"\bstruct SceneEntryPoints\b", "struct SCENE_ENTRY_POINTS"),
+    (r"\bstruct SceneEntries\b", "struct SCENE_ENTRY_TABLE"),
+    (r"\bstruct SceneEntrance\b", "struct SCENE_ENTRANCE"),
+    (r"\bstruct ActorPlacement\b", "struct ACTOR_PLACE"),
+    (r"\bstruct Trigger\b", "struct CUE"),
+    (r"\bstruct SceneExitRegion\b", "struct SCENE_EXIT_REGION"),
+    (r"\bstruct SceneRegion\b", "struct SCENE_REGION"),
+    (r"entries->triggers\b", "entries->cues"),
+    (r"\bSceneId_Title\b", "SceneIdTitle"),
+    (r"\bWindowColor_Apply\b", "mnWindowColorApply"),
+    (r"\bgVBlankCount\b", "FrameCount"),
+    (r"\bEvent_Start\b", "fdScriptStart"),
+    (r"\bEvent_SetMessageId\b", "fdScriptSetMessageId"),
+    (r"\bEvent_ShowMessageAndWait\b", "fdScriptShowMessageAndWait"),
+    (r"\bEvent_End\b", "fdScriptEnd"),
+)
+
+
 def engine_spelling(root, text):
     """The C above names the engine's state as alchemy did up to 0240eeebad
     (gMainRoutineWork, gFieldWork); spell it as this checkout does."""
     names = layout.engine_names(root)
     for old, key in (("MainRoutineWork_InitializeDefaults", "INIT"), ("gMainRoutineWork", "MAIN"), ("gFieldWork", "FIELD")):
         text = re.sub(rf"\b{old}\b", names[key], text)
+    if layout.sgl(root):
+        for old, new in SGL_SPELLING:
+            text = re.sub(old, new, text)
     return text
 
 

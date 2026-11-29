@@ -46,7 +46,7 @@ _CHECKED = {}  # game source root -> time.monotonic() of the last look
 _GENERATION = {}  # game source root -> count of changes seen to its scene sources
 _LOCK = threading.Lock()
 _EXIT_NAMES = {}  # scene_exits.h path -> {exit name: kind}
-_REQUEST = layout.EXIT_REQUEST
+_REQUEST = "(?:" + "|".join(layout.EXIT_REQUESTS) + ")"  # a regex: either name
 _WINDOWS = {}  # (left, top, width, height) in grid cells -> its cells, as DoorEditor._window gives them
 
 
@@ -87,7 +87,7 @@ def _scan(path):
     if hit and hit[0] == mtime:
         return hit
     text = open(path, encoding="utf-8").read()
-    tables = set(re.findall(r"\b(g\w+)\s*\[[^\]]*\]\s*=", text))
+    tables = set(re.findall(r"\b((?:g[A-Z]|[A-Z][a-z0-9])\w*)\s*\[[^\]]*\]\s*=", text))  # gVale_Triggers, ValeCues
     # Exit helpers: functions passing their one argument on as the exit kind
     # (Vale_RequestBackdropExit(no) ... Import_EventSetExitRequest(no)), in this
     # file or a scene header it includes (scene/shared/vale.h).
@@ -96,8 +96,8 @@ def _scan(path):
         hp = os.path.join(os.path.dirname(path), inc)
         if os.path.exists(hp):
             helper_text += "\n" + open(hp, encoding="utf-8").read()
-    helpers = {_REQUEST, *layout.EXIT_REQUEST_HELPERS}  # and the game's own inline ones (event_inline.h)
-    for m in re.finditer(r"^(?:static\s+)?\w[\w\s\*]*?\b(\w+)\s*\(\s*s32\s+(\w+)\s*\)\s*\{(.*?)^\}",
+    helpers = {*layout.EXIT_REQUESTS, *layout.EXIT_REQUEST_HELPERS}  # and the game's own inline ones (event_inline.h)
+    for m in re.finditer(r"^(?:static\s+)?\w[\w\s\*]*?\b(\w+)\s*\(\s*(?:s32|Sint32)\s+(\w+)\s*\)\s*\{(.*?)^\}",
                          helper_text, re.S | re.M):
         if re.search(rf"{_REQUEST}\(\s*{m.group(2)}\s*\)", m.group(3)):
             helpers.add(m.group(1))
@@ -108,13 +108,14 @@ def _scan(path):
         return int(word, 0) if re.fullmatch(r"\d+|0x[0-9a-fA-F]+", word) else numbers.get(word)
 
     funcs, docs = {}, {}
-    for m in re.finditer(r"((?:^///[^\n]*\n)*)^(?:static\s+)?\w[\w\s\*]*?\b(\w+)\s*\([^;{)]*\)\s*\{(.*?)^\}",
+    # A script's comment is the // lines right above it (/// before alchemy d9f01a96fb).
+    for m in re.finditer(r"((?:^//[^\n]*\n)*)^(?:static\s+)?\w[\w\s\*]*?\b(\w+)\s*\([^;{)]*\)\s*\{(.*?)^\}",
                          text, re.S | re.M):
         kinds = {kind_of(k) for _, k in call.findall(m.group(3))} - {None}
         if kinds and m.group(2) not in helpers:
             funcs[m.group(2)] = kinds
         if m.group(1):
-            docs[m.group(2)] = " ".join(l[3:].strip() for l in m.group(1).splitlines()).strip()
+            docs[m.group(2)] = " ".join(re.sub(r"^///?", "", l).strip() for l in m.group(1).splitlines()).strip()
     _FILE_CACHE[path] = (mtime, tables, funcs, docs, text)
     return _FILE_CACHE[path]
 
@@ -128,7 +129,7 @@ def _source_text(path):
 
 
 def script_docs(tbs, overlay):
-    """{function address: (name, its /// comment)} for an overlay's functions."""
+    """{function address: (name, its comment)} for an overlay's functions."""
     docs = {}
     for path in _scene_files(tbs, overlay):
         docs.update(_FILE_CACHE[path][3])

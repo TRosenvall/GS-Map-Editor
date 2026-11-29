@@ -23,8 +23,13 @@ import re
 
 from .doors import _scene_files, _source_text
 
-# gMainRoutineState is gMainRoutineWork before 2026-11-25.
-_SCENE_TEST = re.compile(r"^\(*\s*(?:\w+|gMainRoutine(?:Work|State)\.next)\s*(==|!=)\s*\(s32\)\s*&\s*SceneId_(\w+)\s*\)*$")
+# gMainRoutineState is gMainRoutineWork before 2026-11-25, MainRoutineStateWork
+# since alchemy d9f01a96fb, which also writes Sint32 and SceneIdVale.
+_SCENE_TEST = re.compile(r"^\(*\s*(?:\w+|gMainRoutine(?:Work|State)\.next|MainRoutineStateWork\.next)\s*(==|!=)\s*"
+                         r"\((?:s32|Sint32)\)\s*&\s*SceneId_?(\w+)\s*\)*$")
+# A scene table's name: gVale_Triggers, or since d9f01a96fb ValeCues. Locals
+# start lowercase and macros are capitals, so neither is taken for one.
+_TABLE_NAME = re.compile(r"\b(?:g[A-Z]\w*|[A-Z][a-z0-9]\w*)\b")
 
 
 _SCENE_MACROS = {}  # scene_ids.h path -> (mtime, {SCENE_VALE: "Vale"})
@@ -42,7 +47,7 @@ def _scene_macros(tbs):
     if not cached or cached[0] != stamp:
         with open(path, encoding="utf-8", errors="replace") as f:
             text = re.sub(r"\\\s*\n", " ", f.read())  # long names wrap onto a second line
-            found = dict(re.findall(r"^#define\s+(SCENE_\w+)\s+\(\(s32\)&SceneId_(\w+)\)", text, re.M))
+            found = dict(re.findall(r"^#define\s+(SCENE_\w+)\s+\(\((?:s32|Sint32)\)\s*&SceneId_?(\w+)\)", text, re.M))
         cached = _SCENE_MACROS[path] = (stamp, found)
     return cached[1]
 
@@ -119,7 +124,7 @@ def _statement(text, pos, scene_name, out):
     word = m.group(1)
     if word == "return":
         semi = text.index(";", pos)
-        names = re.findall(r"\bg\w+", text[pos + 6:semi])
+        names = _TABLE_NAME.findall(text[pos + 6:semi])
         if len(names) != 1:
             raise _CantFollow()
         out.append(names[0])
@@ -186,7 +191,7 @@ def tables_for_scene(tbs, overlay, kind, scene_name):
         try:
             _walk(body, 1, len(body) - 1, scene_name or "", out)
         except (_CantFollow, ValueError):
-            out = re.findall(r"\bg\w+", body)
+            out = _TABLE_NAME.findall(body)
         found = [n for n in out if n in wanted]
         found = [m for n in found for m in _pointed_to(overlay, n, kind)]
         if found:

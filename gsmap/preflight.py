@@ -48,7 +48,7 @@ def _check(root):
     objects_path, objects_after, objects_rows = layout.object_list(root)
     for rel, problem in ((layout.MAPS, tr("Can't find the maps ({path}).")),
                          (layout.map_table(root), tr("Can't find the map list ({path}).")),
-                         (layout.DIRECTORY, tr("Can't find the resource directory ({path}).")),
+                         (layout.directory(root), tr("Can't find the resource directory ({path}).")),
                          (layout.SCENE_TABLE, tr("Can't find the scene list ({path}).")),
                          (layout.EXIT_NAMES, tr("Can't find the exit names ({path}).")),
                          (layout.TEXT_EN, tr("Can't find the English text ({path}).")),
@@ -57,7 +57,7 @@ def _check(root):
                          (layout.first_existing(root, layout.WORLD_COLLISION), tr("Can't find the world map's walkability ({path}).")),
                          (layout.WORLD_GRAPHICS, tr("Can't find the world map's art ({path}).")),
                          (objects_path, tr("Can't find the object list ({path}).")),
-                         (layout.HOOK_FILE, tr("Can't find the code that loads scenes ({path}).")),
+                         (layout.hook_file(root), tr("Can't find the code that loads scenes ({path}).")),
                          (layout.FLAG_NAMES, tr("Can't find the flag names ({path}).")),
                          (layout.SPRITE_NAMES, tr("Can't find the sprite names ({path}).")),
                          (layout.ITEM_TABLE, tr("Can't find the item list ({path}).")),
@@ -84,7 +84,9 @@ def _check(root):
         if need(rel, tr("Can't find the scene table formats ({path}).")):
             text = read(rel)
             for size in sizes:
-                if size not in text:
+                spellings = (size,) if isinstance(size, str) else size
+                size = spellings[0]
+                if not any(s in text for s in spellings):
                     problems.append(tr("The game's format for {name} has changed ({path}); the editor would "
                                        "misread scene tables.", name=(re.match(r"struct\s+(\w+)", size) or re.match(r"(.*)", size.strip(" ;{"))).group(1),
                                        path=rel))
@@ -95,27 +97,28 @@ def _check(root):
     items = tr("Can't find the item names in {path}, so things would show numbers instead of names.")
     characters = tr("Can't find the character names in {path}, so things would show numbers instead of names.")
     alphabet = tr("Can't find the text alphabet in {path}, so things would show numbers instead of names.")
-    for rel, anchor, problem in ((layout.SPRITE_NAMES, "enum SpriteId", sprites),
-                                 (layout.first_existing(root, layout.AREA_RULES), "gArea_NameRules", areas),
+    for rel, anchor, problem in ((layout.SPRITE_NAMES, ("enum SpriteId", "enum SPR_ID"), sprites),
+                                 (layout.first_existing(root, layout.AREA_RULES), ("gArea_NameRules", "AreaNameRules:"), areas),
                                  (layout.TEXT_EN, 'msgctxt "MsgItemName"', items),
                                  (layout.TEXT_EN, 'msgctxt "MsgDebugAreaName"', areas),
                                  (layout.TEXT_EN, 'msgctxt "MsgCharacterName"', characters),
                                  (layout.TEXT_EN, "X-Alchemy-Symbol-Count:", alphabet)):
-        if anchor not in read(rel):
+        text = read(rel)
+        if not any(a in text for a in ((anchor,) if isinstance(anchor, str) else anchor)):
             problems.append(fill(problem, {"path": rel}))
 
     # The hook must be there or have somewhere to go.
-    source = read(layout.HOOK_FILE)
+    source = read(layout.hook_file(root))
     after, call = layout.hook(root)
     if call not in source and after not in source:
         problems.append(tr("Can't find where scenes get loaded in {path}, so edits to people, doors "
-                           "and events couldn't reach the game.", path=layout.HOOK_FILE))
+                           "and events couldn't reach the game.", path=layout.hook_file(root)))
     objects = read(objects_path)
     if objects_rows not in objects and objects_after not in objects:
         problems.append(tr("Can't find the place for the mod in {path}.", path=objects_path))
     # The Lost Age's chests: one table, read and written row by row (gsmap.treasure).
     if layout.SCENE_ITEMS and not (os.path.exists(os.path.join(root, layout.SCENE_ITEMS))
-                                   and "gSceneItems:" in read(layout.SCENE_ITEMS)):
+                                   and re.search(r"^g?SceneItems:", read(layout.SCENE_ITEMS), re.M)):
         problems.append(tr("this version of the game source keeps its chests differently; the editor needs updating for it")
                         + f" ({layout.SCENE_ITEMS})")
 
@@ -174,13 +177,13 @@ def _check(root):
     text = "".join(read(os.path.join(dp, f).replace(root + os.sep, ""))
                    for folder in layout.SCENE_SOURCES for dp, _, fs in os.walk(os.path.join(root, folder))
                    for f in fs if f.endswith(".c"))
-    if layout.EXIT_REQUEST not in text:
+    if not any(name in text for name in layout.EXIT_REQUESTS):
         problems.append(tr("Scene code no longer calls {name}, so scripted doors wouldn't be found.",
                            name=layout.EXIT_REQUEST))
-    if layout.WORLD_PLACEMENTS not in text:
+    if not any(name in text for name in layout.WORLD_PLACEMENTS):
         problems.append(tr("Scene code no longer has {name}, so world map icons wouldn't be found.",
-                           name=layout.WORLD_PLACEMENTS))
-    found = {table_kind(name) for name in re.findall(r"\b(g\w+)\s*\[\s*\]\s*=", text)} - {None}
+                           name=layout.WORLD_PLACEMENTS[-1]))
+    found = {table_kind(name) for name in re.findall(r"\b([A-Za-z_]\w*)\s*\[\s*\]\s*=", text)} - {None}
     missing = {k for k, _ in layout.TABLE_WORDS} - found
     if missing:
         problems.append(tr("No scene tables are named for: {kinds} (TABLE_WORDS in layout.py).",
