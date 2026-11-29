@@ -3,7 +3,7 @@
 Use it before adopting a new alchemy version, or after a refactor: snapshot the
 old and the new, then diff. Results should only differ where you meant them to.
 
-    python3 tools/snapshot.py ALCHEMY_ROOT OUT.json       # needs a built checkout
+    python3 tools/snapshot.py ALCHEMY_ROOT OUT.json [tla]  # needs a built checkout
     python3 tools/snapshot.py --compare OLD.json NEW.json
 """
 import sys, json, hashlib, os
@@ -46,6 +46,9 @@ if sys.argv[1:2] == ["--compare"]:
     sys.exit(compare(json.load(open(sys.argv[2])), json.load(open(sys.argv[3]))))
 
 root, outp = sys.argv[1:3]
+if sys.argv[3:4]:  # the game, tbs (the default) or tla
+    from gsmap import layout
+    layout.select(sys.argv[3])
 from gsmap.project import Project
 from gsmap.scenes import Scenes
 from gsmap.names import Names
