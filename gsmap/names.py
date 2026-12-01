@@ -210,6 +210,40 @@ def _sprite_pictures(root):
 _FLAGS = {}  # flags.h path -> (mtime, names)
 
 
+def flag_values(source, made_up=True):
+    """{name: number} of flags.h's FLAG_ defines: a number, another flag, or
+    since alchemy 3a55647bcc a range macro's member (FLAG_AREA_TEMP(0x00) is
+    FLAG_AREA_TEMP_FIRST + 0). The scene's and area's own flags have no
+    defines of their own there any more: each unnamed one takes the name
+    older checkouts gave it (FLAG_SCENE_TEMP_55), unless made_up is False:
+    those names are for showing, and the game's source can't use them."""
+    values, ranges = {}, {}
+    for name, arg, value in re.findall(r"^#define\s+(FLAG_\w+)(\(\w+\))?\s+([^/\n]*?)\s*(?:$|//)", source, re.M):
+        if arg:
+            m = re.fullmatch(r"\((FLAG_\w+)\s*\+\s*\(\w+\)\)", value)
+            if m:
+                ranges[name] = m.group(1)
+            continue
+        m = re.fullmatch(r"(FLAG_\w+)\((0[xX][0-9a-fA-F]+|\d+)\)", value)
+        try:
+            if re.fullmatch(r"0[xX][0-9a-fA-F]+|\d+", value):
+                values[name] = int(value, 0)
+            elif value in values:
+                values[name] = values[value]
+            elif m and ranges.get(m.group(1)) in values:
+                values[name] = values[ranges[m.group(1)]] + int(m.group(2), 0)
+        except ValueError:
+            pass
+    for macro in ("FLAG_SCENE_TEMP", "FLAG_AREA_TEMP") if made_up else ():
+        first, last = values.get(macro + "_FIRST"), values.get(macro + "_LAST")
+        if macro in ranges and first is not None and last is not None:
+            named = {v for k, v in values.items() if not re.search(r"_(FIRST|LAST)$", k)}
+            for n in range(first, last + 1):
+                if n not in named:
+                    values.setdefault(f"{macro}_{n - first:02X}", n)
+    return values
+
+
 def read_flag_names(root):
     """{flag number: its name in flags.h}; the first name of a shared number."""
     path = os.path.join(root, layout.FLAG_NAMES)
@@ -220,9 +254,10 @@ def read_flag_names(root):
     cached = _FLAGS.get(path)
     if not cached or cached[0] != stamp:
         names = {}
-        for name, value in re.findall(r"^#define\s+(FLAG_\w+)\s+(0[xX][0-9a-fA-F]+|\d+)\s*(?:$|/)",
-                                      _source(root, layout.FLAG_NAMES), re.M):
-            names.setdefault(int(value, 0), name)
+        values = flag_values(_source(root, layout.FLAG_NAMES))
+        # A range's bounds (FLAG_AREA_TEMP_FIRST) only where nothing else names the flag.
+        for name, value in sorted(values.items(), key=lambda kv: re.search(r"_(FIRST|LAST)$", kv[0]) is not None):
+            names.setdefault(value, name)
         cached = _FLAGS[path] = (stamp, names)
     return cached[1]
 

@@ -222,11 +222,11 @@ class Encounters:
             except ValueError:
                 pass
             if flags is None:
-                flags = dict(re.findall(r"^#define\s+(FLAG_\w+)\s+(0[xX][0-9a-fA-F]+|\d+)\s*(?:$|/)",
-                                        _read_or_empty(self.root, layout.FLAG_NAMES), re.M))
+                from .names import flag_values
+                flags = flag_values(_read_or_empty(self.root, layout.FLAG_NAMES), made_up=False)
             if token not in flags:
                 raise ValueError(tr("A place's battle rule uses a story flag the editor can't find: {name}.", name=token))
-            return int(flags[token], 0)
+            return flags[token]
 
         out = []
         for m in re.finditer(r"^\s*encounter_rule\s+(\w+),\s*(-?\w+),\s*(-?\w+),\s*(\d+),\s*(\d+)", text, re.M):

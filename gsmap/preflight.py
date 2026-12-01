@@ -81,6 +81,7 @@ def _check(root):
 
     # The layouts the editor reads table bytes with.
     for rel, sizes in layout.SCENE_HEADERS.items():
+        rel = rel if isinstance(rel, str) else layout.first_existing(root, rel)
         if need(rel, tr("Can't find the scene table formats ({path}).")):
             text = read(rel)
             for size in sizes:

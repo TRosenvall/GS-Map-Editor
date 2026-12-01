@@ -198,7 +198,13 @@ def overlay_sources(tbs):
     out = {}
     blocks = re.split(r"^#(?:el)?if\s+defined\(OVERLAY_(\w+)\)\s*$", text, flags=re.M)
     for name, body in zip(blocks[1::2], blocks[2::2]):
-        files = [f"{layout.SRC}/scene/{m}.c" for m in re.findall(r"^\s*SCENE(?:_WITH_BSS)?\((\w+)\)", body, re.M)]
+        # SCENE(daila), and since alchemy 3a55647bcc SCENE_BEFORE(loho, ...),
+        # SCENE_AFTER, SCENE_SPLIT, DEBUG_ROOM(level) and
+        # OVERLAY_SECTIONS(scene/entry, scene/aqua_rock, ...).
+        files = [f"{layout.SRC}/scene/{m}.c" for m in re.findall(r"^\s*SCENE(?:_[A-Z_]+)?\((\w+)[,)]", body, re.M)]
+        files += [f"{layout.SRC}/debug/{m}.c" for m in re.findall(r"^\s*DEBUG_ROOM\((\w+)\)", body, re.M)]
+        files += [f"{layout.SRC}/{m}.c" for m in
+                  re.findall(r"^\s*OVERLAY_SECTIONS\(\s*[\w/]+\s*,\s*((?:scene|debug)/\w+)\s*,", body, re.M)]
         files += [m + ".c" for m in re.findall(rf'"\*/({re.escape(layout.SRC)}/(?:scene|debug)/[\w/]+)\.o"', body)]
         paths = []
         for rel in dict.fromkeys(f for f in files if not f.endswith("/entry.c")):

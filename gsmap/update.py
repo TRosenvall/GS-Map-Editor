@@ -43,7 +43,9 @@ import time
 
 from . import layout, legacy_maps, preflight
 from .i18n import tr
-from .setup import ALCHEMY_PIN, ALCHEMY_URL, GIT_LIMITS, RUNNING, SUPPORT, build_env, compilers_stale
+from .setup import (ALCHEMY_GCC_PIN, ALCHEMY_PIN, ALCHEMY_URL, GIT_LIMITS, RUNNING, SUPPORT, build_env,
+                    compiler_build_steps, compiler_source_steps, compilers_built, compilers_stale,
+                    exclude_compiler_source, standalone_compilers)
 
 BACKUP_REFS = "refs/gs-map-editor/"
 # The editor's own commits stay in this copy; they never go anywhere.
@@ -170,11 +172,15 @@ class Update:
             if offer(root) is None:
                 raise Stop(tr("This copy of the game source isn't one the editor can update."))
             self.old = _out(root, "rev-parse", "HEAD")
+            # alchemy-gcc inside the copy, no longer a submodule from 3a55647bcc,
+            # stays out of the saved changes and of every clean.
+            exclude_compiler_source(root)
             self.old_compilers = self._compilers(self.old)
             self.gcc_head = _out(os.path.join(root, "alchemy-gcc"), "rev-parse", "HEAD", check=False)
             self.maps = self._read_maps()
             self.markers = {} if self.maps is not None else self._read_markers()
             self.tilesets = self._read_tilesets()
+            self.items = self._read_items()
             self.saved, self.carried = self._save()
         except Stop as e:
             return self._finish(False, str(e))
@@ -248,6 +254,7 @@ class Update:
             # The compilers are the new version's own, never carried over.
             redone = [p for p in (layout.hook_file(root), layout.object_list(root)[0], "alchemy-gcc") if p]
             redone += [rel for rel, _, _ in self.markers.values()]  # carried by _carry_markers
+            redone += [self.items[0]] if self.items else []  # carried by _carry_items
             redone += [f"{layout.MAPS}/{folder}/{name}" for folder, files in (self.maps or {}).items()
                        for name in files]  # carried by _carry_maps
             _git(root, "reset", "-q", "HEAD", "--", *redone, env=env, check=False)
@@ -298,6 +305,49 @@ class Update:
             mt = Markers(info.path)
             mt.rows = merge_rows(base, mine, mt.rows, Markers.END)
             mt.save()
+
+    def _read_items(self):
+        """The Lost Age's chest list, when the player changed it: (path, the
+        old version as carry_items reads it, the player's text), else None."""
+        from . import carry_items
+        root, game = self.root, layout.GAME
+        try:
+            if "tla" not in layout.games(root):
+                return None
+            layout.select("tla")
+            rel = layout.SCENE_ITEMS
+            if not rel or not _out(root, "diff", "--name-only", "HEAD", "--", rel):
+                return None
+            base = _git(root, "show", f"HEAD:{rel}").stdout
+            with open(os.path.join(root, rel), encoding="utf-8") as f:
+                mine = f.read()
+            return rel, carry_items.read(root, base), mine
+        finally:
+            layout.select(game)
+
+    def _carry_items(self):
+        """The chest list into the new version row by row (gsmap/carry_items.py):
+        git can't merge it as text where upstream respelt a neighbouring line."""
+        if not self.items:
+            return
+        from . import carry_items
+        rel, old, mine = self.items
+        root, game = self.root, layout.GAME
+        self.say(tr("Carrying your chests and stones over…"))
+        try:
+            layout.select("tla")
+            new_rel = layout.SCENE_ITEMS
+            with open(os.path.join(root, new_rel), encoding="utf-8") as f:
+                theirs = f.read()
+            try:
+                text, changed = carry_items.carry(old, mine, root, theirs)
+            except ValueError as e:
+                raise Stop(str(e)) from None
+            if changed:
+                with open(os.path.join(root, new_rel), "w", encoding="utf-8", newline="") as f:
+                    f.write(text)
+        finally:
+            layout.select(game)
 
     def _read_tilesets(self):
         """The notes on places with a tile set of their own (mod/tilesets.json,
@@ -450,7 +500,7 @@ class Update:
         _git(root, "reset", "-q", "--hard")
         _git(root, "clean", "-fdq")
         _git(root, "checkout", "-q", "--detach", ALCHEMY_PIN)
-        self._run_cmd(GIT_LIMITS + ["-C", root, "submodule", "update", "--init", "--recursive", "alchemy-gcc"])
+        self._compiler_source()
         self.say(tr("Carrying your changes over…"))
         p = _git(root, "cherry-pick", "--no-commit", self.carried, env=IDENTITY, check=False)
         if p.returncode != 0:
@@ -465,6 +515,7 @@ class Update:
         self._carry_markers()
         self._carry_maps()
         self._carry_tilesets()
+        self._carry_items()
 
     def _rebuild(self):
         root = self.root
@@ -489,7 +540,8 @@ class Update:
         self._clear_build_state()
         # New compiler source, or compilers built before their source's last
         # commit (an older setup), which The Lost Age can't build with.
-        if self._compilers(ALCHEMY_PIN) != self.old_compilers or compilers_stale(root):
+        if (self._compilers(ALCHEMY_PIN) != self.old_compilers or compilers_stale(root)
+                or not compilers_built(root)):
             self.say(tr("The new version has new compilers: building them (several minutes)…"))
             self.bootstrapped = True
             self._rebuild_compilers()
@@ -513,13 +565,16 @@ class Update:
         _git(root, "checkout", "-q", "--detach", self.old)
         _git(root, "read-tree", "-u", "--reset", self.saved)
         _git(root, "reset", "-q", self.old)
-        self._run_cmd(GIT_LIMITS + ["-C", root, "submodule", "update", "--init", "--recursive", "alchemy-gcc"])
+        if not standalone_compilers(root):
+            self._run_cmd(GIT_LIMITS + ["-C", root, "submodule", "update", "--init", "--recursive", "alchemy-gcc"])
         if self.gcc_head:  # where the player's compiler source was, if not where the old version says
             _git(os.path.join(root, "alchemy-gcc"), "checkout", "-q", "--detach", self.gcc_head, check=False)
         # Only what the update built for the new version needs building again.
         if self.cleared:
             self._clear_build_state()
-        if self.bootstrapped:
+        # The old version's compilers are where it keeps them: the new version
+        # installs its own elsewhere (tools/alchemy-gcc), leaving them be.
+        if self.bootstrapped and (not compilers_built(root) or compilers_stale(root)):
             self._rebuild_compilers()
         self._run_cmd(["make", f"-j{layout.build_jobs()}", *layout.editions(root)])
 
@@ -541,13 +596,28 @@ class Update:
             layout.select(open_game)
         return changed
 
+    def _compiler_source(self):
+        """The compiler source the new version builds with: its submodule, or
+        since 3a55647bcc alchemy-gcc at ALCHEMY_GCC_PIN in the same folder (an
+        old submodule's folder stays, and is moved there)."""
+        root = self.root
+        if not standalone_compilers(root):
+            self._run_cmd(GIT_LIMITS + ["-C", root, "submodule", "update", "--init", "--recursive", "alchemy-gcc"])
+            return
+        gcc = os.path.join(root, "alchemy-gcc")
+        if _out(gcc, "rev-parse", "HEAD", check=False) == ALCHEMY_GCC_PIN:
+            return
+        self.say(tr("Downloading the new version…"))
+        for cmd in compiler_source_steps(root):
+            self._run_cmd(cmd)
+
     def _rebuild_compilers(self):
-        """make bootstrap, from scratch: alchemy's compiler rule has no
+        """The compilers from scratch: alchemy's compiler rule has no
         prerequisites, so compilers built from the old source would stay (and
-        The Lost Age needs options newer compilers have)."""
-        for rel in ("tools/out/compilers", "tools/out/compiler-runtime"):
-            shutil.rmtree(os.path.join(self.root, rel), ignore_errors=True)
-        self._run_cmd(["make", f"JOBS={layout.build_jobs()}", "bootstrap"])
+        The Lost Age needs options newer compilers have). Since 3a55647bcc,
+        alchemy-gcc's `make install` puts them in tools/alchemy-gcc."""
+        for cmd in compiler_build_steps(self.root):
+            self._run_cmd(cmd)
 
     def _clear_build_state(self):
         """Everything built from the other version goes, so the next build is
@@ -559,6 +629,15 @@ class Update:
         for path in glob.glob(os.path.join(root, "out", "*")):
             if os.path.isdir(path):
                 shutil.rmtree(path, ignore_errors=True)
+        # A place folder upstream renamed (airs_rock_storm_brand_chest in alchemy
+        # 3a55647bcc) stays behind holding only what the build wrote beside the
+        # sources, which git ignores: such folders go. Generated files beside
+        # sources that are still there stay: some builds find them rather
+        # than make them.
+        for rel in _out(root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z",
+                        "--", "games", check=False).split("\0"):
+            if rel.endswith("/") and not _out(root, "ls-files", "-z", "--", rel, check=False):
+                shutil.rmtree(os.path.join(root, rel), ignore_errors=True)
         shutil.rmtree(os.path.join(root, "tools", "out", "obj"), ignore_errors=True)
         for path in glob.glob(os.path.join(root, "tools", "out", "ags-*")):
             os.remove(path)

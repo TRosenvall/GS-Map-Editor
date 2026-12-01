@@ -1240,5 +1240,7 @@
  "← Back to {place}": "← Torna a {place}",
  "← Places": "← Luoghi",
  "▶ Play": "▶ Gioca",
- "Updated to {to}. Restarting the editor…": "Aggiornato a {to}. Riavvio dell'editor…"
+ "Updated to {to}. Restarting the editor…": "Aggiornato a {to}. Riavvio dell'editor…",
+ "the new version keeps its chests in a different order, so your chest changes can't be carried over automatically.": "la nuova versione tiene i forzieri in un altro ordine, quindi le tue modifiche ai forzieri non si possono trasferire automaticamente.",
+ "a scene your chests are in isn't in the new version.": "una scena con i tuoi forzieri non c'è nella nuova versione."
 }

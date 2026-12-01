@@ -1240,5 +1240,7 @@
  "← Back to {place}": "← Zurück nach {place}",
  "← Places": "← Orte",
  "▶ Play": "▶ Spielen",
- "Updated to {to}. Restarting the editor…": "Auf {to} aktualisiert. Der Editor startet neu…"
+ "Updated to {to}. Restarting the editor…": "Auf {to} aktualisiert. Der Editor startet neu…",
+ "the new version keeps its chests in a different order, so your chest changes can't be carried over automatically.": "die neue Version ordnet ihre Truhen anders, daher lassen sich deine Truhen-Änderungen nicht automatisch übernehmen.",
+ "a scene your chests are in isn't in the new version.": "eine Szene mit deinen Truhen gibt es in der neuen Version nicht."
 }

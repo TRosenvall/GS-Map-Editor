@@ -1240,5 +1240,7 @@
  "← Back to {place}": "← {place} に戻る",
  "← Places": "← 場所",
  "▶ Play": "▶ プレイ",
- "Updated to {to}. Restarting the editor…": "{to} に更新しました。エディターを再起動しています…"
+ "Updated to {to}. Restarting the editor…": "{to} に更新しました。エディターを再起動しています…",
+ "the new version keeps its chests in a different order, so your chest changes can't be carried over automatically.": "新しいバージョンでは宝箱の並びが違うため、宝箱の変更を自動で引き継げません。",
+ "a scene your chests are in isn't in the new version.": "宝箱を置いたシーンが新しいバージョンにありません。"
 }

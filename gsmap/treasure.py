@@ -192,13 +192,16 @@ class Symbols:
             text = read(rel)
             for name in re.findall(r"enum\s+(\w+)\s*\{", text):
                 self.values.update(enum_values(text, name))
+            # CONTAINER_COINS is a #define since alchemy 3a55647bcc, an enum member before.
+            for name, v in re.findall(r"^#define\s+(CONTAINER_\w+)\s+(0[xX][0-9a-fA-F]+|\d+)\s*(?:$|/)", text, re.M):
+                self.values.setdefault(name, int(v, 0))
         items = enum_values(read(layout.ITEM_NAMES), "ItemId")
         self.values.update(items)
         self.item_token = {}
         for name, v in items.items():
             self.item_token.setdefault(v, name)
-        for name, v in re.findall(r"^#define\s+(FLAG_\w+)\s+(0[xX][0-9a-fA-F]+|\d+)\s*(?:$|/)", read(layout.FLAG_NAMES), re.M):
-            self.values[name] = int(v, 0)
+        from .names import flag_values
+        self.values.update(flag_values(read(layout.FLAG_NAMES), made_up=False))
         for name, v in re.findall(r"\.equiv\s+(\w+)\s*,\s*([^\n@]+)", items_text):
             got = self.eval(v.strip())
             if got is not None:
@@ -464,19 +467,26 @@ class TreasureEditor:
         """An area flag no row and no scene names: the stone comes back once the
         party has left the area, as the game's own stones do."""
         used = self._used_flags(items, sym)
-        named = set()
+        # An area flag's number, as each version spells it: FLAG_AREA_TEMP_05, or
+        # since alchemy 3a55647bcc FLAG_AREA_TEMP(0x05) in C and
+        # FLAG_AREA_TEMP_FIRST + 0x05 in assembly.
+        spelled = re.compile(r"FLAG_AREA_TEMP(?:_([0-9A-F]{2})\b|\((0[xX][0-9a-fA-F]+|\d+)\)|_FIRST\s*\+\s*(0[xX][0-9a-fA-F]+|\d+))")
+
+        def numbers(text):
+            return {int(m.group(1), 16) if m.group(1) else int(m.group(2) or m.group(3), 0) for m in spelled.finditer(text)}
         with open(os.path.join(self.root, layout.FLAG_NAMES), encoding="utf-8") as f:
-            named |= set(re.findall(r"^#define\s+FLAG_\w+\s+(FLAG_AREA_TEMP_[0-9A-F]{2})\b", f.read(), re.M))
+            text = f.read()
+        old = re.search(r"^#define\s+FLAG_AREA_TEMP_00\b", text, re.M) is not None
+        named = numbers("\n".join(re.findall(r"^#define\s+FLAG_\w+\s+(FLAG_AREA_TEMP\S*)", text, re.M)))
         for folder in layout.SCENE_SOURCES:
             top = os.path.join(self.root, folder)
             for name in os.listdir(top) if os.path.isdir(top) else []:
                 if name.endswith(".c"):
                     with open(os.path.join(top, name), encoding="utf-8", errors="replace") as f:
-                        named |= set(re.findall(r"FLAG_AREA_TEMP_[0-9A-F]{2}", f.read()))
+                        named |= numbers(f.read())
         for n in range(0xFF, -1, -1):
-            token = f"FLAG_AREA_TEMP_{n:02X}"
-            if AREA_TEMP_FIRST + n not in used and token not in named:
-                return token
+            if AREA_TEMP_FIRST + n not in used and n not in named:
+                return f"FLAG_AREA_TEMP_{n:02X}" if old else f"FLAG_AREA_TEMP_FIRST + {n:#04x}"
         raise ValueError(tr("The game has no room for more chests."))
 
     def _new_point(self, info, pts, items, sym):

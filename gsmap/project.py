@@ -527,7 +527,7 @@ class Project:
         """The resource directory as an ordered list of labels, macros expanded."""
         path = os.path.join(self.root, layout.directory(self.root))
         text = _preprocess(open(path, encoding="utf-8").read(), {EDITION})
-        text = text.split(layout.directory_label(text), 1)[1]
+        text = re.split(rf"^{re.escape(layout.directory_label(text))}", text, maxsplit=1, flags=re.M)[1]
         out = []
         for line in text.split("\n"):
             s = line.split("@")[0].strip()

@@ -1240,5 +1240,7 @@
  "← Back to {place}": "← Volver a {place}",
  "← Places": "← Lugares",
  "▶ Play": "▶ Jugar",
- "Updated to {to}. Restarting the editor…": "Actualizado a {to}. Reiniciando el editor…"
+ "Updated to {to}. Restarting the editor…": "Actualizado a {to}. Reiniciando el editor…",
+ "the new version keeps its chests in a different order, so your chest changes can't be carried over automatically.": "la nueva versión guarda sus cofres en otro orden, así que tus cambios de cofres no se pueden trasladar automáticamente.",
+ "a scene your chests are in isn't in the new version.": "una escena con tus cofres no está en la nueva versión."
 }

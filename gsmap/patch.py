@@ -250,8 +250,10 @@ def stock_rom(root, cache_dir, env, log, edition=None, settings=None):
     if archive.wait() != 0:
         raise ValueError(tr("couldn't export {commit} from the game source", commit=commit[:10]))
     # Reuse the compilers and tools the checkout already built.
-    for rel in ("tools/out", "alchemy-gcc"):
+    for rel in ("tools/out", "tools/alchemy-gcc", "alchemy-gcc"):
         dest = os.path.join(src, rel)
+        if not os.path.exists(os.path.join(root, rel)):
+            continue
         if os.path.isdir(dest) and not os.listdir(dest):
             os.rmdir(dest)
         if not os.path.exists(dest):

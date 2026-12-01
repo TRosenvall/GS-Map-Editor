@@ -8,7 +8,10 @@ Steps, in order (each is checked, never assumed):
      gives the command rather than running it).
   3. The game source: an existing alchemy checkout, or a fresh download at
      the commit this editor was tested with.
-  4. alchemy's compilers (`make bootstrap`, once, a few minutes).
+  4. alchemy's compilers, once, a few minutes: `make bootstrap` builds them
+     from the alchemy-gcc submodule, or since alchemy 3a55647bcc alchemy-gcc,
+     cloned into the copy's alchemy-gcc folder, installs them into
+     tools/alchemy-gcc (`make -C alchemy-gcc install`).
   5. A first build of the English Broken Seal (`make tbs-en`).
 
 Long steps run as background jobs whose output the setup page shows live.
@@ -43,7 +46,11 @@ if " " in CACHE:  # builds run from here too; macOS's per-user temporary folder 
 ALCHEMY_URL = "https://github.com/PascalPixel/alchemy"
 # The alchemy commit this editor was last tested against (round trip,
 # render-all, build). Newer commits usually work; this one is known to.
-ALCHEMY_PIN = "d9f01a96fbbe8c6fd8000027916523215eeda380"
+ALCHEMY_PIN = "3a55647bccf2440c86d0526d7df80d6a423fd009"
+# Since alchemy 3a55647bcc its compilers are a repository of their own, which
+# no alchemy commit names: this is the one tested with ALCHEMY_PIN.
+ALCHEMY_GCC_URL = "https://github.com/PascalPixel/alchemy-gcc"
+ALCHEMY_GCC_PIN = "6af71849055c751b427ddc81e008a741162df3d9"
 BREW_PACKAGES = ["arm-none-eabi-binutils", "libpng"]
 BREW_DIRS = ["/opt/homebrew/bin", "/usr/local/bin"]
 # alchemy's INSTALL.md for Debian and Ubuntu (WSL included).
@@ -158,8 +165,67 @@ def is_alchemy(root):
 
 
 def has_compiler_source(root):
-    """The submodule step finished: a dropped connection can leave it empty."""
+    """The submodule or clone step finished: a dropped connection can leave it empty."""
     return os.path.exists(os.path.join(root, "alchemy-gcc", "Makefile"))
+
+
+def standalone_compilers(root):
+    """Whether this checkout takes its compilers from alchemy-gcc's own
+    `make install` (alchemy 3a55647bcc and later) rather than a submodule."""
+    return not os.path.exists(os.path.join(root, ".gitmodules"))
+
+
+def compiler_files(root):
+    """What a finished compiler build leaves, by checkout."""
+    if standalone_compilers(root):
+        return ("tools/alchemy-gcc/xgcc", "tools/alchemy-gcc/as", "tools/alchemy-gcc/libgcc.a")
+    return ("tools/out/compilers/xgcc", "tools/out/compilers/as", "tools/out/compiler-runtime/libgcc.a")
+
+
+def compilers_built(root):
+    return all(os.path.exists(os.path.join(root, p)) for p in compiler_files(root))
+
+
+def exclude_compiler_source(root):
+    """alchemy-gcc sits inside the copy, where alchemy's own .gitignore doesn't
+    name it: listed in the copy's own excludes, git leaves it out of saves and
+    cleans (gsmap/update.py)."""
+    try:
+        path = subprocess.run(["git", "-C", root, "rev-parse", "--git-path", "info/exclude"],
+                              capture_output=True, text=True, timeout=30).stdout.strip()
+        if not path:
+            return
+        path = os.path.join(root, path)
+        text = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+        if "/alchemy-gcc/" not in text.split("\n"):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(("" if not text or text.endswith("\n") else "\n") + "/alchemy-gcc/\n")
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def compiler_source_steps(root):
+    """Commands that put alchemy-gcc at ALCHEMY_GCC_PIN in the copy's
+    alchemy-gcc folder, for a checkout without the submodule: a clone, or for
+    a folder left by an older version's submodule, a fetch."""
+    gcc = os.path.join(root, "alchemy-gcc")
+    if has_compiler_source(root):
+        return [GIT_PATIENT_ARGS(gcc) + ["fetch", "-q", ALCHEMY_GCC_URL, "main"],
+                GIT_PATIENT_ARGS(gcc) + ["checkout", "-q", "--detach", ALCHEMY_GCC_PIN]]
+    return [["rm", "-rf", gcc], GIT_LIMITS + ["clone", ALCHEMY_GCC_URL, gcc],
+            GIT_PATIENT_ARGS(gcc) + ["checkout", "-q", "--detach", ALCHEMY_GCC_PIN]]
+
+
+def compiler_build_steps(root):
+    """Commands that build the compilers from scratch."""
+    jobs = layout.build_jobs()
+    if standalone_compilers(root):
+        return [["make", "-C", os.path.join(root, "alchemy-gcc"), f"-j{jobs}", "install",
+                 f"ALCHEMY={os.path.abspath(root)}"]]
+    # From scratch: alchemy's compiler rule never rebuilds compilers that exist.
+    return [["rm", "-rf", os.path.join(root, "tools/out/compilers"), os.path.join(root, "tools/out/compiler-runtime")],
+            ["make", "-C", root, f"JOBS={jobs}", "bootstrap"]]
 
 
 def linux_missing():
@@ -235,9 +301,7 @@ def _source_steps(root):
                 "detail": tr("Using {folder}.", folder=root) if src else
                 tr("Downloads about 1 GB. If you already have a copy, choose its folder instead."),
                 "action": None if src else tr("Download")})
-    boot = src and all(os.path.exists(os.path.join(root, p)) for p in
-                       ("tools/out/compilers/xgcc", "tools/out/compilers/as", "tools/out/compiler-runtime/libgcc.a"))
-    boot = boot and not compilers_stale(root)
+    boot = src and compilers_built(root) and not compilers_stale(root)
     out.append({"id": "bootstrap", "title": tr("Preparing the build"), "ok": bool(boot),
                 "detail": tr("Built.") if boot else
                 tr("Done once. Takes several minutes and shows a lot of scrolling text; that's normal."),
@@ -253,11 +317,19 @@ def compilers_stale(root):
     """Whether the built compilers are older than their source's commit:
     alchemy's compiler rule has no prerequisites, so a copy whose compiler
     source moved on (an update before 0.6.0) kept compilers too old for The
-    Lost Age."""
-    if "tla" not in layout.games(root):
+    Lost Age. Installed ones (alchemy-gcc's `make install`) are stale when
+    their source isn't the tested commit, or was checked out after they were
+    built."""
+    standalone = standalone_compilers(root)
+    if standalone:
+        head = subprocess.run(["git", "-C", os.path.join(root, "alchemy-gcc"), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, timeout=30).stdout.strip()
+        if head != ALCHEMY_GCC_PIN:
+            return True
+    elif "tla" not in layout.games(root):
         return False  # The Broken Seal builds with them
     try:
-        built = os.path.getmtime(os.path.join(root, "tools/out/compilers/xgcc"))
+        built = os.path.getmtime(os.path.join(root, compiler_files(root)[0]))
         p = subprocess.run(["git", "-C", os.path.join(root, "alchemy-gcc"), "log", "-1", "--format=%ct"],
                            capture_output=True, text=True, timeout=30)
         return p.returncode == 0 and p.stdout.strip().isdigit() and built < int(p.stdout.strip())
@@ -304,6 +376,14 @@ class Job:
     def _run(self):
         ok = True
         for cmd in self.steps:
+            if callable(cmd):  # a step done here, not by a command
+                try:
+                    cmd()
+                except Exception as e:  # noqa: BLE001
+                    self.log.append(str(e))
+                    ok = False
+                    break
+                continue
             self.log.append("$ " + " ".join(cmd))
             try:
                 p = subprocess.Popen(cmd, cwd=self.cwd, env=build_env(), stdout=subprocess.PIPE,
@@ -348,6 +428,9 @@ def start(action, root, workspace=None):
             shutil.rmtree(dest)  # an empty folder: the download below couldn't land on it
         if os.path.exists(dest) and os.listdir(dest):
             if is_alchemy(dest):
+                if standalone_compilers(dest):
+                    return Job(tr("Game source"), [lambda: exclude_compiler_source(dest)]
+                               + compiler_source_steps(dest)), dest
                 return Job(tr("Game source"), [GIT_PATIENT_ARGS(dest) + ["submodule", "update", "--init", "--recursive",
                                                                       "alchemy-gcc"]], on_done=None), dest
             raise ValueError(tr("{folder} already exists, but it isn't a version of alchemy this editor can read. "
@@ -368,13 +451,18 @@ def start(action, root, workspace=None):
             ["rm", "-rf", partial],
             GIT_LIMITS + ["clone", ALCHEMY_URL, partial],
             GIT_PATIENT_ARGS(partial) + ["checkout", "-q", ALCHEMY_PIN],
-            GIT_PATIENT_ARGS(partial) + ["submodule", "update", "--init", "--recursive", "alchemy-gcc"],
+            lambda: exclude_compiler_source(partial),
+            *compiler_source_steps(partial),  # the pin takes its compilers from alchemy-gcc's own repository
             ["mv", partial, dest],
         ]), dest
     if action == "bootstrap":
-        # From scratch: alchemy's compiler rule never rebuilds compilers that exist.
-        return Job(tr("Compilers"), [["rm", "-rf", "tools/out/compilers", "tools/out/compiler-runtime"],
-                                     ["make", f"JOBS={layout.build_jobs()}", "bootstrap"]], cwd=root), None
+        steps = []
+        if standalone_compilers(root):
+            steps = [lambda: exclude_compiler_source(root)]
+            if not has_compiler_source(root) or compilers_stale(root):
+                steps += compiler_source_steps(root)
+        return Job(tr("Compilers"), steps + compiler_build_steps(root) + [["make", f"-j{layout.build_jobs()}", "tools"]],
+                   cwd=root), None
     if action == "build":
         return Job(tr("First build"), [["make", f"-j{layout.build_jobs()}", *layout.editions(root)]], cwd=root), None
     raise ValueError(f"unknown step {action}")

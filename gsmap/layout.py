@@ -30,7 +30,7 @@ def _bind(game):
     TILESETS = f"{SRC}/graphics/tileset"               # <set>/packed.tsv: each part's packed file, its picture beside it (since 2026-11-25)
     # syResourceDirectoryTable in system/ since alchemy d9f01a96fb; Resource_DirectoryTable in gamepak/ before.
     DIRECTORIES = (f"{SRC}/system/resource_directory.s", f"{SRC}/gamepak/resource_directory.s")
-    DIRECTORY_LABELS = ("syResourceDirectoryTable:", "Resource_DirectoryTable:")
+    DIRECTORY_LABELS = ("ResourceDirectoryTable:", "syResourceDirectoryTable:", "Resource_DirectoryTable:")
     FIRST_MAP_ENTRIES = ("Field_EmptyMap", "Field_Map001")  # what gMaps' positions count from (Map001 before 2026-11-17)
 
     # Scenes
@@ -50,7 +50,9 @@ def _bind(game):
     AREA_MARKERS = (f"{SRC}/field/map_screen_markers.c", f"{SRC}/field/world_picture_markers.c", f"{SRC}/field/scripts.s")
     AREA_MARKERS_LABELS = ("gMapScreen_AreaMarkers", "gWorldPicture_AreaMarkers", "MapScreenAreaMarkers")
     # Each check is met by any one of its spellings (SGL's typedefs since d9f01a96fb).
-    SCENE_HEADERS = {f"{INCLUDE}/field/scene.h": [("struct SceneEntryPoints) == 48", "(SCENE_ENTRY_POINTS) == 48"),
+    # A key of several paths is met by the first that exists (scene.h's
+    # checks are in scene_tables.h since 3a55647bcc).
+    SCENE_HEADERS = {(f"{INCLUDE}/field/scene.h", f"{INCLUDE}/field/scene_tables.h"): [("struct SceneEntryPoints) == 48", "(SCENE_ENTRY_POINTS) == 48"),
                                                   ("struct SceneExitRegion) == 16", "(SCENE_EXIT_REGION) == 16")],
                      f"{INCLUDE}/field/scene_tables.h": [("struct SceneEntrance) == 24", "(SCENE_ENTRANCE) == 24"),
                                                          ("struct ActorPlacement) == 24", "(ACTOR_PLACE) == 24"),
@@ -65,7 +67,8 @@ def _bind(game):
     # "placements" are the game's actor placements and "events" its triggers.
     GETTER_OFFSETS = {"initialize": 0x04, "entrances": 0x0C, "exits": 0x14, "placements": 0x1C, "events": 0x24,
                       "regions": 0x2C}
-    SCENE_KINDS = None                                 # enum SceneType's header, when gScenes names the kind
+    # enum SceneType's header, when gScenes names the kind (The Broken Seal: since 3a55647bcc)
+    SCENE_KINDS = f"{INCLUDE}/game/main_routine_state.h"
     OVERLAY_SCRIPT = None                              # which C each overlay is built from, when the table names can't say
     # Collision codes a scene's events can answer (doors, signs, chests), and the
     # ones a new door or spot may take: low codes, then 239 downward, since chests
@@ -149,6 +152,7 @@ def _bind(game):
     # list them in objects.tsv instead.
     _MOD_LINK = f'        "*/{MOD}/mod.o"(.text)\n        "*/{MOD}/mod.o"(.rodata)\n'
     OBJECT_LISTS = (
+        (f"{GAME_DIR}/ld_script.ld", f'        "*/{SRC}/system/overlay/overlays.list.o"(.rodata)\n', _MOD_LINK),  # since 3a55647bcc
         (f"{GAME_DIR}/ld_script.ld", f'        "*/{SRC}/system/overlay/overlays.list.o"(.data .overlays)\n', _MOD_LINK),
         (f"{GAME_DIR}/ld_script.ld", f'        "*/{SRC}/system/overlay/overlays.o"(.data .overlays)\n', _MOD_LINK),
         (f"{GAME_DIR}/objects.tsv",
@@ -158,10 +162,10 @@ def _bind(game):
     )
 
     if game == "tla":
-        # The Lost Age's gMaps rows are in field/map_resources.s, in the same
-        # `map Name, Field_X, Tileset_P, A, B, C, D` form.
-        MAP_TABLES = MAP_ROWS = f"{SRC}/field/map_resources.s"
-        MAP_TABLES = (MAP_TABLES,)
+        # The Lost Age's gMaps rows are in map/resources.s (field/map_resources.s
+        # before 3a55647bcc), in the same `map Name, Field_X, Tileset_P, A, B, C, D` form.
+        MAP_TABLES = (f"{SRC}/map/resources.s", f"{SRC}/field/map_resources.s")
+        MAP_ROWS = MAP_TABLES[0]
         # Scenes: gScenes rows name their kind (enum SceneType) and add
         # attributes; the entry table (struct SceneEntries, scene_tables.h) adds
         # Scene_PrepareMap; the tables have no static asserts to check, so the
@@ -203,10 +207,12 @@ def _bind(game):
         CELL_SETS = {"MapGrid_SetCellBehavior": (0, 1, 2, 3), "FieldMapGrid_SetCellBehavior": (0, 1, 2, 3),
                      "MapGrid_SetCellBehaviorAt": (1, 2, 0, 3), "Field_SetCellBehaviorAt": (1, 2, 0, 3),
                      "fdMapGridSetMetatileBehavior": (0, 1, 2, 3), "syFieldMapGridSetMetatileBehavior": (0, 1, 2, 3),
-                     "fdMapGridSetMetatileBehaviorAt": (1, 2, 0, 3), "fdSetMetatileBehaviorAt": (1, 2, 0, 3)}
+                     "fdMapGridSetMetatileBehaviorAt": (1, 2, 0, 3), "fdSetMetatileBehaviorAt": (1, 2, 0, 3),
+                     "scFieldMapGridSetMetatileBehavior": (0, 1, 2, 3)}  # since alchemy 3a55647bcc
         CHARACTERS = 8
         # field/event_inline.h: static inline FieldEvent_SetExitRequest(exit) calls Import_EventSetExitRequest(exit).
-        EXIT_REQUEST_HELPERS = ("FieldEvent_SetExitRequest", "syFieldScriptSetExitRequest")
+        EXIT_REQUEST_HELPERS = ("FieldEvent_SetExitRequest", "syFieldScriptSetExitRequest",
+                                "scFieldScriptSetExitRequest")  # since alchemy 3a55647bcc
         # Arrival points a scene's C doesn't list come from its map's entrances.tsv
         # (Field_ApplyEntrance, field/field_sequence_run.c), beside the scene
         # block contents.tsv names; points.tsv beside it holds the scene points.
@@ -250,7 +256,8 @@ def _bind(game):
         SCENE_ITEMS = f"{SRC}/field/scene_items.s"
         TREASURE_ENUMS = (f"{SRC}/field/field_sequence_internal.h", f"{INCLUDE}/field/scene_tables.h",
                           f"{INCLUDE}/game/game.h",
-                          f"{SRC}/field/field_mode_internal.h", f"{INCLUDE}/field/field_mode_functions.h")  # since d9f01a96fb
+                          f"{SRC}/field/field_mode_internal.h", f"{INCLUDE}/field/field_mode_functions.h",  # since d9f01a96fb
+                          f"{SRC}/field/field_engine_internal.h", f"{INCLUDE}/field/field_engine_functions.h")  # since 3a55647bcc
         SUMMON_NAMES = f"{INCLUDE}/game/game.h"  # enum SummonId: what a summon tablet teaches
         FREE_CHEST_FLAGS = "flags_tla.json"
         # Cell codes a chest can't stand on besides EVENT_CODES: the search
@@ -277,7 +284,8 @@ def _bind(game):
     # BATTLE_ENVIRONMENT_*, WORLD_MAP_ENCOUNTER_REGION_* (in module/field/field.h before 2026-11-17),
     # and since 2026-11-25 ENCOUNTER_ZONE_* (enum EncounterZoneId), which the rules name zones by.
     ENCOUNTER_RULE_NAMES = (f"{INCLUDE}/field/field.h", f"{INCLUDE}/module/field/field.h",
-                            f"{INCLUDE}/field/field_sequence.h", f"{INCLUDE}/field/field_mode.h")  # zones: field_mode.h since d9f01a96fb
+                            f"{INCLUDE}/field/field_sequence.h", f"{INCLUDE}/field/field_mode.h",  # zones: field_mode.h since d9f01a96fb
+                            f"{INCLUDE}/field/field_engine.h")  # and field_engine.h since 3a55647bcc
     SCENE_ENCOUNTER_RULES = f"{SRC}/field/encounter_rules.s"  # gScene_EncounterRules: places' zones
     FORMATIONS = f"{SRC}/battle/formations.c"
     ENEMY_IDS = f"{INCLUDE}/enemy_ids.h"
@@ -316,7 +324,8 @@ def _bind(game):
 def games(root):
     """The games this checkout's source can be edited for: The Lost Age only
     once its places are tables (alchemy after 2026-11-11)."""
-    return [g for g in GAMES if g == "tbs" or os.path.exists(os.path.join(root, f"games/{g}/src/field/map_resources.s"))]
+    return [g for g in GAMES if g == "tbs" or any(
+        os.path.exists(os.path.join(root, f"games/{g}/src/{rel}")) for rel in ("map/resources.s", "field/map_resources.s"))]
 
 
 def editions(root):
@@ -387,7 +396,9 @@ def directory(root):
 
 def directory_label(text):
     """The directory table's label line, as this file spells it."""
-    return next((l for l in DIRECTORY_LABELS if l in text), DIRECTORY_LABELS[0])
+    # At a line's start: the newest label is the end of the one before it
+    # (syResourceDirectoryTable:).
+    return next((l for l in DIRECTORY_LABELS if re.search(rf"^{re.escape(l)}", text, re.M)), DIRECTORY_LABELS[0])
 
 
 def hook_file(root):
@@ -453,20 +464,25 @@ def state_names(root):
 
 # Since d9f01a96fb: what declares the engine's state, the window colour, the
 # scene script calls, the frame count and the entry table.
+# A tuple is the first of its headers this checkout has (none: left out):
+# 3a55647bcc folds field/scene.h into scene_tables.h and renames field_mode
+# headers field_engine.
 MOD_INCLUDES_SGL = {
-    "tbs": ("types.h", "field/scene.h", "field/scene_tables.h", "system/globals.h", "game/main_routine_state.h",
-            "field/field_state.h", "field/field_mode.h", "field/script.h", "scene_ids.h", "scene_exits.h",
-            "game/game.h", "window/window.h"),
+    "tbs": ("types.h", ("field/scene.h",), "field/scene_tables.h", "system/globals.h", "game/main_routine_state.h",
+            "field/field_state.h", ("field/field_engine_functions.h", "field/field_mode.h"), "field/script.h",
+            "scene_ids.h", "scene_exits.h", "game/game.h", "window/window.h"),
     "tla": ("types.h", "field/scene_tables.h", "system/globals.h", "field/field_state.h",
-            "field/field_mode_functions.h", "scene_ids.h", "scene_exits.h", "game/game_functions.h",
-            "window/window.h"),
+            ("field/field_engine_functions.h", "field/field_mode_functions.h"), "scene_ids.h", "scene_exits.h",
+            "game/game_functions.h", "window/window.h"),
 }
 
 
 def mod_includes(root):
     """The headers mod.c includes, as this checkout lays them out."""
     if sgl(root):
-        return MOD_INCLUDES_SGL[GAME]
+        here = lambda h: os.path.exists(os.path.join(root, INCLUDE, h))  # noqa: E731
+        return tuple(h if isinstance(h, str) else next(x for x in h if here(x))
+                     for h in MOD_INCLUDES_SGL[GAME] if isinstance(h, str) or any(here(x) for x in h))
     if MOD_INCLUDES_GAME:
         return MOD_INCLUDES_GAME
     if os.path.isdir(os.path.join(root, INCLUDE, "module")):

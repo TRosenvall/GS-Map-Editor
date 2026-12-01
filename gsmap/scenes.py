@@ -282,7 +282,7 @@ def overlay_numbers(root):
 def map_numbers(root):
     """{name: row} of gMaps as `map NAME, ...` rows write it (map/resources.s):
     MapIndex_NAME is its row's number. Empty for checkouts with a C map table."""
-    return {r[0]: i for i, r in enumerate(_macro_rows(_read(root, layout.MAP_ROWS), "map"))}
+    return {r[0]: i for i, r in enumerate(_macro_rows(_read(root, layout.map_table(root)), "map"))}
 
 
 def read_scene_table(root):

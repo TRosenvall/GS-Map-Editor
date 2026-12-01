@@ -70,8 +70,14 @@ try:
     te = ce.treasure()
     check("The Lost Age's chests go through gsmap.treasure", te is not None)
 
-    def place(folder):
-        return p.maps[next(n for n, m in p.maps.items() if m.folder.endswith("/" + folder))]
+    def place(*folders):
+        """The place in the first of these folders this checkout has (alchemy
+        3a55647bcc renamed some: airs_rock_storm_brand_chest is airs_rock_entrance)."""
+        for folder in folders:
+            found = [n for n, m in p.maps.items() if m.folder.endswith("/" + folder)]
+            if found:
+                return p.maps[found[0]]
+        raise KeyError(folders)
 
     def changed():
         return sorted(git(tmp, "status", "--short", "--untracked-files=all").split("\n"))
@@ -174,7 +180,7 @@ try:
     check("removing what was added gives the original files back", changed() == [""], changed())
 
     # A point an actor placement of the overlay may stand on stays where it is.
-    storm = place("airs_rock_storm_brand_chest")
+    storm = place("airs_rock_storm_brand_chest", "airs_rock_entrance")
     shared = next(m for m in te.markers(storm) if m["id"] in te.actor_points(storm))
     scol = p.load_grid(storm, "collision").cells
     taken = {(m["x"], m["z"]) for m in te.markers(storm)}
