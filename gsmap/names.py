@@ -183,6 +183,19 @@ def _read_sprites(root):
         png = pictures.get(sid) if pictures is not None else layout.SPRITE_PICTURE.format(id=sid)
         sprites[sid] = {**s, "name": names.get(sid),  # None: sprite_name() says "Sprite 12"
                         "png": png if s.get("has_image") else None}
+    # Sprites the mod made (the Sprites page, mod/names.json): their first picture.
+    from . import sprites as spritesmod
+    try:
+        sheets = spritesmod.Sprites(root)
+        for sid, label in sheets.labels().items():
+            row = sheets.get(sid)
+            strip = sheets.strip(row)
+            if strip and row["width"] and os.path.exists(spritesmod.strip_path(root, strip)):
+                sprites[sid] = {"id": sid, "has_image": True, "mirrored": False, "name": label,
+                                "frame": {"x": 0, "y": 0, "w": row["width"], "h": row["height"]},
+                                "png": os.path.relpath(spritesmod.strip_path(root, strip), root)}
+    except (OSError, ValueError):
+        pass  # the game's own sprites still list
     return sprites
 
 
@@ -375,9 +388,11 @@ class Names:
 
     def _png(self, rel):
         path = os.path.join(self.root, rel)
-        if path not in self._png_cache:
-            self._png_cache[path] = Image.open(path)
-        return self._png_cache[path]
+        # Keyed by the file's time too: the Sprites page can change a strip.
+        key = (path, os.stat(path).st_mtime_ns)
+        if key not in self._png_cache:
+            self._png_cache[key] = Image.open(path)
+        return self._png_cache[key]
 
     @staticmethod
     def _rgba(img):

@@ -1,0 +1,438 @@
+// The Sprites page: every field sprite with pictures (gsmap/sprites.py). Pick one
+// to see its pictures; save them to draw on elsewhere, bring a picture back in
+// (matched to the game's 224 sprite colours), or swap colours.
+const $ = s => document.querySelector(s);
+const P = { list: [], names: {}, palette: [], sel: null, info: null, sheet: null, swaps: {}, pick: null, incoming: null };
+const COLS = 8, ZOOM = 2;
+
+function status(h) { $('#status').innerHTML = h; }
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-GSMap': '1' }, body: JSON.stringify(body) };
+  try { const r = await fetch(path, opt); return await r.json(); }
+  catch (e) { return { error: T('The editor stopped answering. Is it still running?') }; }
+}
+const loadImage = src => new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = src; });
+const readFile = f => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+
+// The game's name for a sprite where the source gives one, else its row's.
+function title(s) {
+  if (s.label) return s.label;
+  const n = P.names[s.id];
+  if (n) return n;
+  return s.name.replace(/^SPR_/, '').split('_').map(w => w.charAt(0) + w.slice(1).toLowerCase()).join(' ');
+}
+
+function drawList() {
+  const q = $('#find').value.trim().toLowerCase();
+  const box = $('#list');
+  box.innerHTML = '';
+  for (const s of P.list) {
+    if (q && !title(s).toLowerCase().includes(q) && !s.name.toLowerCase().includes(q) && String(s.id) !== q) continue;
+    const el = document.createElement('div');
+    el.className = 's' + (s.id === P.sel ? ' on' : '');
+    el.innerHTML = `<img loading="lazy" alt="" src="/api/sprite/${s.id}/frame/0.png?t=${P.stamp}"><span data-notr>${esc(title(s))}</span>`;
+    el.title = `${title(s)} · ${s.width}×${s.height}`;
+    el.onclick = () => select(s.id);
+    box.appendChild(el);
+  }
+}
+
+// The strip laid out COLS pictures to a row, each numbered.
+function sheetCanvas(img, w, h, frames) {
+  const rows = Math.ceil(frames / COLS), cv = document.createElement('canvas');
+  cv.width = Math.min(frames, COLS) * w * ZOOM; cv.height = rows * h * ZOOM;
+  cv.className = 'sheet';
+  const ctx = cv.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  for (let f = 0; f < frames; f++) {
+    const x = (f % COLS) * w * ZOOM, y = Math.floor(f / COLS) * h * ZOOM;
+    ctx.drawImage(img, 0, f * h, w, h, x, y, w * ZOOM, h * ZOOM);
+    ctx.fillStyle = '#fff6'; ctx.font = '10px system-ui'; ctx.fillText(f, x + 2, y + 10);
+  }
+  return cv;
+}
+
+// The strip with colours swapped, as the game would show it.
+function recoloured(img) {
+  const cv = document.createElement('canvas');
+  cv.width = img.width; cv.height = img.height;
+  const ctx = cv.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const swaps = Object.entries(P.swaps);
+  if (!swaps.length) return cv;
+  const d = ctx.getImageData(0, 0, cv.width, cv.height), px = d.data;
+  const map = new Map(swaps.map(([a, b]) => [P.palette[a].join(), P.palette[b]]));
+  for (let i = 0; i < px.length; i += 4) {
+    if (!px[i + 3]) continue;
+    const to = map.get(`${px[i]},${px[i + 1]},${px[i + 2]}`);
+    if (to) { px[i] = to[0]; px[i + 1] = to[1]; px[i + 2] = to[2]; }
+  }
+  ctx.putImageData(d, 0, 0);
+  return cv;
+}
+
+async function select(id) {
+  P.sel = id; P.swaps = {}; P.pick = null; P.incoming = null;
+  drawList();
+  const info = await api(`/api/sprite/${id}`);
+  if (info.error) return status(`<span class="err">${esc(info.error)}</span>`);
+  P.info = info;
+  P.sheet = await loadImage(`/api/sprite/${id}/sheet.png?t=${Date.now()}`);
+  drawDetail();
+  status(T('{w}×{h} pixels a picture, {n} pictures.', { w: info.width, h: info.height, n: info.frames }));
+}
+
+function drawDetail() {
+  const i = P.info, d = $('#detail');
+  const others = i.users.filter(u => u !== i.name);
+  d.innerHTML = `
+    <h2 data-notr>${esc(title(P.list.find(s => s.id === i.id) || i))}</h2>
+    <div class="muted">${esc(T('{w}×{h} pixels a picture, {n} pictures.', { w: i.width, h: i.height, n: i.frames }))}
+      <span data-notr>${esc(i.file)}</span></div>
+    ${others.length ? `<div class="warn">${esc(T('These pictures also draw: {names}. Changing them changes those too.', { names: others.join(', ') }))}</div>` : ''}
+    <div class="row">
+      <button id="exportBtn" title="${esc(T('Save these pictures as a PNG to draw on in any art program'))}">${esc(T('Save the pictures…'))}</button>
+      <button id="importBtn" title="${esc(T('Bring in a picture drawn for this sprite: the same layout, or the same drawn 2, 3 or more times bigger'))}">${esc(T('Bring in a picture…'))}</button>
+      <button id="recolourBtn" title="${esc(T('Swap one of this sprite\'s colours for another of the game\'s'))}">${esc(T('Change colours…'))}</button>
+      ${P.canAdd ? `<button id="copyBtn" title="${esc(T('A new sprite of this size, starting as a copy of these pictures and animations, for you to change'))}">${esc(T('New sprite from this one…'))}</button>` : ''}
+    </div>
+    <div id="work"></div>
+    <div id="anim"></div>
+    <div id="sheetBox"></div>`;
+  $('#sheetBox').appendChild(sheetCanvas(P.sheet, i.width, i.height, i.frames));
+  $('#exportBtn').onclick = exportSheet;
+  $('#importBtn').onclick = () => { $('#file').value = ''; $('#file').click(); };
+  $('#recolourBtn').onclick = drawRecolour;
+  if ($('#copyBtn')) $('#copyBtn').onclick = drawCopy;
+  loadAnimations();
+}
+
+async function exportSheet() {
+  const r = await api(`/api/sprite/${P.sel}/export`, {});
+  if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+  status(`${esc(T('Saved to {path}.', { path: r.path }))} <button id="revealBtn">${esc(localWords(T('Show in Finder')))}</button>`);
+  $('#revealBtn').onclick = () => api('/api/reveal', { path: r.path });
+}
+
+// ---- bringing a picture in --------------------------------------------------------
+
+$('#file').onchange = async () => {
+  const f = $('#file').files[0];
+  if (!f || P.sel == null) return;
+  document.body.classList.add('busy');
+  const png = await readFile(f);
+  const r = await api(`/api/sprite/${P.sel}/preview`, { png });
+  document.body.classList.remove('busy');
+  const work = $('#work');
+  if (r.error) { work.innerHTML = `<div class="panel err">${esc(r.error)}</div>`; return; }
+  P.incoming = png;
+  const i = P.info, after = await loadImage(r.png);
+  const far = r.closeness > 24;
+  work.innerHTML = `<div class="panel">
+    <div><b>${esc(T('As the game will show it'))}</b> · <span class="muted">${esc(r.scale > 1
+      ? T('Shrunk from {s} times bigger; {n} of the game\'s colours.', { s: r.scale, n: r.colours })
+      : T('{n} of the game\'s colours.', { n: r.colours }))}</span></div>
+    ${far ? `<div class="warn">${esc(T('Some colours are far from any the game\'s sprites have, so they look different here. Drawing with the colours from Save the pictures… keeps them exact.'))}</div>` : ''}
+    <div class="compare"><figure><figcaption>${esc(T('Now'))}</figcaption><div id="cmpNow"></div></figure>
+      <figure><figcaption>${esc(T('After'))}</figcaption><div id="cmpAfter"></div></figure></div>
+    <div class="row"><button class="primary" id="useBtn">${esc(T('Use this picture'))}</button><button id="cancelBtn">${esc(T('Cancel'))}</button></div></div>`;
+  $('#cmpNow').appendChild(sheetCanvas(P.sheet, i.width, i.height, Math.min(i.frames, COLS * 2)));
+  $('#cmpAfter').appendChild(sheetCanvas(after, i.width, i.height, Math.min(i.frames, COLS * 2)));
+  $('#cancelBtn').onclick = () => { work.innerHTML = ''; P.incoming = null; };
+  $('#useBtn').onclick = useIncoming;
+};
+
+async function useIncoming() {
+  document.body.classList.add('busy');
+  const r = await api(`/api/sprite/${P.sel}/replace`, { png: P.incoming });
+  document.body.classList.remove('busy');
+  if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+  await changed(T('New pictures saved. Undo in the place editor takes them back.'));
+}
+
+async function changed(message) {
+  P.stamp = Date.now();
+  await select(P.sel);
+  status(`<span class="ok">${esc(message)}</span>`);
+}
+
+// ---- colours --------------------------------------------------------------------------
+
+async function drawRecolour() {
+  const info = await api(`/api/sprite/${P.sel}`);
+  if (info.error) return status(`<span class="err">${esc(info.error)}</span>`);
+  const used = Object.entries(info.colours).sort((a, b) => b[1] - a[1]).map(([c]) => +c);
+  const work = $('#work');
+  work.innerHTML = `<div class="panel">
+    <div><b>${esc(T('This sprite\'s colours'))}</b> · <span class="muted">${esc(T('Click one, then the colour to use instead.'))}</span></div>
+    <div class="swatches" id="used"></div>
+    <div id="pickBox" hidden><div class="muted" id="pickWhat"></div><div id="palette"></div></div>
+    <div class="row"><button class="primary" id="saveColours" disabled>${esc(T('Save colours'))}</button><button id="resetColours">${esc(T('Start again'))}</button><button id="closeColours">${esc(T('Close'))}</button></div></div>`;
+  const usedBox = $('#used');
+  for (const c of used) {
+    const sw = document.createElement('div');
+    sw.className = 'sw'; sw.dataset.c = c;
+    sw.title = T('Colour {n}: {count} pixels', { n: c, count: info.colours[c] });
+    sw.onclick = () => { P.pick = c; showPicker(); paintSwatches(); };
+    usedBox.appendChild(sw);
+  }
+  const pal = $('#palette');
+  P.palette.forEach((rgb, c) => {
+    if (!c) return;  // colour 0 is transparent
+    const sw = document.createElement('div');
+    sw.className = 'sw'; sw.style.background = hex(rgb); sw.title = T('Colour {n}', { n: c });
+    sw.onclick = () => {
+      if (P.pick == null) return;
+      if (c === P.pick) delete P.swaps[P.pick]; else P.swaps[P.pick] = c;
+      paintSwatches(); redrawSheet();
+    };
+    pal.appendChild(sw);
+  });
+  $('#saveColours').onclick = saveColours;
+  $('#resetColours').onclick = () => { P.swaps = {}; P.pick = null; $('#pickBox').hidden = true; paintSwatches(); redrawSheet(); };
+  $('#closeColours').onclick = () => { P.swaps = {}; work.innerHTML = ''; redrawSheet(); };
+  paintSwatches();
+}
+
+function showPicker() {
+  $('#pickBox').hidden = false;
+  $('#pickWhat').textContent = T('Instead of colour {n}:', { n: P.pick });
+}
+
+function paintSwatches() {
+  for (const sw of document.querySelectorAll('#used .sw')) {
+    const c = +sw.dataset.c, to = P.swaps[c] ?? c;
+    sw.style.background = hex(P.palette[to]);
+    sw.classList.toggle('on', c === P.pick);
+    sw.classList.toggle('changed', c in P.swaps);
+  }
+  const btn = $('#saveColours');
+  if (btn) btn.disabled = !Object.keys(P.swaps).length;
+}
+
+function redrawSheet() {
+  const i = P.info, box = $('#sheetBox');
+  box.innerHTML = '';
+  box.appendChild(sheetCanvas(recoloured(P.sheet), i.width, i.height, i.frames));
+}
+
+async function saveColours() {
+  const r = await api(`/api/sprite/${P.sel}/recolour`, { swaps: P.swaps });
+  if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+  await changed(T('Colours saved. Undo in the place editor takes them back.'));
+}
+
+// ---- a new sprite -----------------------------------------------------------------------
+
+function drawCopy() {
+  const work = $('#work');
+  work.innerHTML = `<div class="panel">
+    <div><b>${esc(T('New sprite from this one'))}</b> · <span class="muted">${esc(T('It starts as a copy of these pictures and animations; change them here, then add it to a place with the Events tool.'))}</span></div>
+    <div class="row"><label>${esc(T('Name'))} <input id="copyName" type="search" style="width:220px" maxlength="40"></label>
+      <button class="primary" id="copyGo">${esc(T('Make it'))}</button><button id="copyCancel">${esc(T('Cancel'))}</button></div></div>`;
+  $('#copyName').focus();
+  $('#copyCancel').onclick = () => { work.innerHTML = ''; };
+  $('#copyGo').onclick = async () => {
+    const r = await api(`/api/sprite/${P.sel}/copy`, { name: $('#copyName').value });
+    if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+    const list = await api('/api/sprites');
+    if (!list.error) { P.list = list.sprites; P.canAdd = list.can_add; }
+    P.stamp = Date.now();
+    await select(r.id);
+    status(`<span class="ok">${esc(T('New sprite made. Undo in the place editor takes it back.'))}</span>`);
+  };
+}
+
+// ---- animations -----------------------------------------------------------------------
+// The steps of each animation (gsmap/sprites.py COMMANDS), played at the game's
+// 60 ticks a second.
+
+const STEP_KINDS = ['picture', 'wait', 'blank', 'loop', 'jump', 'hold', 'end', 'play', 'kind', 'command'];
+const STEP_FIELDS = { picture: ['value', 'ticks'], wait: ['ticks'], blank: ['ticks'], kind: ['value'], play: ['value'],
+                      jump: ['value'], loop: [], hold: [], end: [], command: ['value', 'ticks'] };
+const STEP_HELP = {
+  picture: T('Show a picture (its number) for a number of ticks'),
+  wait: T('Keep the picture a number of ticks longer'),
+  blank: T('Show nothing for a number of ticks'),
+  loop: T('Start the animation again from its first step'),
+  jump: T('Go on from another step of this animation (counted from 0)'),
+  hold: T('Stay on the current picture for good'),
+  end: T('Hide the sprite and stop'),
+  play: T('Switch to another animation (its number)'),
+  kind: T('Choose how the sprite turns to face directions (a number the game reads)'),
+  command: T('A step the editor has no name for, kept as it is'),
+};
+const A = { data: null, edit: null, cur: 0, timer: null, dirty: false };
+
+async function loadAnimations() {
+  stopPlayer();
+  const r = await api(`/api/sprite/${P.sel}/animations`);
+  const box = $('#anim');
+  if (!box) return;
+  if (r.error) { box.innerHTML = `<div class="panel err">${esc(r.error)}</div>`; return; }
+  A.data = r; A.edit = JSON.parse(JSON.stringify(r.animations || [])); A.cur = 0; A.dirty = false;
+  drawAnimations();
+}
+
+function drawAnimations() {
+  const r = A.data, box = $('#anim');
+  if (!r.owner || r.missing) {
+    box.innerHTML = `<div class="panel muted">${esc(T('This sprite has no animations of its own to change.'))}</div>`;
+    return;
+  }
+  const others = r.users.filter(u => u !== P.info.name);
+  box.innerHTML = `<div class="panel">
+    <div><b>${esc(T('Animations'))}</b> · <span class="muted" data-notr>${esc(r.file)}</span></div>
+    ${r.owner !== P.info.name ? `<div class="muted">${esc(T('This sprite plays the animations of {name}.', { name: r.owner }))}</div>` : ''}
+    ${others.length ? `<div class="warn">${esc(T('These animations are also played by: {names}. Changing them changes those too.', { names: others.join(', ') }))}</div>` : ''}
+    <div class="row" id="animTabs"></div>
+    <div class="row" style="align-items:flex-start;gap:16px">
+      <canvas id="player" class="sheet"></canvas>
+      <div style="min-width:0;flex:1">
+        <table id="steps" style="border-collapse:collapse"></table>
+        <div class="row" style="margin-top:6px">
+          <button id="addStep">${esc(T('Add a step'))}</button>
+          <button id="addAnim">${esc(T('Add an animation'))}</button>
+          <button id="delAnim">${esc(T('Remove this animation'))}</button>
+        </div>
+      </div>
+    </div>
+    <div class="row"><button class="primary" id="saveAnims" disabled>${esc(T('Save animations'))}</button>
+      <button id="revertAnims" disabled>${esc(T('Undo these changes'))}</button><span id="animMsg"></span></div></div>`;
+  const cv = $('#player');
+  cv.width = P.info.width * 3; cv.height = P.info.height * 3;
+  $('#addStep').onclick = () => { A.edit[A.cur].splice(A.edit[A.cur].length - (endsLooping() ? 1 : 0), 0, { command: 'picture', value: '0', ticks: '8' }); touched(); };
+  $('#addAnim').onclick = () => { A.edit.push([{ command: 'picture', value: '0', ticks: '8' }, { command: 'hold', value: '', ticks: '' }]); A.cur = A.edit.length - 1; touched(); };
+  $('#delAnim').onclick = () => { if (A.edit.length > 1 && A.cur === A.edit.length - 1) { A.edit.pop(); A.cur--; touched(); } };
+  $('#saveAnims').onclick = saveAnimations;
+  $('#revertAnims').onclick = () => { A.edit = JSON.parse(JSON.stringify(A.data.animations)); A.dirty = false; drawSteps(); };
+  drawSteps();
+}
+
+function endsLooping() {
+  const rows = A.edit[A.cur], last = rows[rows.length - 1];
+  return last && ['loop', 'hold', 'end', 'jump', 'play'].includes(last.command);
+}
+
+function touched() { A.dirty = true; drawSteps(); }
+
+function drawSteps() {
+  const tabs = $('#animTabs');
+  tabs.innerHTML = '';
+  A.edit.forEach((_, i) => {
+    const b = document.createElement('button');
+    b.textContent = i; b.title = T('Animation {a}', { a: i });
+    if (i === A.cur) b.classList.add('primary');
+    b.onclick = () => { A.cur = i; drawSteps(); };
+    tabs.appendChild(b);
+  });
+  // Only the last animation can go: the game finds the others by number.
+  $('#delAnim').disabled = A.edit.length < 2 || A.cur !== A.edit.length - 1;
+  const t = $('#steps');
+  t.innerHTML = `<tr class="muted"><td>#</td><td>${esc(T('Step'))}</td><td>${esc(T('Number'))}</td><td>${esc(T('Ticks'))}</td><td></td></tr>`;
+  A.edit[A.cur].forEach((r, i) => {
+    const tr = document.createElement('tr');
+    const opts = STEP_KINDS.map(k => `<option value="${k}"${k === r.command ? ' selected' : ''}>${k}</option>`).join('');
+    const f = STEP_FIELDS[r.command] || [], opt = ['hold', 'end'].includes(r.command);
+    const num = (key) => (f.includes(key) || (opt && key === 'value'))
+      ? `<input data-k="${key}" type="number" min="0" max="255" value="${esc(r[key])}" style="width:64px">` : '';
+    tr.innerHTML = `<td class="muted">${i}</td><td><select data-k="command" title="${esc(STEP_HELP[r.command] || '')}">${opts}</select></td>
+      <td>${num('value')}</td><td>${num('ticks')}</td>
+      <td><button data-a="up" title="${esc(T('Move up'))}">↑</button><button data-a="down" title="${esc(T('Move down'))}">↓</button><button data-a="del" title="${esc(T('Remove this step'))}">✕</button></td>`;
+    tr.querySelector('select').onchange = e => {
+      r.command = e.target.value;
+      for (const k of ['value', 'ticks']) if (!(STEP_FIELDS[r.command] || []).includes(k)) r[k] = '';
+      if (r.command === 'picture') { r.value = r.value || '0'; r.ticks = r.ticks || '8'; }
+      if (['wait', 'blank'].includes(r.command)) r.ticks = r.ticks || '8';
+      if (['play', 'jump', 'kind'].includes(r.command)) r.value = r.value || (r.command === 'jump' ? '1' : '0');
+      touched();
+    };
+    for (const inp of tr.querySelectorAll('input')) inp.oninput = e => { r[e.target.dataset.k] = e.target.value; A.dirty = true; buttons(); restartPlayer(); };
+    tr.querySelector('[data-a=up]').onclick = () => { if (i) { const rows = A.edit[A.cur]; [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; touched(); } };
+    tr.querySelector('[data-a=down]').onclick = () => { const rows = A.edit[A.cur]; if (i < rows.length - 1) { [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; touched(); } };
+    tr.querySelector('[data-a=del]').onclick = () => { if (A.edit[A.cur].length > 1) { A.edit[A.cur].splice(i, 1); touched(); } };
+    t.appendChild(tr);
+  });
+  buttons();
+  restartPlayer();
+}
+
+function buttons() {
+  $('#saveAnims').disabled = !A.dirty;
+  $('#revertAnims').disabled = !A.dirty;
+}
+
+// The picture a number shows: through the sprite's picture list where it has one.
+function pictureIndex(n) {
+  const list = A.data.pictures;
+  if (!list) return n;
+  const v = list[n];
+  return v == null || v === '-' ? -1 : +v;
+}
+
+function stopPlayer() { if (A.timer) cancelAnimationFrame(A.timer); A.timer = null; }
+
+function restartPlayer() {
+  stopPlayer();
+  const cv = $('#player');
+  if (!cv) return;
+  const ctx = cv.getContext('2d'), w = P.info.width, h = P.info.height;
+  ctx.imageSmoothingEnabled = false;
+  let anim = A.cur, step = 0, left = 0, picture = -1, stopped = false, start = performance.now(), ticksDone = 0;
+  const draw = () => {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    if (picture >= 0 && picture < P.info.frames) ctx.drawImage(P.sheet, 0, picture * h, w, h, 0, 0, cv.width, cv.height);
+  };
+  const advance = () => {
+    // Steps that take no time run at once; a loop with none of them stops.
+    for (let guard = 0; guard < 512 && left <= 0 && !stopped; guard++) {
+      const rows = A.edit[anim] || [];
+      if (step >= rows.length) { stopped = true; break; }
+      const r = rows[step], v = +r.value || 0, t = +r.ticks || 0;
+      step++;
+      switch (r.command) {
+        case 'picture': picture = pictureIndex(v); left = t; break;
+        case 'wait': left = t; break;
+        case 'blank': picture = -1; left = t; break;
+        case 'loop': step = 0; break;
+        case 'jump': step = v; break;
+        case 'play': if (A.edit[v]) { anim = v; step = 0; } else stopped = true; break;
+        case 'hold': stopped = true; break;
+        case 'end': picture = -1; stopped = true; break;
+        default: break;  // kind and unnamed commands change nothing shown here
+      }
+      if (guard === 511) stopped = true;
+    }
+    draw();
+  };
+  const frame = now => {
+    const ticks = Math.floor((now - start) * 60 / 1000);
+    while (ticksDone < ticks && !stopped) { ticksDone++; left--; if (left <= 0) advance(); }
+    if (!stopped) A.timer = requestAnimationFrame(frame);
+  };
+  advance();
+  A.timer = requestAnimationFrame(frame);
+}
+
+async function saveAnimations() {
+  const r = await api(`/api/sprite/${P.sel}/animations`, { animations: A.edit });
+  if (r.error) { $('#animMsg').innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
+  A.data.animations = JSON.parse(JSON.stringify(A.edit)); A.dirty = false; buttons();
+  $('#animMsg').innerHTML = `<span class="ok">${esc(T('Animations saved. Undo in the place editor takes them back.'))}</span>`;
+}
+
+// ---- start --------------------------------------------------------------------------
+
+$('#find').oninput = drawList;
+(async () => {
+  document.body.classList.add('busy');
+  const r = await api('/api/sprites');
+  document.body.classList.remove('busy');
+  if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+  P.list = r.sprites; P.names = r.names || {}; P.palette = r.palette; P.stamp = Date.now(); P.canAdd = r.can_add;
+  drawList();
+  status(T('{n} sprites. Pick one to see its pictures.', { n: P.list.length }));
+  const want = +(location.hash.slice(1) || NaN);
+  if (P.list.some(s => s.id === want)) select(want);
+})();

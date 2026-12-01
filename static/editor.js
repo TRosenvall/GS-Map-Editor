@@ -2854,6 +2854,7 @@ $('#cnView').onclick = async e => {
 };
 $('#connBtn').onclick = openConnections;
 $('#atlasBtn').onclick = async () => { if (await saveFirst()) location.href = '/atlas.html'; };
+$('#spritesBtn').onclick = async () => { if (await saveFirst()) location.href = '/sprites.html'; };
 
 // The place's random battles (gsmap/encounters.py, gScene_EncounterRules), in a dialog.
 const BT = { ask: null };

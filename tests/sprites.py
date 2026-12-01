@@ -1,0 +1,205 @@
+"""The Sprites page's reading and writing (gsmap/sprites.py), on a copy of a
+checkout's sprite folder: a picture saved and brought back changes nothing,
+art drawn bigger comes back exactly, written strips keep the game's format,
+colours swap, and wrong pictures are refused.
+
+Run: python3 tests/sprites.py ALCHEMY_ROOT
+"""
+
+import io
+import os
+import shutil
+import struct
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from PIL import Image  # noqa: E402
+
+from gsmap import fsio, layout, sprites  # noqa: E402
+
+source = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/gs_project/alchemy-port")
+failed = 0
+
+
+def check(what, ok, info=""):
+    global failed
+    print(("ok   " if ok else "FAIL ") + what + (f"  ({info})" if info and not ok else ""))
+    failed += not ok
+
+
+def chunks(path):
+    data, i, out = open(path, "rb").read(), 8, []
+    while i < len(data):
+        n, kind = struct.unpack(">I4s", data[i:i + 8])
+        out.append((kind.decode(), n))
+        i += 12 + n
+    return out
+
+
+def png(img):
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+for game in layout.games(source):
+    layout.select(game)
+    tmp = tempfile.mkdtemp(prefix="gsmap-sprites-")
+    try:
+        folder = os.path.join(tmp, layout.SPRITE_PICTURE_DIR)
+        os.makedirs(folder)
+        here = os.path.join(source, layout.SPRITE_PICTURE_DIR)
+        for name in os.listdir(here):
+            if name.endswith((".tsv", ".png")):
+                shutil.copy(os.path.join(here, name), folder)
+        sp = sprites.Sprites(tmp)
+        listed = sp.summary()
+        check(f"{game}: sprites with pictures are listed", len(listed) > 200, len(listed))
+        check(f"{game}: the shared palette has 224 colours", len(sp.palette()) == 224, len(sp.palette()))
+        mine = next(s for s in listed if s["own"] and not s["shared"] and 4 <= s["frames"] <= 40)
+        sid, path = mine["id"], sprites.strip_path(tmp, mine["strip"])
+        before = open(path, "rb").read()
+        original = list(Image.open(path).getdata())
+
+        saved = sp.sheet_png(sid)
+        out, report = sp.fit(sid, saved)
+        check(f"{game}: a saved picture brought back is the same colour numbers",
+              list(out.getdata()) == original and report["closeness"] == 0, report)
+        for k in (2, 3):
+            big = Image.open(io.BytesIO(saved))
+            big = big.resize((big.width * k, big.height * k), Image.NEAREST)
+            out, report = sp.fit(sid, png(big))
+            check(f"{game}: art drawn {k} times bigger comes back exactly",
+                  list(out.getdata()) == original and report["scale"] == k, report)
+
+        with fsio.transaction(tmp):
+            sp.replace(sid, saved)
+        check(f"{game}: a written strip is an 8-bit PNG of 224 colours and nothing else",
+              [c for c, _ in chunks(path)] == ["IHDR", "PLTE", "IDAT", "IEND"] and dict(chunks(path))["PLTE"] == 672
+              and Image.open(path).mode == "P", chunks(path))
+        check(f"{game}: its colour numbers are unchanged", list(Image.open(path).getdata()) == original)
+        check(f"{game}: its palette is the shared one", Image.open(path).getpalette()[:672] ==
+              [v for c in sp.palette() for v in c])
+
+        used = sp.colours_used(sid)
+        a = max(used, key=used.get)
+        b = next(c for c in range(1, 224) if c not in used)
+        with fsio.transaction(tmp):
+            sp.recolour(sid, {a: b})
+        after = sp.colours_used(sid)
+        check(f"{game}: swapping a colour moves its pixels to the new one", a not in after and after.get(b) == used[a],
+              (used.get(a), after.get(b)))
+        try:
+            sp.recolour(sid, {a: 0})
+            check(f"{game}: transparency can't be swapped in", False)
+        except ValueError:
+            check(f"{game}: transparency can't be swapped in", True)
+
+        wrong = Image.new("RGBA", (mine["width"] + 3, mine["height"]), (255, 0, 0, 255))
+        try:
+            sp.fit(sid, png(wrong))
+            check(f"{game}: a picture of the wrong size is refused", False)
+        except ValueError as e:
+            check(f"{game}: a picture of the wrong size is refused, saying the size", f"{mine['width']}×" in str(e), e)
+        try:
+            sp.fit(sid, b"not a picture")
+            check(f"{game}: something that isn't a picture is refused", False)
+        except ValueError:
+            check(f"{game}: something that isn't a picture is refused", True)
+
+        clear = Image.new("RGBA", (mine["width"], mine["height"] * mine["frames"]), (0, 0, 0, 0))
+        out, _ = sp.fit(sid, png(clear))
+        check(f"{game}: transparent pixels are colour 0", set(out.getdata()) == {0})
+
+        exported = sp.export(sid, os.path.join(tmp, "exports"))
+        check(f"{game}: saving the pictures writes a PNG named after the strip",
+              os.path.basename(exported) == mine["strip"].lower() + ".png"
+              and Image.open(exported).size == Image.open(path).size)
+
+        shared = next((s for s in listed if s["shared"]), None)
+        if shared:
+            check(f"{game}: a strip several sprites draw with names them all", len(sp.info(shared["id"])["users"]) > 1)
+
+        # ---- animations: every table reads and writes back byte for byte
+        tables = [n for n in os.listdir(folder) if n.endswith(".tsv") and "." not in n[:-4]]
+        same, read = 0, 0
+        for name in tables:
+            path_ = os.path.join(folder, name)
+            try:
+                anims = sprites.read_animations(path_)
+            except ValueError:
+                continue
+            read += 1
+            header = tuple(open(path_).readline().rstrip("\n").split("\t"))
+            same += sprites._animation_text(anims, header) == open(path_).read()
+        check(f"{game}: every animation table writes back byte for byte", read > 300 and same == read, (same, read))
+        owner = next(s for s in listed if s["own"] and sp.animations(s["id"]).get("users") == [s["name"]]
+                     and sp.animations(s["id"]).get("animations"))
+        got = sp.animations(owner["id"])
+        anims = [list(a) for a in got["animations"]]
+        anim_path = os.path.join(tmp, got["file"])
+        before_anims = open(anim_path).read()
+        anims.append([{"command": "picture", "value": "0", "ticks": "30"}, {"command": "loop", "value": "", "ticks": ""}])
+        with fsio.transaction(tmp):
+            sp.save_animations(owner["id"], anims)
+        check(f"{game}: an added animation is saved after the others",
+              sprites.read_animations(anim_path)[-1][0] == {"command": "picture", "value": "0", "ticks": "30"}
+              and open(anim_path).read().startswith(before_anims))
+        for bad, why in (([[{"command": "picture", "value": "999", "ticks": "8"}]], "picture"),
+                         ([[{"command": "jump", "value": "0", "ticks": ""}]], "jump"),
+                         ([[{"command": "play", "value": "50", "ticks": ""}]], "play"),
+                         ([[{"command": "wait", "value": "", "ticks": "300"}]], "255"),
+                         ([[{"command": "dance", "value": "", "ticks": ""}]], "unknown"),
+                         ([], "none")):
+            try:
+                sp.save_animations(owner["id"], bad)
+                check(f"{game}: animations the build would refuse are refused ({why})", False)
+            except ValueError:
+                check(f"{game}: animations the build would refuse are refused ({why})", True)
+        with fsio.transaction(tmp):
+            sp.save_animations(owner["id"], got["animations"])
+        check(f"{game}: saving the animations as they were gives the file back", open(anim_path).read() == before_anims)
+
+        # ---- a new sprite, where the game has free rows (The Broken Seal)
+        slots = sp.free_slots()
+        if game == "tbs":
+            check("tbs: the game's empty rows are free for new sprites", len(slots) > 100, len(slots))
+            os.makedirs(os.path.join(tmp, layout.MOD), exist_ok=True)
+            table_before = open(os.path.join(folder, "sprites.tsv")).read()
+            with fsio.transaction(tmp):
+                new_id = sp.new_sprite(sid, "Test Sprite")
+            fresh = sprites.Sprites(tmp)
+            got = fresh.info(new_id)
+            check("tbs: a new sprite takes the first free row", new_id == slots[0]["id"], new_id)
+            check("tbs: it has its own pictures, a copy of the template's",
+                  got["users"] == [got["name"]] and list(Image.open(os.path.join(tmp, got["file"])).getdata()) ==
+                  list(Image.open(path).getdata()))
+            check("tbs: it has its own animations", fresh.animations(new_id)["owner"] == got["name"]
+                  and fresh.animations(new_id)["animations"] == sp.animations(sid)["animations"])
+            check("tbs: it carries the name it was given", fresh.labels().get(new_id) == "Test Sprite")
+            check("tbs: the layout places it last", open(os.path.join(folder, "layout.tsv")).read().rstrip("\n")
+                  .split("\n")[-1].split("\t")[0] == got["name"])
+            lines_now = open(os.path.join(folder, "sprites.tsv")).read().split("\n")
+            changed = [i for i, (a_, b_) in enumerate(zip(table_before.split("\n"), lines_now)) if a_ != b_]
+            check("tbs: only its own row of the sprite table changes", changed == [new_id + 1], changed)
+            try:
+                sp.new_sprite(sid, "  ")
+                check("tbs: a new sprite needs a name", False)
+            except ValueError:
+                check("tbs: a new sprite needs a name", True)
+        else:
+            check(f"{game}: no free rows, so no new sprites", slots == [])
+
+        # Back as it was, byte for byte, through the same writer.
+        with fsio.transaction(tmp):
+            sp.recolour(sid, {b: a})
+        check(f"{game}: swapping back gives the original colour numbers", list(Image.open(path).getdata()) == original)
+        check(f"{game}: the strip read before any change is untouched in the checkout",
+              open(os.path.join(here, os.path.basename(path)), "rb").read() == before)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+print("all ok" if not failed else f"{failed} FAILED")
+sys.exit(1 if failed else 0)

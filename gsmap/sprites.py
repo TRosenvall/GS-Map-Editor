@@ -1,0 +1,556 @@
+"""Field sprites for the Sprites page: which ones there are, their pictures,
+and replacing or recolouring a sprite's pictures.
+
+A sprite is a row of graphics/sprite/sprites.tsv (its number is its row):
+its picture size, and the sprite whose pictures and whose animations it uses
+(itself, another, or none). A sprite's pictures are one PNG strip,
+graphics/sprite/<name>.png, the pictures one under another at the row's size;
+pictures.tsv can draw a sprite with another's strip. Every strip is an 8-bit
+indexed PNG on the same 224-colour palette, which the build ignores: it keeps
+the colour numbers, and the game supplies the colours. Colour 0 is
+transparent.
+
+So a picture brought in is matched, pixel by pixel, to the nearest of those
+224 colours, and written with the palette the other strips carry. Nothing else
+changes: the sprite's row, its animations and every place using it stay as
+they are, and the stock game stays the same unless a strip is changed.
+"""
+
+import io
+import json
+import os
+import re
+import struct
+import zlib
+
+from PIL import Image
+
+from . import layout
+from .fsio import atomic_write
+from .i18n import tr
+
+COLUMNS = ("sprite", "width", "height", "scale", "draw", "adjust_x", "adjust_y", "box_x", "box_y", "codec",
+           "pictures", "animations", "animation_count")
+MAX_PIXELS = 4096 * 4096  # a picture brought in, before it's decoded
+ALPHA_CUT = 128           # less opaque than this is transparent
+
+
+def _names_path(root):
+    return os.path.join(root, layout.MOD, "names.json")
+
+
+def _table_path(root):
+    return os.path.join(root, layout.SPRITE_TABLE)
+
+
+def _dir(root):
+    return os.path.join(root, layout.SPRITE_PICTURE_DIR)
+
+
+def read_table(root):
+    """[{id, name, width, height, codec, pictures, animations, row}] from
+    sprites.tsv, one per row; cells as written."""
+    with open(_table_path(root), encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    if not lines or tuple(lines[0].split("\t")) != COLUMNS:
+        raise ValueError(tr("The sprite table ({path}) has columns the editor doesn't know.",
+                            path=layout.SPRITE_TABLE))
+    out = []
+    for i, line in enumerate(lines[1:]):
+        cells = (line.split("\t") + [""] * len(COLUMNS))[:len(COLUMNS)]
+        row = dict(zip(COLUMNS, cells))
+
+        def num(key):
+            try:
+                return int(row[key] or 0)
+            except ValueError:
+                return 0
+        out.append({"id": i, "name": row["sprite"], "width": num("width"), "height": num("height"),
+                    "codec": num("codec"), "pictures": row["pictures"].strip(), "animations": row["animations"].strip(),
+                    "row": cells})
+    return out
+
+
+def _drawn_with(root):
+    """{sprite name: sprite whose strip draws it} from pictures.tsv."""
+    path = os.path.join(_dir(root), "pictures.tsv")
+    out = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f.read().splitlines()[1:]:
+                cells = line.split("\t")
+                if len(cells) == 2:
+                    out[cells[0]] = cells[1]
+    return out
+
+
+def strip_name(root, sprite, drawn=None):
+    """The strip a sprite's pictures come from (a sprite name), or None for
+    one with no pictures. A row that names another sprite's pictures uses that
+    one's strip; pictures.tsv can point a strip at another file."""
+    owner = sprite["pictures"]
+    if not owner or owner == "-":
+        return None
+    drawn = _drawn_with(root) if drawn is None else drawn
+    return drawn.get(owner, owner)
+
+
+def strip_path(root, name):
+    return os.path.join(_dir(root), name.lower() + ".png")
+
+
+class Sprites:
+    """The sprite table and its strips, read once."""
+
+    def __init__(self, root):
+        self.root = root
+        self.rows = read_table(root)
+        self.drawn = _drawn_with(root)
+        self._palette = None
+
+    def get(self, sprite_id):
+        if not 0 <= sprite_id < len(self.rows):
+            raise ValueError(tr("There's no sprite {n}.", n=sprite_id))
+        return self.rows[sprite_id]
+
+    def strip(self, sprite):
+        return strip_name(self.root, sprite, self.drawn)
+
+    def users(self, name):
+        """The sprites drawn from strip `name`: changing it changes all of them."""
+        return [s for s in self.rows if self.strip(s) == name]
+
+    def palette(self):
+        """The shared 224 colours, [(r, g, b)], from the strips themselves."""
+        if self._palette is None:
+            for s in self.rows:
+                name = self.strip(s)
+                if name and os.path.exists(strip_path(self.root, name)):
+                    with Image.open(strip_path(self.root, name)) as img:
+                        if img.mode == "P":
+                            raw = img.palette.getdata()[1]
+                            mode = img.palette.mode
+                            step = len(mode)
+                            self._palette = [tuple(raw[i:i + 3]) for i in range(0, len(raw), step)]
+                            break
+            if not self._palette:
+                raise ValueError(tr("Couldn't find the sprites' colours."))
+        return self._palette
+
+    def summary(self):
+        """What the Sprites page lists: every sprite with pictures."""
+        out, labels = [], self.labels()
+        for s in self.rows:
+            name = self.strip(s)
+            if not name or not s["width"] or not s["height"]:
+                continue
+            path = strip_path(self.root, name)
+            if not os.path.exists(path):
+                continue
+            with Image.open(path) as img:
+                frames = img.height // s["height"] if s["height"] else 0
+            out.append({"id": s["id"], "name": s["name"], "strip": name, "width": s["width"], "height": s["height"],
+                        "frames": frames, "shared": len(self.users(name)) > 1, "own": name == s["name"],
+                        "label": labels.get(s["id"])})
+        return out
+
+    def info(self, sprite_id):
+        s = self.get(sprite_id)
+        name = self.strip(s)
+        if not name:
+            raise ValueError(tr("Sprite {n} has no pictures.", n=sprite_id))
+        with Image.open(strip_path(self.root, name)) as img:
+            frames = img.height // s["height"]
+        return {"id": sprite_id, "name": s["name"], "strip": name, "width": s["width"], "height": s["height"],
+                "frames": frames, "users": [u["name"] for u in self.users(name)],
+                "file": os.path.relpath(strip_path(self.root, name), self.root)}
+
+    def sheet_png(self, sprite_id, transparent=True):
+        """The sprite's whole strip as a PNG, colour 0 transparent (or kept,
+        for a picture to edit elsewhere and bring back)."""
+        s = self.get(sprite_id)
+        name = self.strip(s)
+        if not name:
+            return None
+        with Image.open(strip_path(self.root, name)) as img:
+            img.load()
+            out = _shown(img) if transparent else img.copy()
+        buf = io.BytesIO()
+        out.save(buf, "PNG")
+        return buf.getvalue()
+
+    def frame_png(self, sprite_id, frame=0):
+        """One picture of the sprite, colour 0 transparent (the list's thumbnails)."""
+        info = self.info(sprite_id)
+        w, h = info["width"], info["height"]
+        frame = max(0, min(frame, info["frames"] - 1))
+        with Image.open(strip_path(self.root, info["strip"])) as img:
+            img.load()
+            out = _shown(img.crop((0, frame * h, w, frame * h + h)))
+        buf = io.BytesIO()
+        out.save(buf, "PNG")
+        return buf.getvalue()
+
+    def export(self, sprite_id, folder):
+        """The strip, colour 0 transparent, saved in folder as <name>.png to
+        draw on elsewhere and bring back; its path."""
+        info = self.info(sprite_id)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, info["strip"].lower() + ".png")
+        with open(path, "wb") as f:
+            f.write(self.sheet_png(sprite_id))
+        return path
+
+    # ---- new sprites ----------------------------------------------------------------
+
+    def free_slots(self):
+        """Rows the game leaves empty (SPR_004: no size, no pictures, no
+        animations), which a new sprite can take without moving any other.
+        The Lost Age's table has none, and its code counts its rows up to the
+        last sprite it has, so it gets no new ones."""
+        if not os.path.exists(os.path.join(_dir(self.root), "layout.tsv")):
+            return []
+        return [s for s in self.rows if not s["width"] and not s["height"] and not s["pictures"]
+                and not s["animations"] and re.fullmatch(r"SPR_\d+", s["name"])]
+
+    def labels(self):
+        """{sprite id: the name the mod gives it} (mod/names.json's sprites)."""
+        try:
+            with open(_names_path(self.root), encoding="utf-8") as f:
+                return {int(k): v for k, v in (json.load(f).get("sprites") or {}).items()}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return {}
+
+    def new_sprite(self, template_id, label):
+        """A new sprite in the first free row: the template's size, a copy of
+        its pictures and its animations, all its own. Returns its id."""
+        label = (label or "").strip()
+        if not label:
+            raise ValueError(tr("Give the new sprite a name."))
+        slots = self.free_slots()
+        if not slots:
+            raise ValueError(tr("This game has no free sprite slots, so new sprites can't be added. You can still "
+                                "change the pictures, colours and animations of the game's own."))
+        template = self.get(template_id)
+        strip = self.strip(template)
+        if not strip:
+            raise ValueError(tr("Sprite {n} has no pictures.", n=template_id))
+        slot = slots[0]
+        name = slot["name"]
+        # The row: the template's size and drawing, this row's own pictures and animations.
+        cells = [name] + template["row"][1:10] + [name, name if template["animations"] else "", ""]
+        lines = open(_table_path(self.root), encoding="utf-8").read().split("\n")
+        lines[slot["id"] + 1] = "\t".join(cells).rstrip("\t")
+        atomic_write(_table_path(self.root), "\n".join(lines))
+        with open(strip_path(self.root, strip), "rb") as f:
+            atomic_write(strip_path(self.root, name), f.read())
+        if template["animations"]:
+            owner = template["animations"]
+            with open(_animation_path(self.root, owner), encoding="utf-8") as f:
+                atomic_write(_animation_path(self.root, name), f.read())
+            listed = os.path.join(_dir(self.root), owner.lower() + ".pictures.tsv")
+            if os.path.exists(listed) and owner == strip:
+                with open(listed, encoding="utf-8") as f:
+                    atomic_write(os.path.join(_dir(self.root), name.lower() + ".pictures.tsv"), f.read())
+        # The Broken Seal's bank places only the sprites its layout lists: last, in its last section.
+        layout_path = os.path.join(_dir(self.root), "layout.tsv")
+        text = open(layout_path, encoding="utf-8").read()
+        rows = [l for l in text.split("\n") if l.strip()]
+        section = rows[-1].split("\t")[1] if len(rows) > 1 and "\t" in rows[-1] else ""
+        atomic_write(layout_path, text.rstrip("\n") + "\n" + (f"{name}\t{section}" if section else name) + "\n")
+        names = {}
+        if os.path.exists(_names_path(self.root)):
+            try:
+                with open(_names_path(self.root), encoding="utf-8") as f:
+                    names = json.load(f)
+            except (OSError, ValueError):
+                names = {}
+        names.setdefault("sprites", {})[str(slot["id"])] = label
+        os.makedirs(os.path.dirname(_names_path(self.root)), exist_ok=True)
+        atomic_write(_names_path(self.root), json.dumps(names, ensure_ascii=False, indent=1) + "\n")
+        return slot["id"]
+
+    # ---- animations ------------------------------------------------------------------
+
+    def animations(self, sprite_id):
+        """The animations the sprite plays: whose they are, who else plays
+        them, the steps, and which picture each number shows."""
+        s = self.get(sprite_id)
+        owner = s["animations"]
+        info = self.info(sprite_id)
+        if not owner or owner == "-":
+            return {"owner": None, "animations": [], "users": [], "frames": info["frames"]}
+        path = _animation_path(self.root, owner)
+        if not os.path.exists(path):
+            return {"owner": owner, "animations": [], "users": [], "frames": info["frames"], "missing": True}
+        users = [u["name"] for u in self.rows if u["animations"] == owner]
+        listed = _picture_list(self.root, owner)
+        return {"owner": owner, "users": users, "animations": read_animations(path), "frames": info["frames"],
+                "pictures": listed, "count": s["row"][12].strip() if len(s["row"]) > 12 else "",
+                "file": os.path.relpath(path, self.root)}
+
+    def save_animations(self, sprite_id, animations):
+        """Write the animations of the sprite's animation owner. Steps are
+        checked against what the build accepts first."""
+        got = self.animations(sprite_id)
+        if not got["owner"] or got.get("missing"):
+            raise ValueError(tr("This sprite has no animations of its own to change."))
+        listed = got["pictures"]
+        problem = check_animations(animations, len(listed) if listed else got["frames"])
+        if problem:
+            raise ValueError(problem)
+        # Borrowers that use only the first few must still find them all.
+        for u in self.rows:
+            if u["animations"] == got["owner"] and len(u["row"]) > 12 and u["row"][12].strip().isdigit() \
+                    and int(u["row"][12]) > len(animations):
+                raise ValueError(tr("{name} plays the first {n} of these animations, so there must be at least "
+                                    "that many.", name=u["name"], n=u["row"][12]))
+        path = _animation_path(self.root, got["owner"])
+        with open(path, encoding="utf-8") as f:
+            header = tuple(f.readline().rstrip("\n").split("\t"))  # as the file spells it
+        atomic_write(path, _animation_text(animations, header))
+        return {"users": got["users"]}
+
+    # ---- bringing a picture in --------------------------------------------------
+
+    def fit(self, sprite_id, png_bytes):
+        """The picture matched to the sprite's strip: (indexed image, report).
+        It must be the strip's size, or a whole multiple of it (art drawn
+        bigger), and is shrunk to the strip before its colours are matched."""
+        info = self.info(sprite_id)
+        w, h = info["width"], info["height"] * info["frames"]
+        try:
+            img = Image.open(io.BytesIO(png_bytes), formats=["PNG", "GIF", "BMP"])
+            if img.width * img.height > MAX_PIXELS:
+                raise ValueError(tr("That picture is too big."))
+            img.load()  # a damaged file only fails once its pixels are read
+        except (OSError, SyntaxError, Image.DecompressionBombError):
+            raise ValueError(tr("That doesn't look like a PNG, GIF or BMP picture.")) from None
+        scale = img.width // w if img.width % w == 0 else 0
+        if not scale or img.height != h * scale:
+            raise ValueError(tr("The picture must be {w}×{h} pixels, the size of this sprite's {frames} pictures one "
+                                "under another (or the same shape drawn 2, 3 or more times bigger). This one is "
+                                "{iw}×{ih}.", w=w, h=h, frames=info["frames"], iw=img.width, ih=img.height))
+        rgba = img.convert("RGBA")
+        if scale > 1:
+            rgba = _shrink(rgba, (w, h), scale)
+        palette = self.palette()
+        cache = {}
+
+        def nearest(rgb):
+            got = cache.get(rgb)
+            if got is None:
+                got = min(range(1, len(palette)), key=lambda c: (rgb[0] - palette[c][0]) ** 2 * 3
+                          + (rgb[1] - palette[c][1]) ** 2 * 4 + (rgb[2] - palette[c][2]) ** 2 * 2)
+                cache[rgb] = got
+            return got
+        out = Image.new("P", (w, h), 0)
+        out.putpalette([v for c in palette for v in c])
+        px, err, opaque = [], 0, 0
+        for q in rgba.getdata():
+            if q[3] < ALPHA_CUT:
+                px.append(0)
+                continue
+            c = nearest(q[:3])
+            p = palette[c]
+            err += (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2
+            opaque += 1
+            px.append(c)
+        out.putdata(px)
+        report = {"scale": scale, "colours": len(set(px) - {0}), "opaque": opaque,
+                  "closeness": round((err / opaque) ** 0.5, 1) if opaque else 0}
+        return out, report
+
+    def preview(self, sprite_id, png_bytes):
+        """The picture as the game would show it, and the report."""
+        out, report = self.fit(sprite_id, png_bytes)
+        buf = io.BytesIO()
+        _shown(out).save(buf, "PNG")
+        return buf.getvalue(), report
+
+    def replace(self, sprite_id, png_bytes):
+        """Write the picture over the sprite's strip; the report says what
+        else the strip draws."""
+        out, report = self.fit(sprite_id, png_bytes)
+        info = self.info(sprite_id)
+        _write_strip(strip_path(self.root, info["strip"]), out, len(self.palette()))
+        report["users"] = info["users"]
+        return report
+
+    def recolour(self, sprite_id, swaps):
+        """Swap colour numbers in the sprite's strip: swaps is {from: to}, each
+        one of the 224 (0, transparent, can't be swapped in or out)."""
+        info = self.info(sprite_id)
+        n = len(self.palette())
+        table = list(range(256))
+        for a, b in swaps.items():
+            a, b = int(a), int(b)
+            if not (1 <= a < n and 1 <= b < n):
+                raise ValueError(tr("Colours are numbered 1 to {last}.", last=n - 1))
+            table[a] = b
+        path = strip_path(self.root, info["strip"])
+        with Image.open(path) as img:
+            img.load()
+            out = img.point(table)
+            out.putpalette(img.getpalette()[:n * 3])
+        _write_strip(path, out, n)
+        return {"users": info["users"]}
+
+    def colours_used(self, sprite_id):
+        """{colour number: pixels} in the sprite's strip, colour 0 left out."""
+        info = self.info(sprite_id)
+        with Image.open(strip_path(self.root, info["strip"])) as img:
+            counts = img.histogram()
+        return {i: c for i, c in enumerate(counts) if c and i}
+
+
+ANIMATION_COLUMNS = ("animation", "command", "value", "ticks")
+ANIMATION_HEADERS = (ANIMATION_COLUMNS, ("animation", "command", "value", "frames"))  # frames before 3a55647bcc
+# What each command takes (sprite.c in alchemy's ags-graphics): picture shows
+# picture `value` for `ticks`; the others take one number, written where the
+# game's own tables write it.
+COMMANDS = {"picture": ("value", "ticks"), "wait": ("ticks",), "blank": ("ticks",), "kind": ("value",),
+            "play": ("value",), "jump": ("value",), "loop": (), "hold": (), "end": (), "command": ("value", "ticks")}
+# hold and end may carry a number the game ignores; it is kept, being in the game's bytes.
+OPTIONAL = {"hold": "value", "end": "value"}
+MAX_PICTURE = 238  # picture N, N below 239 (the rest are the commands' codes)
+
+
+def _animation_path(root, name):
+    return os.path.join(_dir(root), name.lower() + ".tsv")
+
+
+def _picture_list(root, name):
+    """NAME.pictures.tsv: the picture each number shows ("-" none), or None."""
+    path = os.path.join(_dir(root), name.lower() + ".pictures.tsv")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return [l.strip() for l in f.read().splitlines()[1:] if l.strip()]
+
+
+def read_animations(path):
+    """[[{command, value, ticks}]] of a sprite's animation table, in order."""
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    if not lines or tuple(lines[0].split("\t")) not in ANIMATION_HEADERS:
+        raise ValueError(tr("This sprite's animations ({path}) have columns the editor doesn't know.",
+                            path=os.path.basename(path)))
+    out, current = [], None
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        cells = (line.strip().split("\t") + ["", "", ""])[:4]
+        if cells[0] != current:
+            out.append([])
+            current = cells[0]
+        out[-1].append({"command": cells[1].strip(), "value": cells[2].strip(), "ticks": cells[3].strip()})
+    return out
+
+
+def check_animations(animations, pictures):
+    """The first problem with these animations, in words, or None: what the
+    game's build would refuse, said before it does."""
+    if not animations:
+        return tr("A sprite needs at least one animation.")
+    for a, rows in enumerate(animations):
+        if not rows:
+            return tr("Animation {a} has no steps.", a=a)
+        for i, r in enumerate(rows):
+            where = tr("Animation {a}, step {i}", a=a, i=i + 1)
+            need = COMMANDS.get(r.get("command"))
+            if need is None:
+                return tr("{where}: unknown step {command}.", where=where, command=r.get("command"))
+            for key in ("value", "ticks"):
+                v = str(r.get(key, "")).strip()
+                if OPTIONAL.get(r["command"]) == key and v:
+                    need = need + (key,)
+                if key in need and not v.isdigit():
+                    return tr("{where}: {command} needs a whole number.", where=where, command=r["command"])
+                if key in need and int(v) > 255:
+                    return tr("{where}: numbers go up to 255.", where=where)
+            if r["command"] == "picture" and (int(r["value"]) > MAX_PICTURE or int(r["value"]) >= pictures):
+                return tr("{where}: there's no picture {n}; this sprite has {count}.", where=where, n=r["value"],
+                          count=pictures)
+            if r["command"] == "jump" and not 0 < int(r["value"]) < min(len(rows), 128):
+                return tr("{where}: jump goes to a later step of the same animation, counted from 0.", where=where)
+            if r["command"] == "play" and int(r["value"]) >= len(animations):
+                return tr("{where}: there's no animation {n}.", where=where, n=r["value"])
+    return None
+
+
+def _animation_text(animations, header=ANIMATION_COLUMNS):
+    lines = ["\t".join(header)]
+    for a, rows in enumerate(animations):
+        for r in rows:
+            need = COMMANDS[r["command"]] + ((OPTIONAL[r["command"]],) if str(r.get(OPTIONAL.get(r["command"]), "")).strip() else ())
+            cells = [str(a), r["command"],
+                     str(int(r["value"])) if "value" in need else "",
+                     str(int(r["ticks"])) if "ticks" in need else ""]
+            if r["command"] in ("wait", "blank"):  # their one number sits in the ticks column
+                cells[2:] = ["", str(int(r["ticks"]))]
+            while len(cells) > 2 and not cells[-1]:
+                cells.pop()
+            lines.append("\t".join(cells))
+    return "\n".join(lines) + "\n"
+
+
+def _palette_entries(png, colours):
+    """The PNG with its palette cut to `colours` entries: Pillow writes 256."""
+    out, i = [png[:8]], 8
+    while i < len(png):
+        n, kind = struct.unpack(">I4s", png[i:i + 8])
+        body = png[i + 8:i + 8 + n]
+        if kind == b"PLTE":
+            body = body[:colours * 3]
+        if kind != b"tRNS":
+            out.append(struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body)))
+        i += 12 + n
+    return b"".join(out)
+
+
+def _shrink(rgba, size, scale):
+    """Art drawn `scale` times bigger, down to size: each block of pixels
+    becomes its most common colour, or transparent where most of it is, so
+    pixel art drawn big comes back exactly; a block with no colour in the
+    majority (a painting rather than pixel art) takes their average."""
+    w, h = size
+    src = rgba.load()
+    out = Image.new("RGBA", size)
+    dst = out.load()
+    half = scale * scale / 2
+    for y in range(h):
+        for x in range(w):
+            counts = {}
+            for dy in range(scale):
+                for dx in range(scale):
+                    q = src[x * scale + dx, y * scale + dy]
+                    q = (0, 0, 0, 0) if q[3] < ALPHA_CUT else q[:3] + (255,)
+                    counts[q] = counts.get(q, 0) + 1
+            best, n = max(counts.items(), key=lambda kv: kv[1])
+            if n <= half and best[3]:
+                inked = [(q, c) for q, c in counts.items() if q[3]]
+                total = sum(c for _, c in inked)
+                if total > half:
+                    best = tuple(round(sum(q[k] * c for q, c in inked) / total) for k in range(3)) + (255,)
+            dst[x, y] = best
+    return out
+
+
+def _shown(img):
+    """An indexed strip as RGBA, colour 0 transparent, as the game shows it."""
+    rgba = img.convert("RGB").convert("RGBA")
+    rgba.putalpha(img.point([0] + [255] * 255).convert("L"))
+    return rgba
+
+
+def _write_strip(path, img, colours):
+    """An 8-bit indexed PNG of `colours` palette entries and nothing else, as
+    the strips are: the build reads the colour numbers and keeps them."""
+    img = img.copy()
+    pal = img.getpalette()[:colours * 3]
+    img.putpalette(pal)
+    buf = io.BytesIO()
+    img.save(buf, "PNG", bits=8, optimize=False)
+    # Through the editor's transaction, so Undo puts the strip back.
+    atomic_write(path, _palette_entries(buf.getvalue(), colours))

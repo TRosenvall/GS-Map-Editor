@@ -31,6 +31,7 @@ from gsmap.doors import script_exit_kinds as script_kinds
 from gsmap.messages import Messages
 from gsmap.modgen import DamagedFile, Overrides, generate, validate_rows
 from gsmap.names import Names, read_flag_names
+from gsmap.names import _read_sprites as read_sprites
 from gsmap.project import Project
 from gsmap.scenes import Scenes
 from gsmap.scene_cells import room_changes
@@ -41,6 +42,7 @@ from gsmap.events import AT_SCENE_POINT
 from gsmap.checks import Checker
 from gsmap.encounters import Encounters
 from gsmap import atlas as atlasmod
+from gsmap import sprites as spritesmod
 from gsmap.events import EventEditor, flag_label, search_targets
 from gsmap.connections import Connections
 from gsmap import world as worldmod
@@ -601,6 +603,42 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                                                "detail": f"{type(e).__name__}: {e}"}, 409)
                 if path == "/api/names":
                     return self.send_json(names.client_tables())
+                # The Sprites page (gsmap/sprites.py).
+                if path == "/api/sprites":
+                    sp = spritesmod.Sprites(project.root)
+                    return self.send_json({"sprites": sp.summary(), "palette": sp.palette(),
+                                           "names": {str(k): v.get("name") for k, v in names.sprites.items()},
+                                           "can_add": bool(sp.free_slots())})
+                m = re.fullmatch(r"/api/sprite/(\d+)", path)
+                if m:
+                    sp = spritesmod.Sprites(project.root)
+                    try:
+                        info = sp.info(int(m.group(1)))
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 404)
+                    return self.send_json({**info, "colours": sp.colours_used(info["id"])})
+                m = re.fullmatch(r"/api/sprite/(\d+)/frame/(\d+)\.png", path)
+                if m:
+                    try:
+                        body = spritesmod.Sprites(project.root).frame_png(int(m.group(1)), int(m.group(2)))
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 404)
+                    return self.send_bytes(body, "image/png")
+                m = re.fullmatch(r"/api/sprite/(\d+)/animations", path)
+                if m:
+                    try:
+                        return self.send_json(spritesmod.Sprites(project.root).animations(int(m.group(1))))
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 404)
+                m = re.fullmatch(r"/api/sprite/(\d+)/sheet\.png", path)
+                if m:
+                    try:
+                        body = spritesmod.Sprites(project.root).sheet_png(int(m.group(1)))
+                    except ValueError:
+                        body = None
+                    if body is None:
+                        return self.send_json({"error": "no pictures"}, 404)
+                    return self.send_bytes(body, "image/png")
                 m = re.fullmatch(r"/api/asset/item/(\d+)\.png", path)
                 if m:
                     return self.send_bytes(names.item_icon_png(int(m.group(1))), "image/png")
@@ -943,6 +981,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         entry = fsio.next_redo(history) if redo else fsio.last_saved(history)
                         label = (fsio.redo_last if redo else fsio.undo_last)(history, project.root)
                         forget_loaded()
+                        names.sprites = read_sprites(project.root)  # a new sprite undone, or back
                     return self.send_json({"ok": True, "label": i18n.translate(label) if label else None,
                                            "where": (entry or {}).get("where") if label else None,
                                            "last": shown(fsio.last_saved(history)), "next": shown(fsio.next_redo(history))})
@@ -1127,6 +1166,65 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                             return self.send_json({"error": str(e)}, 409)
                         drop_scene_change(n)
                     return self.send_json({"ok": True, **r})
+                m = re.fullmatch(r"/api/sprite/(\d+)/animations", path)
+                if m:
+                    anims = body.get("animations")
+                    if not isinstance(anims, list) or not all(isinstance(a, list) for a in anims):
+                        return self.send_json({"error": "animations must be a list of lists"}, 400)
+                    try:
+                        with writing(N_("a sprite's animations")):
+                            try:
+                                report = spritesmod.Sprites(project.root).save_animations(int(m.group(1)), anims)
+                            except ValueError:
+                                fsio.abort()
+                                raise
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    return self.send_json({"ok": True, **report})
+                m = re.fullmatch(r"/api/sprite/(\d+)/copy", path)
+                if m:
+                    try:
+                        with writing(N_("a new sprite")):
+                            try:
+                                new_id = spritesmod.Sprites(project.root).new_sprite(int(m.group(1)), body.get("name"))
+                            except ValueError:
+                                fsio.abort()
+                                raise
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    names.sprites = read_sprites(project.root)  # the new one, for Add person
+                    return self.send_json({"ok": True, "id": new_id})
+                m = re.fullmatch(r"/api/sprite/(\d+)/export", path)
+                if m:
+                    try:
+                        saved = spritesmod.Sprites(project.root).export(int(m.group(1)), os.path.join(EXPORTS, "Sprites"))
+                    except (ValueError, OSError) as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    return self.send_json({"path": saved})
+                m = re.fullmatch(r"/api/sprite/(\d+)/(preview|replace|recolour)", path)
+                if m:
+                    sid, action = int(m.group(1)), m.group(2)
+                    sp = spritesmod.Sprites(project.root)
+                    try:
+                        if action == "preview":
+                            png = base64.b64decode((body.get("png") or "").split(",", 1)[-1])
+                            picture, report = sp.preview(sid, png)
+                            return self.send_json({**report, "png": "data:image/png;base64,"
+                                                   + base64.b64encode(picture).decode()})
+                        with writing(N_("a sprite's pictures") if action == "replace" else N_("a sprite's colours")):
+                            try:
+                                if action == "replace":
+                                    png = base64.b64decode((body.get("png") or "").split(",", 1)[-1])
+                                    report = sp.replace(sid, png)
+                                else:
+                                    report = sp.recolour(sid, body.get("swaps") or {})
+                            except ValueError:
+                                fsio.abort()
+                                raise
+                        cache.drop(lambda k: True)  # people drawn with it anywhere
+                        return self.send_json({"ok": True, **report})
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 409)
                 m = re.fullmatch(r"/api/map/(\w+)/import-image", path)
                 if m and m.group(1) in project.maps:
                     n = m.group(1)
