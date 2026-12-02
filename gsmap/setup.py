@@ -46,7 +46,7 @@ if " " in CACHE:  # builds run from here too; macOS's per-user temporary folder 
 ALCHEMY_URL = "https://github.com/PascalPixel/alchemy"
 # The alchemy commit this editor was last tested against (round trip,
 # render-all, build). Newer commits usually work; this one is known to.
-ALCHEMY_PIN = "3a55647bccf2440c86d0526d7df80d6a423fd009"
+ALCHEMY_PIN = "f9673426988194d8804fc3ec0dbe72d0cb64f014"
 # Since alchemy 3a55647bcc its compilers are a repository of their own, which
 # no alchemy commit names: this is the one tested with ALCHEMY_PIN.
 ALCHEMY_GCC_URL = "https://github.com/PascalPixel/alchemy-gcc"
