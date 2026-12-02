@@ -1201,21 +1201,48 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     except (ValueError, OSError) as e:
                         return self.send_json({"error": str(e)}, 409)
                     return self.send_json({"path": saved})
+                m = re.fullmatch(r"/api/sprite/(\d+)/(add|remove)-picture", path)
+                if m:
+                    sid, action = int(m.group(1)), m.group(2)
+                    try:
+                        with writing(N_("a sprite's pictures")):
+                            try:
+                                sp = spritesmod.Sprites(project.root)
+                                n = sp.add_picture(sid, int(body.get("copy", 0))) if action == "add" \
+                                    else sp.remove_last_picture(sid)
+                            except (ValueError, TypeError):
+                                fsio.abort()
+                                raise
+                    except (ValueError, TypeError) as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    cache.drop(lambda k: True)
+                    return self.send_json({"ok": True, "picture": n})
+                m = re.fullmatch(r"/api/sprite/(\d+)/animation/(\d+)/export", path)
+                if m:
+                    try:
+                        saved = spritesmod.Sprites(project.root).export_gif(int(m.group(1)), int(m.group(2)),
+                                                                             os.path.join(EXPORTS, "Sprites"))
+                    except (ValueError, OSError) as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    return self.send_json({"path": saved})
                 m = re.fullmatch(r"/api/sprite/(\d+)/(preview|replace|recolour)", path)
                 if m:
                     sid, action = int(m.group(1)), m.group(2)
                     sp = spritesmod.Sprites(project.root)
                     try:
+                        frame = body.get("frame")
+                        frame = int(frame) if isinstance(frame, int) or (isinstance(frame, str) and frame.isdigit()) \
+                            else None  # one picture, or the whole strip
                         if action == "preview":
                             png = base64.b64decode((body.get("png") or "").split(",", 1)[-1])
-                            picture, report = sp.preview(sid, png)
+                            picture, report = sp.preview(sid, png, frame)
                             return self.send_json({**report, "png": "data:image/png;base64,"
                                                    + base64.b64encode(picture).decode()})
                         with writing(N_("a sprite's pictures") if action == "replace" else N_("a sprite's colours")):
                             try:
                                 if action == "replace":
                                     png = base64.b64decode((body.get("png") or "").split(",", 1)[-1])
-                                    report = sp.replace(sid, png)
+                                    report = sp.replace(sid, png, frame)
                                 else:
                                     report = sp.recolour(sid, body.get("swaps") or {})
                             except ValueError:

@@ -162,6 +162,89 @@ for game in layout.games(source):
             sp.save_animations(owner["id"], got["animations"])
         check(f"{game}: saving the animations as they were gives the file back", open(anim_path).read() == before_anims)
 
+        # ---- one picture, and pictures added at the end
+        info = sp.info(sid)
+        w, fh, frames = info["width"], info["height"], info["frames"]
+        with Image.open(path) as im:
+            im.load()
+            strip_before = im.copy()
+        one = Image.open(io.BytesIO(sp.frame_png(sid, 0)))
+        with fsio.transaction(tmp):
+            sp.replace(sid, png(one.resize((w * 2, fh * 2), Image.NEAREST)), frame=1)
+        now_ = Image.open(path)
+        check(f"{game}: a picture brought in for picture 1 replaces only it",
+              list(now_.crop((0, fh, w, 2 * fh)).getdata()) == list(strip_before.crop((0, 0, w, fh)).getdata())
+              and list(now_.crop((0, 2 * fh, w, frames * fh)).getdata()) ==
+              list(strip_before.crop((0, 2 * fh, w, frames * fh)).getdata())
+              and now_.size == strip_before.size)
+        try:
+            sp.fit(sid, png(one), frame=frames)
+            check(f"{game}: a picture for a number the sprite hasn't is refused", False)
+        except ValueError:
+            check(f"{game}: a picture for a number the sprite hasn't is refused", True)
+        with fsio.transaction(tmp):
+            n = sp.add_picture(sid, 0)
+        check(f"{game}: a copied picture goes after the last", n == frames and sp.info(sid)["frames"] == frames + 1
+              and list(Image.open(path).crop((0, frames * fh, w, (frames + 1) * fh)).getdata()) ==
+              list(strip_before.crop((0, 0, w, fh)).getdata()))
+        with fsio.transaction(tmp):
+            sp.remove_last_picture(sid)
+        check(f"{game}: the added picture can be taken away again", sp.info(sid)["frames"] == frames)
+        taller = Image.open(io.BytesIO(sp.sheet_png(sid)))
+        grown = Image.new("RGBA", (w, fh * (frames + 2)), (0, 0, 0, 0))
+        grown.paste(taller, (0, 0))
+        grown.paste(one, (0, frames * fh))
+        with fsio.transaction(tmp):
+            r = sp.replace(sid, png(grown))
+        check(f"{game}: a strip with two more pictures under it adds them", r["added"] == 2
+              and sp.info(sid)["frames"] == frames + 2, r)
+        used_last = any(rw["command"] == "picture" and rw["value"] == str(frames - 1)
+                        for rows in (sp.animations(sid).get("animations") or []) for rw in rows)
+        with fsio.transaction(tmp):
+            sp.remove_last_picture(sid)
+            sp.remove_last_picture(sid)
+        check(f"{game}: and they can be taken away", sp.info(sid)["frames"] == frames)
+        if used_last and sp.animations(sid)["owner"] in sp.info(sid)["users"]:
+            try:
+                sp.remove_last_picture(sid)
+                check(f"{game}: a picture an animation shows can't be taken away", False)
+            except ValueError:
+                check(f"{game}: a picture an animation shows can't be taken away", True)
+        with fsio.transaction(tmp):
+            sprites._write_strip(path, strip_before, len(sp.palette()))  # the colour numbers exactly
+        check(f"{game}: the strip is back as it was", list(Image.open(path).getdata()) == list(strip_before.getdata()))
+
+        # A sprite whose animations number its pictures through a list.
+        listed = next((s for s in listed if sp.animations(s["id"]).get("pictures")
+                       and sp.animations(s["id"])["owner"] == s["strip"]), None)
+        if listed:
+            lid = listed["id"]
+            lpath = os.path.join(folder, listed["strip"].lower() + ".pictures.tsv")
+            list_before = open(lpath).read()
+            count = len(sp.animations(lid)["pictures"])
+            with fsio.transaction(tmp):
+                n = sp.add_picture(lid, 0)
+            got_list = sp.animations(lid)["pictures"]
+            check(f"{game}: a picture added to a listed sprite is named at the list's end",
+                  n == count and got_list[-1] == str(listed["frames"]), (n, count, got_list[-3:]))
+            with fsio.transaction(tmp):
+                sp.remove_last_picture(lid)
+            check(f"{game}: taking it away puts the list back", open(lpath).read() == list_before)
+
+        # ---- an animation as a GIF
+        gif = Image.open(io.BytesIO(sp.animation_gif(owner["id"], 0)))
+        shown_, repeats = sprites.play(sp.animations(owner["id"])["animations"], 0)
+        check(f"{game}: an animation saves as a GIF of its pictures, three times bigger",
+              gif.format == "GIF" and gif.size == (owner["width"] * 3, owner["height"] * 3)
+              and getattr(gif, "n_frames", 1) == len(shown_), (gif.size, getattr(gif, "n_frames", 1), len(shown_)))
+        total = 0
+        for k in range(getattr(gif, "n_frames", 1)):
+            gif.seek(k)
+            total += gif.info.get("duration", 0)
+        ticks = sum(t for _, t in shown_)
+        check(f"{game}: the GIF runs as long as the game plays it", abs(total - ticks * 1000 / 60) <= 20,
+              (total, ticks))
+
         # ---- a new sprite, where the game has free rows (The Broken Seal)
         slots = sp.free_slots()
         if game == "tbs":

@@ -313,12 +313,16 @@ class Sprites:
 
     # ---- bringing a picture in --------------------------------------------------
 
-    def fit(self, sprite_id, png_bytes):
+    def fit(self, sprite_id, png_bytes, frame=None):
         """The picture matched to the sprite's strip: (indexed image, report).
-        It must be the strip's size, or a whole multiple of it (art drawn
-        bigger), and is shrunk to the strip before its colours are matched."""
+        Without `frame` it is the whole strip: its pictures one under another,
+        as many as the sprite has or more (pictures added at the end); with
+        `frame`, one picture. Either may be drawn a whole number of times
+        bigger, and is shrunk before its colours are matched."""
         info = self.info(sprite_id)
-        w, h = info["width"], info["height"] * info["frames"]
+        w, fh, frames = info["width"], info["height"], info["frames"]
+        if frame is not None and not 0 <= frame < frames:
+            raise ValueError(tr("This sprite has no picture {n}.", n=frame))
         try:
             img = Image.open(io.BytesIO(png_bytes), formats=["PNG", "GIF", "BMP"])
             if img.width * img.height > MAX_PIXELS:
@@ -327,10 +331,22 @@ class Sprites:
         except (OSError, SyntaxError, Image.DecompressionBombError):
             raise ValueError(tr("That doesn't look like a PNG, GIF or BMP picture.")) from None
         scale = img.width // w if img.width % w == 0 else 0
-        if not scale or img.height != h * scale:
-            raise ValueError(tr("The picture must be {w}×{h} pixels, the size of this sprite's {frames} pictures one "
-                                "under another (or the same shape drawn 2, 3 or more times bigger). This one is "
-                                "{iw}×{ih}.", w=w, h=h, frames=info["frames"], iw=img.width, ih=img.height))
+        if frame is not None:
+            count = 1
+            if not scale or img.height != fh * scale:
+                raise ValueError(tr("The picture must be {w}×{h} pixels, the size of one of this sprite's pictures "
+                                    "(or the same shape drawn 2, 3 or more times bigger). This one is {iw}×{ih}.",
+                                    w=w, h=fh, iw=img.width, ih=img.height))
+        else:
+            count = img.height // (fh * scale) if scale and img.height % (fh * scale) == 0 else 0
+            if count < frames:
+                raise ValueError(tr("The picture must be {w}×{h} pixels, the size of this sprite's {frames} pictures "
+                                    "one under another (or the same shape drawn 2, 3 or more times bigger; more "
+                                    "pictures under them are added). This one is {iw}×{ih}.",
+                                    w=w, h=fh * frames, frames=frames, iw=img.width, ih=img.height))
+            if count > MAX_PICTURE + 1:
+                raise ValueError(tr("A sprite can have up to {n} pictures.", n=MAX_PICTURE + 1))
+        h = fh * count
         rgba = img.convert("RGBA")
         if scale > 1:
             rgba = _shrink(rgba, (w, h), scale)
@@ -358,24 +374,162 @@ class Sprites:
             px.append(c)
         out.putdata(px)
         report = {"scale": scale, "colours": len(set(px) - {0}), "opaque": opaque,
-                  "closeness": round((err / opaque) ** 0.5, 1) if opaque else 0}
+                  "closeness": round((err / opaque) ** 0.5, 1) if opaque else 0,
+                  "added": 0 if frame is not None else count - frames}
         return out, report
 
-    def preview(self, sprite_id, png_bytes):
-        """The picture as the game would show it, and the report."""
-        out, report = self.fit(sprite_id, png_bytes)
+    def _placed(self, sprite_id, out, frame):
+        """The whole strip with `out` in it: out itself, or out pasted over picture `frame`."""
+        if frame is None:
+            return out
+        info = self.info(sprite_id)
+        with Image.open(strip_path(self.root, info["strip"])) as img:
+            img.load()
+            strip = img.copy()
+        strip.paste(out, (0, frame * info["height"]))
+        return strip
+
+    def preview(self, sprite_id, png_bytes, frame=None):
+        """The whole strip as the game would show it with the picture in, and the report."""
+        out, report = self.fit(sprite_id, png_bytes, frame)
         buf = io.BytesIO()
-        _shown(out).save(buf, "PNG")
+        _shown(self._placed(sprite_id, out, frame)).save(buf, "PNG")
         return buf.getvalue(), report
 
-    def replace(self, sprite_id, png_bytes):
-        """Write the picture over the sprite's strip; the report says what
-        else the strip draws."""
-        out, report = self.fit(sprite_id, png_bytes)
+    def replace(self, sprite_id, png_bytes, frame=None):
+        """Write the picture over the sprite's strip (or over one of its
+        pictures); the report says what else the strip draws."""
+        out, report = self.fit(sprite_id, png_bytes, frame)
         info = self.info(sprite_id)
-        _write_strip(strip_path(self.root, info["strip"]), out, len(self.palette()))
+        _write_strip(strip_path(self.root, info["strip"]), self._placed(sprite_id, out, frame), len(self.palette()))
+        if report["added"]:
+            self._list_added(info["strip"], info["frames"], info["frames"] + report["added"])
         report["users"] = info["users"]
         return report
+
+    # ---- adding and removing pictures --------------------------------------------------
+
+    def _list_owners(self, strip):
+        """The picture lists (NAME.pictures.tsv) that number the strip's
+        pictures: animations reach a picture through its place in the list."""
+        owners = sorted({u["animations"] for u in self.users(strip) if u["animations"] not in ("", "-")})
+        return [o for o in owners if os.path.exists(os.path.join(_dir(self.root), o.lower() + ".pictures.tsv"))]
+
+    def _list_added(self, strip, old, new):
+        """Pictures old..new-1 added at the strip's end: each list names them
+        after its own entries, so the animations can use them."""
+        for owner in self._list_owners(strip):
+            path = os.path.join(_dir(self.root), owner.lower() + ".pictures.tsv")
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            atomic_write(path, text.rstrip("\n") + "\n" + "".join(f"{n}\n" for n in range(old, new)))
+
+    def add_picture(self, sprite_id, copy_of):
+        """A new picture at the strip's end, a copy of picture `copy_of` to
+        draw over; its number in the animations."""
+        info = self.info(sprite_id)
+        w, fh, frames = info["width"], info["height"], info["frames"]
+        if not 0 <= copy_of < frames:
+            raise ValueError(tr("This sprite has no picture {n}.", n=copy_of))
+        if frames > MAX_PICTURE:
+            raise ValueError(tr("A sprite can have up to {n} pictures.", n=MAX_PICTURE + 1))
+        path = strip_path(self.root, info["strip"])
+        with Image.open(path) as img:
+            img.load()
+            out = Image.new("P", (w, fh * (frames + 1)), 0)
+            out.putpalette(img.getpalette())
+            out.paste(img, (0, 0))
+            out.paste(img.crop((0, copy_of * fh, w, copy_of * fh + fh)), (0, frames * fh))
+        _write_strip(path, out, len(self.palette()))
+        self._list_added(info["strip"], frames, frames + 1)
+        got = self.animations(sprite_id)
+        return len(got["pictures"]) - 1 if got.get("pictures") else frames
+
+    def remove_last_picture(self, sprite_id):
+        """Take the strip's last picture away, when no animation shows it."""
+        info = self.info(sprite_id)
+        w, fh, frames = info["width"], info["height"], info["frames"]
+        last = frames - 1
+        if frames < 2:
+            raise ValueError(tr("A sprite needs at least one picture."))
+        owners = sorted({u["animations"] for u in self.users(info["strip"]) if u["animations"] not in ("", "-")})
+        lists = {}
+        for owner in owners:
+            path = _animation_path(self.root, owner)
+            if not os.path.exists(path):
+                continue
+            listed = _picture_list(self.root, owner)
+            shown = {int(r["value"]) for rows in read_animations(path) for r in rows
+                     if r["command"] == "picture" and r["value"].isdigit()}
+            if listed is not None:
+                # Only the list's own last entry may name it, and no animation may use that entry.
+                at = [i for i, v in enumerate(listed) if v == str(last)]
+                if at and (at != [len(listed) - 1] or at[0] in shown):
+                    raise ValueError(tr("{name}'s animations show picture {n}, so it can't be taken away.",
+                                        name=owner, n=last))
+                if at:
+                    lists[owner] = listed
+            elif last in shown:
+                raise ValueError(tr("{name}'s animations show picture {n}, so it can't be taken away.",
+                                    name=owner, n=last))
+        path = strip_path(self.root, info["strip"])
+        with Image.open(path) as img:
+            img.load()
+            out = img.crop((0, 0, w, fh * last))
+            out.putpalette(img.getpalette())
+        _write_strip(path, out, len(self.palette()))
+        for owner, listed in lists.items():
+            lpath = os.path.join(_dir(self.root), owner.lower() + ".pictures.tsv")
+            with open(lpath, encoding="utf-8") as f:
+                lines = f.read().rstrip("\n").split("\n")
+            atomic_write(lpath, "\n".join(lines[:-1]) + "\n")
+        return last
+
+    # ---- an animation as a GIF --------------------------------------------------------
+
+    def animation_gif(self, sprite_id, number, zoom=3):
+        """Animation `number` as an animated GIF, `zoom` times bigger, at the
+        game's 60 ticks a second: it repeats if the animation loops."""
+        got = self.animations(sprite_id)
+        anims = got["animations"]
+        if not 0 <= number < len(anims):
+            raise ValueError(tr("There's no animation {n}.", n=number))
+        info = self.info(sprite_id)
+        w, fh = info["width"], info["height"]
+        listed = got.get("pictures")
+        shown, repeats = play(anims, number)
+        if not shown:
+            raise ValueError(tr("Animation {a} shows nothing.", a=number))
+        with Image.open(strip_path(self.root, info["strip"])) as img:
+            img.load()
+            pictures = []
+            for n, ticks in shown:
+                if listed is not None:
+                    n = int(listed[n]) if 0 <= n < len(listed) and listed[n] != "-" else -1
+                pic = Image.new("P", (w, fh), 0) if not 0 <= n < info["frames"] else img.crop((0, n * fh, w, n * fh + fh))
+                pic.putpalette(img.getpalette())
+                pictures.append((pic.resize((w * zoom, fh * zoom), Image.NEAREST), ticks))
+        # GIF delays are in hundredths of a second; carry the rounding over so the total stays right.
+        frames, durations, owed = [], [], 0.0
+        for pic, ticks in pictures:
+            owed += ticks * 100 / 60
+            cs = max(2, round(owed))
+            owed -= cs
+            frames.append(pic)
+            durations.append(cs * 10)
+        buf = io.BytesIO()
+        extra = {"loop": 0} if repeats else {}
+        frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=durations,
+                       transparency=0, disposal=2, optimize=False, **extra)
+        return buf.getvalue()
+
+    def export_gif(self, sprite_id, number, folder):
+        info = self.info(sprite_id)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"{info['strip'].lower()}-animation-{number}.gif")
+        with open(path, "wb") as f:
+            f.write(self.animation_gif(sprite_id, number))
+        return path
 
     def recolour(self, sprite_id, swaps):
         """Swap colour numbers in the sprite's strip: swaps is {from: to}, each
@@ -446,6 +600,46 @@ def read_animations(path):
             current = cells[0]
         out[-1].append({"command": cells[1].strip(), "value": cells[2].strip(), "ticks": cells[3].strip()})
     return out
+
+
+def play(animations, number, limit=600):
+    """What animation `number` shows, as the game plays it: ([(picture
+    number, ticks)], repeats). Picture -1 is nothing shown. It follows wait,
+    blank, jump, play and loop; hold and end stop it."""
+    out, anim, step, picture = [], number, 0, -1
+    arrived = {(anim, step)}  # where the animation started or a jump landed
+    for _ in range(limit):
+        rows = animations[anim] if 0 <= anim < len(animations) else []
+        if step >= len(rows):
+            return out, False
+        r = rows[step]
+        v = int(r["value"]) if str(r.get("value", "")).isdigit() else 0
+        t = int(r["ticks"]) if str(r.get("ticks", "")).isdigit() else 0
+        step += 1
+        cmd = r["command"]
+        if cmd in ("loop", "jump", "play"):
+            if cmd == "play":
+                anim = v
+            step = 0 if cmd != "jump" else v
+            if (anim, step) in arrived:  # somewhere it has been: from here on it repeats
+                return out, True
+            arrived.add((anim, step))
+            continue
+        if cmd in ("hold", "end"):
+            if cmd == "end":
+                out.append((-1, 30))
+            return out, False
+        if cmd in ("picture", "wait", "blank"):
+            if cmd == "picture":
+                picture = v
+            elif cmd == "blank":
+                picture = -1
+            if t:
+                if out and out[-1][0] == picture and cmd == "wait":
+                    out[-1] = (picture, out[-1][1] + t)
+                else:
+                    out.append((picture, t))
+    return out, True
 
 
 def check_animations(animations, pictures):

@@ -2,7 +2,8 @@
 // to see its pictures; save them to draw on elsewhere, bring a picture back in
 // (matched to the game's 224 sprite colours), or swap colours.
 const $ = s => document.querySelector(s);
-const P = { list: [], names: {}, palette: [], sel: null, info: null, sheet: null, swaps: {}, pick: null, incoming: null };
+const P = { list: [], names: {}, palette: [], sel: null, info: null, sheet: null, swaps: {}, pick: null, incoming: null,
+            frame: null, importFrame: null };
 const COLS = 8, ZOOM = 2;
 
 function status(h) { $('#status').innerHTML = h; }
@@ -38,8 +39,9 @@ function drawList() {
   }
 }
 
-// The strip laid out COLS pictures to a row, each numbered.
-function sheetCanvas(img, w, h, frames) {
+// The strip laid out COLS pictures to a row, each numbered; `picked` is outlined,
+// and onPick(n) is called when a picture is clicked.
+function sheetCanvas(img, w, h, frames, picked = null, onPick = null) {
   const rows = Math.ceil(frames / COLS), cv = document.createElement('canvas');
   cv.width = Math.min(frames, COLS) * w * ZOOM; cv.height = rows * h * ZOOM;
   cv.className = 'sheet';
@@ -49,6 +51,17 @@ function sheetCanvas(img, w, h, frames) {
     const x = (f % COLS) * w * ZOOM, y = Math.floor(f / COLS) * h * ZOOM;
     ctx.drawImage(img, 0, f * h, w, h, x, y, w * ZOOM, h * ZOOM);
     ctx.fillStyle = '#fff6'; ctx.font = '10px system-ui'; ctx.fillText(f, x + 2, y + 10);
+    if (f === picked) { ctx.strokeStyle = '#e0b84a'; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, w * ZOOM - 2, h * ZOOM - 2); }
+  }
+  if (onPick) {
+    cv.style.cursor = 'pointer';
+    cv.title = T('Click a picture to bring in a new one for it or copy it.');
+    cv.onclick = e => {
+      const r = cv.getBoundingClientRect(), sx = cv.width / r.width, sy = cv.height / r.height;
+      const col = Math.floor((e.clientX - r.left) * sx / (w * ZOOM)), row = Math.floor((e.clientY - r.top) * sy / (h * ZOOM));
+      const n = row * COLS + col;
+      if (col < COLS && n < frames) onPick(n);
+    };
   }
   return cv;
 }
@@ -73,7 +86,8 @@ function recoloured(img) {
 }
 
 async function select(id) {
-  P.sel = id; P.swaps = {}; P.pick = null; P.incoming = null;
+  if (id !== P.sel) P.frame = null;
+  P.sel = id; P.swaps = {}; P.pick = null; P.incoming = null; P.importFrame = null;
   drawList();
   const info = await api(`/api/sprite/${id}`);
   if (info.error) return status(`<span class="err">${esc(info.error)}</span>`);
@@ -99,13 +113,42 @@ function drawDetail() {
     </div>
     <div id="work"></div>
     <div id="anim"></div>
+    <div class="row" id="frameRow"></div>
     <div id="sheetBox"></div>`;
-  $('#sheetBox').appendChild(sheetCanvas(P.sheet, i.width, i.height, i.frames));
+  redrawSheet();
   $('#exportBtn').onclick = exportSheet;
-  $('#importBtn').onclick = () => { $('#file').value = ''; $('#file').click(); };
+  $('#importBtn').onclick = () => bringIn(null);
   $('#recolourBtn').onclick = drawRecolour;
   if ($('#copyBtn')) $('#copyBtn').onclick = drawCopy;
   loadAnimations();
+}
+
+function bringIn(frame) { P.importFrame = frame; $('#file').value = ''; $('#file').click(); }
+
+// What can be done with the picked picture, and with the strip's last one.
+function drawFrameRow() {
+  const i = P.info, row = $('#frameRow');
+  if (!row) return;
+  const f = P.frame;
+  row.innerHTML = (f == null
+    ? `<span class="muted">${esc(T('Click a picture to bring in a new one for it or copy it.'))}</span>`
+    : `<b>${esc(T('Picture {n}', { n: f }))}</b>
+       <button id="frameIn" title="${esc(T('Bring in a picture for this one only, {w}×{h} pixels (or drawn bigger)', { w: i.width, h: i.height }))}">${esc(T('Bring in this picture…'))}</button>
+       <button id="frameCopy" title="${esc(T('Add a copy of this picture after the last, to draw over and use in the animations'))}">${esc(T('Copy it to the end'))}</button>`)
+    + `<button id="frameDrop" style="margin-left:auto" title="${esc(T('Take the last picture away, when no animation shows it'))}"${i.frames < 2 ? ' disabled' : ''}>${esc(T('Remove the last picture'))}</button>`;
+  if ($('#frameIn')) $('#frameIn').onclick = () => bringIn(f);
+  if ($('#frameCopy')) $('#frameCopy').onclick = async () => {
+    const r = await api(`/api/sprite/${P.sel}/add-picture`, { copy: f });
+    if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+    P.frame = P.info.frames;
+    await changed(T('Picture {n} added: animations show it as picture {p}. Undo in the place editor takes it back.', { n: P.info.frames, p: r.picture }));
+  };
+  $('#frameDrop').onclick = async () => {
+    const r = await api(`/api/sprite/${P.sel}/remove-picture`, {});
+    if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+    if (P.frame != null && P.frame >= P.info.frames - 1) P.frame = null;
+    await changed(T('Picture {n} taken away. Undo in the place editor puts it back.', { n: r.picture }));
+  };
 }
 
 async function exportSheet() {
@@ -122,33 +165,51 @@ $('#file').onchange = async () => {
   if (!f || P.sel == null) return;
   document.body.classList.add('busy');
   const png = await readFile(f);
-  const r = await api(`/api/sprite/${P.sel}/preview`, { png });
+  const r = await api(`/api/sprite/${P.sel}/preview`, { png, frame: P.importFrame });
   document.body.classList.remove('busy');
   const work = $('#work');
   if (r.error) { work.innerHTML = `<div class="panel err">${esc(r.error)}</div>`; return; }
   P.incoming = png;
   const i = P.info, after = await loadImage(r.png);
-  const far = r.closeness > 24;
+  const far = r.closeness > 24, shownFrames = i.frames + (r.added || 0);
+  // The pictures that change: the one brought in, or the strip's first rows and any added.
+  const one = P.importFrame;
   work.innerHTML = `<div class="panel">
-    <div><b>${esc(T('As the game will show it'))}</b> · <span class="muted">${esc(r.scale > 1
+    <div><b>${esc(one == null ? T('As the game will show it') : T('Picture {n}, as the game will show it', { n: one }))}</b> · <span class="muted">${esc(r.scale > 1
       ? T('Shrunk from {s} times bigger; {n} of the game\'s colours.', { s: r.scale, n: r.colours })
       : T('{n} of the game\'s colours.', { n: r.colours }))}</span></div>
+    ${r.added ? `<div class="warn">${esc(T('{n} new pictures are added after the last; use them in the animations by number.', { n: r.added }))}</div>` : ''}
     ${far ? `<div class="warn">${esc(T('Some colours are far from any the game\'s sprites have, so they look different here. Drawing with the colours from Save the pictures… keeps them exact.'))}</div>` : ''}
     <div class="compare"><figure><figcaption>${esc(T('Now'))}</figcaption><div id="cmpNow"></div></figure>
       <figure><figcaption>${esc(T('After'))}</figcaption><div id="cmpAfter"></div></figure></div>
     <div class="row"><button class="primary" id="useBtn">${esc(T('Use this picture'))}</button><button id="cancelBtn">${esc(T('Cancel'))}</button></div></div>`;
-  $('#cmpNow').appendChild(sheetCanvas(P.sheet, i.width, i.height, Math.min(i.frames, COLS * 2)));
-  $('#cmpAfter').appendChild(sheetCanvas(after, i.width, i.height, Math.min(i.frames, COLS * 2)));
+  if (one != null) {
+    $('#cmpNow').appendChild(frameCanvas(P.sheet, i.width, i.height, one));
+    $('#cmpAfter').appendChild(frameCanvas(after, i.width, i.height, one));
+  } else {
+    $('#cmpNow').appendChild(sheetCanvas(P.sheet, i.width, i.height, Math.min(i.frames, COLS * 2)));
+    $('#cmpAfter').appendChild(sheetCanvas(after, i.width, i.height, r.added ? shownFrames : Math.min(shownFrames, COLS * 2)));
+  }
   $('#cancelBtn').onclick = () => { work.innerHTML = ''; P.incoming = null; };
   $('#useBtn').onclick = useIncoming;
 };
 
 async function useIncoming() {
   document.body.classList.add('busy');
-  const r = await api(`/api/sprite/${P.sel}/replace`, { png: P.incoming });
+  const r = await api(`/api/sprite/${P.sel}/replace`, { png: P.incoming, frame: P.importFrame });
   document.body.classList.remove('busy');
   if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
   await changed(T('New pictures saved. Undo in the place editor takes them back.'));
+}
+
+// One picture of a strip, three times its size.
+function frameCanvas(img, w, h, n) {
+  const cv = document.createElement('canvas');
+  cv.width = w * 3; cv.height = h * 3; cv.className = 'sheet';
+  const ctx = cv.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, 0, n * h, w, h, 0, 0, cv.width, cv.height);
+  return cv;
 }
 
 async function changed(message) {
@@ -214,7 +275,9 @@ function paintSwatches() {
 function redrawSheet() {
   const i = P.info, box = $('#sheetBox');
   box.innerHTML = '';
-  box.appendChild(sheetCanvas(recoloured(P.sheet), i.width, i.height, i.frames));
+  box.appendChild(sheetCanvas(recoloured(P.sheet), i.width, i.height, i.frames, P.frame,
+                              n => { P.frame = n; redrawSheet(); }));
+  drawFrameRow();
 }
 
 async function saveColours() {
@@ -295,6 +358,7 @@ function drawAnimations() {
           <button id="addStep">${esc(T('Add a step'))}</button>
           <button id="addAnim">${esc(T('Add an animation'))}</button>
           <button id="delAnim">${esc(T('Remove this animation'))}</button>
+          <button id="gifAnim" title="${esc(T('Save this animation, as last saved, as a moving picture (GIF) to share'))}">${esc(T('Save as GIF…'))}</button>
         </div>
       </div>
     </div>
@@ -306,6 +370,12 @@ function drawAnimations() {
   $('#addAnim').onclick = () => { A.edit.push([{ command: 'picture', value: '0', ticks: '8' }, { command: 'hold', value: '', ticks: '' }]); A.cur = A.edit.length - 1; touched(); };
   $('#delAnim').onclick = () => { if (A.edit.length > 1 && A.cur === A.edit.length - 1) { A.edit.pop(); A.cur--; touched(); } };
   $('#saveAnims').onclick = saveAnimations;
+  $('#gifAnim').onclick = async () => {
+    const r = await api(`/api/sprite/${P.sel}/animation/${A.cur}/export`, {});
+    if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+    status(`${esc(T('Saved to {path}.', { path: r.path }))} <button id="revealBtn">${esc(localWords(T('Show in Finder')))}</button>`);
+    $('#revealBtn').onclick = () => api('/api/reveal', { path: r.path });
+  };
   $('#revertAnims').onclick = () => { A.edit = JSON.parse(JSON.stringify(A.data.animations)); A.dirty = false; drawSteps(); };
   drawSteps();
 }
@@ -361,6 +431,7 @@ function drawSteps() {
 function buttons() {
   $('#saveAnims').disabled = !A.dirty;
   $('#revertAnims').disabled = !A.dirty;
+  $('#gifAnim').disabled = A.dirty || A.cur >= (A.data.animations || []).length;
 }
 
 // The picture a number shows: through the sprite's picture list where it has one.
