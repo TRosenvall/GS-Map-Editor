@@ -43,6 +43,7 @@ from gsmap.checks import Checker
 from gsmap.encounters import Encounters
 from gsmap import atlas as atlasmod
 from gsmap import sprites as spritesmod
+from gsmap import images as imagesmod
 from gsmap.events import EventEditor, flag_label, search_targets
 from gsmap.connections import Connections
 from gsmap import world as worldmod
@@ -639,6 +640,18 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     if body is None:
                         return self.send_json({"error": "no pictures"}, 404)
                     return self.send_bytes(body, "image/png")
+                # The Images page (gsmap/images.py): the game's other pictures.
+                if path == "/api/images":
+                    return self.send_json({"images": imagesmod.Images(project.root).list()})
+                if path in ("/api/image", "/api/image.png"):
+                    rel = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
+                    im = imagesmod.Images(project.root)
+                    try:
+                        if path == "/api/image.png":
+                            return self.send_bytes(im.png(rel), "image/png")
+                        return self.send_json(im.info(rel))
+                    except (ValueError, OSError) as e:
+                        return self.send_json({"error": str(e)}, 404)
                 m = re.fullmatch(r"/api/asset/item/(\d+)\.png", path)
                 if m:
                     return self.send_bytes(names.item_icon_png(int(m.group(1))), "image/png")
@@ -1201,6 +1214,28 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     except (ValueError, OSError) as e:
                         return self.send_json({"error": str(e)}, 409)
                     return self.send_json({"path": saved})
+                m = re.fullmatch(r"/api/image/(preview|replace|export)", path)
+                if m:
+                    action, rel = m.group(1), body.get("path") or ""
+                    im = imagesmod.Images(project.root)
+                    try:
+                        if action == "export":
+                            return self.send_json({"path": im.export(rel, os.path.join(EXPORTS, "Images"))})
+                        png = base64.b64decode((body.get("png") or "").split(",", 1)[-1])
+                        if action == "preview":
+                            picture, report = im.preview(rel, png)
+                            return self.send_json({**report, "png": "data:image/png;base64,"
+                                                   + base64.b64encode(picture).decode()})
+                        with writing(N_("a picture")):
+                            try:
+                                report = im.replace(rel, png)
+                            except ValueError:
+                                fsio.abort()
+                                raise
+                        cache.drop(lambda k: True)
+                        return self.send_json({"ok": True, **report})
+                    except (ValueError, OSError) as e:
+                        return self.send_json({"error": str(e)}, 409)
                 m = re.fullmatch(r"/api/sprite/(\d+)/(add|remove)-picture", path)
                 if m:
                     sid, action = int(m.group(1)), m.group(2)
