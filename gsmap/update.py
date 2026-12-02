@@ -519,14 +519,15 @@ class Update:
 
     def _rebuild(self):
         root = self.root
-        from .modgen import Overrides, ensure_hook, generate
+        from .modgen import Overrides, ensure_hook, generate, hook_without_files
         from .scenes import Scenes
         open_game = layout.GAME
         try:
             for game in layout.games(root):  # each game's mod: both are built below
                 layout.select(game)
                 mod = os.path.join(root, layout.MOD)
-                if os.path.exists(os.path.join(mod, "overrides.json")) or os.path.exists(os.path.join(mod, "mod.c")):
+                if os.path.exists(os.path.join(mod, "overrides.json")) or os.path.exists(os.path.join(mod, "mod.c")) \
+                        or hook_without_files(root):
                     self.say(tr("Putting the editor's hook back and writing mod.c…"))
                     ensure_hook(root)
                     # The scene overlays' tables keep their places and contents across
@@ -576,7 +577,23 @@ class Update:
         # installs its own elsewhere (tools/alchemy-gcc), leaving them be.
         if self.bootstrapped and (not compilers_built(root) or compilers_stale(root)):
             self._rebuild_compilers()
+        self._repair_hooks()
         self._run_cmd(["make", f"-j{layout.build_jobs()}", *layout.editions(root)])
+
+    def _repair_hooks(self):
+        """A game whose hook is in its source but whose mod folder lost the
+        files it reads gets them again (as it was, it wouldn't build either)."""
+        from .modgen import Overrides, generate, hook_without_files
+        from .scenes import Scenes
+        root, open_game = self.root, layout.GAME
+        try:
+            for game in layout.games(root):
+                layout.select(game)
+                if hook_without_files(root):
+                    self.say(tr("Putting the editor's hook back and writing mod.c…"))
+                    generate(root, Scenes(root), Overrides(root))
+        finally:
+            layout.select(open_game)
 
     def _regenerate(self):
         """Write each game's mod.c again from the build just made; True when one changed."""

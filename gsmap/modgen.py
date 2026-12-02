@@ -138,6 +138,22 @@ void Mod_SceneLoaded(int scene, struct ENTRY_STRUCT *entries);
 HOOK_INCLUDE = '#include "../mod/mod_hook.h"\n'
 
 
+def hook_without_files(root):
+    """True when the game's source has the editor's hook but its mod folder
+    lacks the files the hook reads (the folder deleted by hand, say): the
+    build then fails until generate() writes them again, the mod off unless
+    it has edits."""
+    rel = layout.hook_file(root)
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, TypeError):
+        return False
+    mod_dir = os.path.join(root, layout.MOD)
+    return HOOK_INCLUDE in text and not all(os.path.exists(os.path.join(mod_dir, n))
+                                            for n in ("mod_hook.h", "mod_config.h"))
+
+
 def ensure_hook(root):
     """Put the mod's hook into the checkout if it isn't there: without it, the
     scene edits in mod.c are never linked or called. Does nothing when it is."""

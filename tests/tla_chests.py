@@ -18,7 +18,7 @@ from gsmap import layout  # noqa: E402
 layout.select("tla")
 from gsmap import treasure  # noqa: E402
 from gsmap.chests import ChestEditor  # noqa: E402
-from gsmap.modgen import Overrides, generate  # noqa: E402
+from gsmap.modgen import Overrides, generate, hook_without_files  # noqa: E402
 from gsmap.names import Names  # noqa: E402
 from gsmap.project import Project  # noqa: E402
 
@@ -274,6 +274,12 @@ try:
     generate(tmp, NoScenes(), ov)
     check("generating again adds nothing twice", all(read(os.path.join(tmp, f)) == t for f, t in before.items()))
     check("with nothing to build, the mod is off", "/* #define GSMOD 1 */" in read(os.path.join(tmp, layout.MOD, "mod_config.h")))
+    check("with its files in place, the hook needs nothing", not hook_without_files(tmp))
+    shutil.rmtree(os.path.join(tmp, layout.MOD))
+    check("a hook whose mod folder is gone is noticed", hook_without_files(tmp))
+    generate(tmp, NoScenes(), Overrides(tmp))
+    check("and generating writes the folder again, the mod off", not hook_without_files(tmp)
+          and "/* #define GSMOD 1 */" in read(os.path.join(tmp, layout.MOD, "mod_config.h")))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
     layout.select("tbs")
