@@ -352,6 +352,7 @@ def block_tiles(project, info, block, layer):
     palette = project.palette_rows(info)[:ROWS]
     labels = info.resources["blocks"] if info.resources else [None] * 3
     sheets, entries, tiles = {}, [], {}
+    animated = project.animated_tiles(info)  # drawn by the tile animations from sheet D, not from these sheets
     for e in mt.rows[block]:
         b, t = _block_tile(info, e, base)
         row = e >> 12
@@ -360,10 +361,10 @@ def block_tiles(project, info, block, layer):
         if not locked and b not in sheets:
             sheets[b] = Image.open(path)
             sheets[b].load()
-        locked = locked or (t // 32 + 1) * 8 > sheets[b].height
+        locked = locked or (t // 32 + 1) * 8 > sheets[b].height or (b * 512 + t) in animated
         key = f"{b}:{t}"
         entries.append({"tile": key, "hflip": bool(e & 0x400), "vflip": bool(e & 0x800), "row": row,
-                        "locked": locked})
+                        "locked": locked, "animated": (b * 512 + t) in animated})
         if not locked and key not in tiles:
             tiles[key] = [v & 15 for v in _tile(sheets[b], t).getdata()]
     retired = retired_blocks(project, info)

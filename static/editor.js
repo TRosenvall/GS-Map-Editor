@@ -2666,6 +2666,7 @@ async function drawBlock() {
   const n = S.map.number, block = S.block, li = layer().index;
   const r = await api(`/api/map/${n}/block/${block}/tiles?layer=${li}`);
   if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+  if (r.entries.some(e => e.animated)) return status(`<span class="warn">${T('This block is animated: the game draws its tiles from the place’s animation pictures, which the editor can’t draw on yet.')}</span>`);
   if (r.entries.some(e => e.locked)) return status(`<span class="warn">${T('This block uses tiles the editor can’t draw on (the game’s window tiles or menu colours).')}</span>`);
   const keys = [...new Set(r.entries.map(e => e.tile))], storage = [], where = [], rows = [];
   for (const k of keys) storage.push(...r.tiles[k]);

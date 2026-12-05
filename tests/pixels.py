@@ -183,6 +183,27 @@ for game in layout.games(source):
                   not any(now["users"].values()) and report["copied"] > 0, now["users"])
             rows = tp2.load_metatiles(tp2.maps[m.number]).rows
             check(f"{game}: and every other block is as it was", {r: list(v) for r, v in enumerate(rows) if r != busy} == others)
+        # ---- tiles the place's animations draw over
+        found = False
+        for mm in tp.maps.values():
+            anim = tp.animated_tiles(mm) if mm.resources else {}
+            if not anim:
+                continue
+            rows_ = tp.load_metatiles(mm).rows
+            for li in range(len(mm.layers)):
+                b = next((b for b, r in enumerate(rows_)
+                          if any(mm.char_base[li] * 512 + (e & 0x3FF) in anim for e in r)), None)
+                if b is not None:
+                    d = tileset.block_tiles(tp, mm, b, li)
+                    check(f"{game}: an animated block of {mm.number} is shown as animated and can't be drawn on",
+                          any(e["animated"] and e["locked"] for e in d["entries"]))
+                    check(f"{game}: its animated tiles come from the place's animation sheet",
+                          any(path == tp.label_path(mm.resources["sheet_d"]) for path, _ in anim.values()))
+                    found = True
+                    break
+            if found:
+                break
+        check(f"{game}: some place has animated tiles", found)
         refused(f"{game}: a place sharing its art can't give a block tiles of its own",
                 lambda: tileset.separate_block(tp, tp.maps[shared.number], 1, 0))
     finally:

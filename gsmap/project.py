@@ -701,11 +701,66 @@ class Project:
                     self._sheet_cache.popitem(last=False)
         return img
 
+    def animated_tiles(self, info):
+        """{absolute tile: (sheet path, tile)} for the tiles the place's tile
+        animations draw over as it loads, as their first frame leaves them.
+
+        field/field_tile_animation.c: each running animation's commands run in
+        the first frame up to the first that waits, that one included. A
+        picture command copies `count` tiles to char block 1's tile
+        `destination` (absolute 512 + destination) from sheet D (a source from
+        1536 on: sheet D's tile source - 1536) or from char block 1 itself.
+        An animation tileset_anims.paused.tsv names waits for an event and
+        draws nothing yet. (Wide tiles are the world map's, not a place's.)"""
+        path = info.sources.get("ANIMATION")
+        if not path or not path.endswith(".tsv") or not os.path.exists(path) or not info.resources:
+            return {}
+        return self._parsed(path, lambda p: self._first_frame(info, p), key=("first frame", info.number))
+
+    def _first_frame(self, info, path):
+        header, rows = read_rows(path)
+        if header[:5] != ["animation", "command", "value", "count", "destination"]:
+            return {}
+        paused_path = path[:-len(".tsv")] + ".paused.tsv"
+        paused = {r[0] for r in read_rows(paused_path)[1] if r} if os.path.exists(paused_path) else set()
+        scripts = {}
+        for r in rows:
+            scripts.setdefault(r[0], []).append(r)
+        sheet_d = self.label_path(info.resources["sheet_d"])
+        own = [self.label_path(b) for b in info.resources["blocks"]]
+        out = {}
+
+        def now(a):  # what char block tile a holds at this point
+            b = a // 512
+            return out.get(a) or ((own[b - 1], a % 512) if 1 <= b <= 3 else None)
+        for name in sorted(scripts, key=lambda s: int(s) if s.isdigit() else 99):
+            if name in paused:
+                continue
+            script, i, steps = scripts[name], 0, 0
+            while 0 <= i < len(script) and steps < 256:
+                steps += 1
+                r = script[i]
+                if r[1] == "jump" and r[2].isdigit():
+                    i = int(r[2])
+                    continue
+                if r[1] != "picture" or not all(v.isdigit() for v in r[2:6]):
+                    break  # stop
+                src, n, dest, wait = (int(v) for v in r[2:6])
+                got = [(sheet_d, src - 1536 + k) if src >= 1536 else now(512 + src + k) for k in range(n)]
+                for k, g in enumerate(got):
+                    if g and g[0]:
+                        out[512 + dest + k] = g
+                if wait:
+                    break
+                i += 1
+        return out
+
     def metatile_atlas(self, info, char_base):
         """All metatiles as 16x16 RGBA tiles, 32 per row, for one char base."""
         mt = self.load_metatiles(info)
         palette = self.palette_rows(info)
         blocks = info.resources["blocks"] if info.resources else [None] * 3
+        animated = self.animated_tiles(info)
         count = len(mt.rows)
         atlas = Image.new("RGBA", (32 * 16, ((count + 31) // 32) * 16), (0, 0, 0, 0))
         tiles = {}  # most blocks reuse the same few tile entries
@@ -724,11 +779,10 @@ class Project:
                     continue  # block 0 is window tiles; 4+ is not BG VRAM
                 if block not in paths:
                     paths[block] = self.label_path(blocks[block - 1])
-                path = paths[block]
+                path, t = animated.get(a) or (paths[block], a % 512)
                 if path is None or (e >> 12) >= len(palette):
                     continue  # palette rows 14/15 belong to the UI
                 sheet = self._sheet_rgba(path, e >> 12, palette)
-                t = a % 512
                 tile = sheet.crop(((t % 32) * 8, (t // 32) * 8, (t % 32) * 8 + 8, (t // 32) * 8 + 8))
                 if e & 0x400:
                     tile = tile.transpose(Image.FLIP_LEFT_RIGHT)
@@ -786,6 +840,10 @@ class Project:
         if info.resources:
             paths.add(self.label_path(info.resources["palette"]))
             paths.update(self.label_path(b) for b in info.resources["blocks"])
+            paths.add(self.label_path(info.resources["sheet_d"]))
+            anim = info.sources.get("ANIMATION")
+            if anim and os.path.exists(anim[:-len(".tsv")] + ".paused.tsv"):
+                paths.add(anim[:-len(".tsv")] + ".paused.tsv")
         return sorted(p for p in paths if p)
 
     def marker_path(self, info):

@@ -910,6 +910,7 @@
  "These animations are also played by: {names}. Changing them changes those too.": "このアニメーションは {names} にも使われています。変えるとそちらも変わります。",
  "These pictures also draw: {names}. Changing them changes those too.": "この絵は {names} にも使われています。変えるとそちらも変わります。",
  "Thinks": "考える",
+ "This block is animated: the game draws its tiles from the place’s animation pictures, which the editor can’t draw on yet.": "このブロックはアニメーションします。ゲームはこの場所のアニメーション画像からタイルを描くため、エディターではまだ描けません。",
  "This block uses tiles the editor can’t draw on (the game’s window tiles or menu colours).": "このブロックはエディターで描けないタイル（ゲームのウィンドウ用タイルやメニューの色）を使っています。",
  "This box may not fit": "このウィンドウに収まらないかもしれません",
  "This build can't start at a chosen place yet; build it again.": "このビルドはまだ選んだ場所から始められません。ビルドし直してください。",

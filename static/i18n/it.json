@@ -910,6 +910,7 @@
  "These animations are also played by: {names}. Changing them changes those too.": "Queste animazioni sono usate anche da: {names}. Cambiarle cambia anche quelli.",
  "These pictures also draw: {names}. Changing them changes those too.": "Queste immagini disegnano anche: {names}. Cambiarle cambia anche quelli.",
  "Thinks": "Pensa",
+ "This block is animated: the game draws its tiles from the place’s animation pictures, which the editor can’t draw on yet.": "Questo blocco è animato: il gioco disegna i suoi riquadri dalle immagini di animazione del luogo, su cui l’editor non può ancora disegnare.",
  "This block uses tiles the editor can’t draw on (the game’s window tiles or menu colours).": "Questo blocco usa tasselli su cui l'editor non può disegnare (i tasselli delle finestre o i colori dei menu del gioco).",
  "This box may not fit": "Questo riquadro potrebbe non starci",
  "This build can't start at a chosen place yet; build it again.": "Questa compilazione non può ancora partire da un luogo scelto; compilala di nuovo.",
