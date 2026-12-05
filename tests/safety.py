@@ -85,8 +85,10 @@ def snapshot(root):
     out = {}
     for base, _, files in os.walk(os.path.join(root, "games/tbs/src/map")):
         for f in files:
+            # Bytes: a build of every edition leaves packed grid_*.lz files here.
             if f in ("map.txt", "map.inc", "map.s", "spots.tsv") or f.startswith("grid_"):
-                out[os.path.join(base, f)] = read(os.path.join(base, f))
+                with open(os.path.join(base, f), "rb") as fh:
+                    out[os.path.join(base, f)] = fh.read()
     for rel in ("games/tbs/text/en.po", "games/tbs/src/mod/overrides.json", "games/tbs/src/mod/mod.c"):
         out[rel] = read(os.path.join(root, rel))
     return out

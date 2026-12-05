@@ -74,10 +74,21 @@ def _known(root, sha):
 
 
 def _older(root, head, pin):
-    """True when head is an ancestor of pin, False when not, None when pin
-    isn't here yet (merge-base answers 128)."""
+    """True when head is older than pin, False when not, None when pin isn't
+    here yet (merge-base answers 128).
+
+    Older is an ancestor of pin. But alchemy's history was written anew on
+    2026-12-02 (setup.ALCHEMY_PIN): a copy on the old history shares no
+    commit with the pin, and is older when its commit was made before the
+    pin's. A copy whose history does meet the pin's, but isn't behind it, is
+    newer or someone's own work, and isn't moved."""
     code = _git(root, "merge-base", "--is-ancestor", head, pin, check=False).returncode
-    return {0: True, 1: False}.get(code)
+    if code != 1:
+        return {0: True}.get(code)
+    if _git(root, "merge-base", head, pin, check=False).returncode == 0:
+        return False
+    times = _out(root, "log", "--no-walk=unsorted", "--format=%ct", head, pin, check=False).split()
+    return len(times) == 2 and int(times[0]) < int(times[1])
 
 
 def _busy(git_dir):

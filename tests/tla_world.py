@@ -58,7 +58,8 @@ def fixture(tmp):
         elif name != "src":
             os.symlink(os.path.join(real, name), os.path.join(mine, name))
     for name in os.listdir(os.path.join(real, "src")):
-        if name in ("mod", "system"):
+        # The hook's file: system/main_routine.c, game/ since alchemy 3a55647bcc.
+        if name in ("mod", "system", "game"):
             shutil.copytree(os.path.join(real, "src", name), os.path.join(mine, "src", name), symlinks=True)
         elif name not in ("map", "field"):
             os.symlink(os.path.join(real, "src", name), os.path.join(mine, "src", name))

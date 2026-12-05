@@ -499,6 +499,24 @@ if on_branch:
     check("a checkout on a branch of its own is never offered an update", updatemod.offer(source) is None)
 with tempfile.TemporaryDirectory() as plain:
     check("nor is a folder that isn't a git copy", updatemod.offer(plain) is None)
+# Alchemy's history was written anew on 2026-12-02: a copy on the old history
+# shares no commit with the pin, and is older by when its commit was made.
+with tempfile.TemporaryDirectory() as hist:
+    def commit(when, *args):
+        env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+        subprocess.run(["git", "-C", hist, *args], env=env, capture_output=True, check=True)
+        return subprocess.run(["git", "-C", hist, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "init", "-q", hist], check=True)
+    subprocess.run(["git", "-C", hist, "config", "user.email", "t@t"], check=True)
+    subprocess.run(["git", "-C", hist, "config", "user.name", "t"], check=True)
+    old = commit("2026-12-01T00:00:00Z", "commit", "-q", "--allow-empty", "-m", "old history")
+    commit("2026-12-02T00:00:00Z", "checkout", "-q", "--orphan", "new")
+    pin = commit("2026-12-02T00:00:00Z", "commit", "-q", "--allow-empty", "-m", "new history")
+    mine = commit("2026-12-03T00:00:00Z", "commit", "-q", "--allow-empty", "-m", "someone's own, after the pin")
+    check("a copy on the old history is older than the pin on the new one", updatemod._older(hist, old, pin) is True)
+    check("the pin isn't older than the old history", updatemod._older(hist, pin, old) is False)
+    check("a commit after the pin on its own history isn't older", updatemod._older(hist, mine, pin) is False)
+    check("a pin not here yet can't be told", updatemod._older(hist, old, "0" * 40) is None)
 
 
 # ---- the table layout (alchemy 9bf56b6993 and later)

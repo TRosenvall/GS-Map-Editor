@@ -371,10 +371,13 @@ class Encounters:
     def _comment_width(self):
         """The width the file's comments are wrapped to: 100 columns since
         alchemy d9f01a96fb, 80 before. A comment breaks a line only where its
-        next word wouldn't fit, so every break the file has goes past it."""
+        next word wouldn't fit, so every break the file has goes past it.
+        Only the zones' own comments (the monsters, inside an entry) count:
+        the file is outside clang-format, and since alchemy 1961ac33cc its
+        opening comment is wrapped to 80 while the zones' stay at 100."""
         lines = self.text.split("\n")
         breaks = [len(a) + 1 + len(b.strip()[2:].split()[0]) for a, b in zip(lines, lines[1:])
-                  if re.match(r"^\s*//", a) and re.match(r"^\s*//\s*\S", b)]
+                  if re.match(r"^ {8}//", a) and re.match(r"^ {8}//\s*\S", b)]
         return 100 if breaks and min(breaks) > 100 else 80
 
     def _monster_comment(self, formations):

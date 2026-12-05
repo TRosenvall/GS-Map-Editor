@@ -46,11 +46,19 @@ if " " in CACHE:  # builds run from here too; macOS's per-user temporary folder 
 ALCHEMY_URL = "https://github.com/PascalPixel/alchemy"
 # The alchemy commit this editor was last tested against (round trip,
 # render-all, build). Newer commits usually work; this one is known to.
-ALCHEMY_PIN = "f9673426988194d8804fc3ec0dbe72d0cb64f014"
+ALCHEMY_PIN = "1961ac33cc7b1ea32e4eafaf625bd624db1cee77"
+# On 2026-12-02 alchemy's history was written anew: its commits before then
+# have new names (3a55647bcc, f967342698 and the rest are no longer upstream;
+# 3a55647bcc's code is 5d3778e7e5's). A copy on the old history shares no
+# commit with the new one; update.py's _older says which is older.
 # Since alchemy 3a55647bcc its compilers are a repository of their own, which
 # no alchemy commit names: this is the one tested with ALCHEMY_PIN.
 ALCHEMY_GCC_URL = "https://github.com/PascalPixel/alchemy-gcc"
-ALCHEMY_GCC_PIN = "6af71849055c751b427ddc81e008a741162df3d9"
+ALCHEMY_GCC_PIN = "f695ecc2b8e06139f59c2e4d76f576a7a2e9b2f4"
+# Earlier pins whose compilers are ALCHEMY_GCC_PIN's (alchemy-gcc's history
+# was written anew too; only its CONTRIBUTING.md differs): compilers built
+# from them are up to date, so a copy on one isn't made to rebuild them.
+ALCHEMY_GCC_SAME = ("6af71849055c751b427ddc81e008a741162df3d9", "8b8037b88fd7fd626bbc58602a127dc034caa2bc")
 BREW_PACKAGES = ["arm-none-eabi-binutils", "libpng"]
 BREW_DIRS = ["/opt/homebrew/bin", "/usr/local/bin"]
 # alchemy's INSTALL.md for Debian and Ubuntu (WSL included).
@@ -318,21 +326,30 @@ def compilers_stale(root):
     alchemy's compiler rule has no prerequisites, so a copy whose compiler
     source moved on (an update before 0.6.0) kept compilers too old for The
     Lost Age. Installed ones (alchemy-gcc's `make install`) are stale when
-    their source isn't the tested commit, or was checked out after they were
-    built."""
+    their source isn't the tested commit (or one with the same compilers,
+    ALCHEMY_GCC_SAME), or was checked out after they were built: after the
+    earliest commit here with the same compilers, as the same compilers
+    built from an older name of it are just as new."""
     standalone = standalone_compilers(root)
+    gcc = os.path.join(root, "alchemy-gcc")
+    since = ["HEAD"]
     if standalone:
-        head = subprocess.run(["git", "-C", os.path.join(root, "alchemy-gcc"), "rev-parse", "HEAD"],
+        head = subprocess.run(["git", "-C", gcc, "rev-parse", "HEAD"],
                               capture_output=True, text=True, timeout=30).stdout.strip()
-        if head != ALCHEMY_GCC_PIN:
+        if head != ALCHEMY_GCC_PIN and head not in ALCHEMY_GCC_SAME:
             return True
+        since = [ALCHEMY_GCC_PIN, *ALCHEMY_GCC_SAME]
     elif "tla" not in layout.games(root):
         return False  # The Broken Seal builds with them
     try:
         built = os.path.getmtime(os.path.join(root, compiler_files(root)[0]))
-        p = subprocess.run(["git", "-C", os.path.join(root, "alchemy-gcc"), "log", "-1", "--format=%ct"],
-                           capture_output=True, text=True, timeout=30)
-        return p.returncode == 0 and p.stdout.strip().isdigit() and built < int(p.stdout.strip())
+        times = []
+        for commit in since:  # a commit this copy doesn't have answers nothing
+            p = subprocess.run(["git", "-C", gcc, "log", "-1", "--format=%ct", commit],
+                               capture_output=True, text=True, timeout=30)
+            if p.returncode == 0 and p.stdout.strip().isdigit():
+                times.append(int(p.stdout.strip()))
+        return bool(times) and built < min(times)
     except (OSError, subprocess.SubprocessError):
         return False
 
