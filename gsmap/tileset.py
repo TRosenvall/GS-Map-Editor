@@ -318,3 +318,169 @@ def _put(sheet, t, idx):
     for i, v in enumerate(idx):
         data[(y0 + i // 8) * w + x0 + i % 8] = v
     return data
+
+
+# ---- drawing on a block's tiles (the pixel editor) ------------------------------------
+#
+# A block is four 8×8 tiles, each drawn with one palette row (of the map's 14)
+# and maybe mirrored. Drawing on a block changes those tiles in their sheets:
+# every block that uses a tile, in this map and in every map drawn from the
+# same sheet, changes with it. The editor says so before saving.
+
+def _sheet_maps(project, path):
+    """Numbers of the maps that draw a sheet (by file)."""
+    return sorted(n for n, m in project.maps.items() if path in _sheets(project, m))
+
+
+def _block_tile(info, entry, base):
+    """(char block, tile) an entry of a block names on a layer whose tiles start at `base`."""
+    a = base * 512 + (entry & 0x3FF)
+    return a // 512, a % 512
+
+
+def block_tiles(project, info, block, layer):
+    """What the pixel editor needs to draw on block `block` as layer `layer`
+    shows it: its four entries (tile, mirroring, palette row), each tile's
+    pixels (0-15, 0 transparent), the palette rows, how many other blocks of
+    this map use each tile, and the other maps drawn from the same sheets."""
+    mt = project.load_metatiles(info)
+    if not 0 <= block < len(mt.rows):
+        raise ValueError(tr("There's no block {n}.", n=block))
+    if not 0 <= layer < len(info.layers):
+        raise ValueError(tr("There's no layer {n}.", n=layer))
+    base = info.char_base[layer]
+    palette = project.palette_rows(info)[:ROWS]
+    labels = info.resources["blocks"] if info.resources else [None] * 3
+    sheets, entries, tiles = {}, [], {}
+    for e in mt.rows[block]:
+        b, t = _block_tile(info, e, base)
+        row = e >> 12
+        path = project.label_path(labels[b - 1]) if 1 <= b <= 3 else None
+        locked = path is None or row >= len(palette)
+        if not locked and b not in sheets:
+            sheets[b] = Image.open(path)
+            sheets[b].load()
+        locked = locked or (t // 32 + 1) * 8 > sheets[b].height
+        key = f"{b}:{t}"
+        entries.append({"tile": key, "hflip": bool(e & 0x400), "vflip": bool(e & 0x800), "row": row,
+                        "locked": locked})
+        if not locked and key not in tiles:
+            tiles[key] = [v & 15 for v in _tile(sheets[b], t).getdata()]
+    retired = retired_blocks(project, info)
+    users = {k: 0 for k in tiles}
+    for bid, r in enumerate(mt.rows):
+        if bid == block or bid in retired:
+            continue
+        for k in {"%d:%d" % _block_tile(info, e, base) for e in r} & users.keys():
+            users[k] += 1
+    places = set()
+    for b in sheets:
+        places.update(_sheet_maps(project, project.label_path(labels[b - 1])))
+    places.discard(info.number)
+    return {"block": block, "layer": layer, "entries": entries, "tiles": tiles,
+            "palette": [[list(c) for c in r] for r in palette], "users": users, "places": sorted(places),
+            "own_tileset": own_tileset(project, info)}
+
+
+def set_block_tiles(project, info, block, layer, tiles):
+    """Write the tiles of block `block` (as layer `layer` reaches them) drawn
+    in the editor: {"<char block>:<tile>": [64 values 0-15]}. Each sheet keeps
+    its file's format; only the tiles' pixels change."""
+    from .images import write_like
+    now = block_tiles(project, info, block, layer)
+    mine = {e["tile"] for e in now["entries"] if not e["locked"]}
+    if not isinstance(tiles, dict) or not tiles or not set(tiles) <= mine:
+        raise ValueError(tr("That drawing doesn't fit this block."))
+    labels = info.resources["blocks"]
+    by_sheet = {}
+    for key, px in tiles.items():
+        if not isinstance(px, list) or len(px) != 64 or not all(isinstance(v, int) and 0 <= v < 16 for v in px):
+            raise ValueError(tr("That drawing doesn't fit this block."))
+        b, t = map(int, key.split(":"))
+        by_sheet.setdefault(b, []).append((t, px))
+    for b, changes in by_sheet.items():
+        path = project.label_path(labels[b - 1])
+        with Image.open(path) as img:
+            img.load()
+            sheet = img.copy()
+        data = list(sheet.getdata())
+        w = sheet.width
+        for t, px in changes:
+            x0, y0 = (t % 32) * 8, (t // 32) * 8
+            for i, v in enumerate(px):
+                at = (y0 + i // 8) * w + x0 + i % 8
+                data[at] = (data[at] & ~15) | v  # an index's upper bits, if a sheet has any, stay
+        sheet.putdata(data)
+        write_like(path, sheet)
+    project._sheet_cache.clear()
+    return {"tiles": len(tiles)}
+
+
+def separate_block(project, info, block, layer):
+    """Give block `block` tiles of its own: each of its tiles that another
+    block uses is copied to a blank tile no block uses, and the block made to
+    use the copy. Only in a map whose art no other map draws (own_tileset),
+    so drawing on it afterwards changes this block alone."""
+    from .images import write_like
+    if not own_tileset(project, info):
+        raise ValueError(tr("This place shares its tile art with other places, so a picture here would change them too. Import pictures into a place with art of its own."))
+    path_cells = info.cells_path()
+    if any(m is not info and m.cells_path() == path_cells for m in project.maps.values()):
+        raise ValueError(tr("Another place uses this place's blocks, so they can't be changed here."))
+    now = block_tiles(project, info, block, layer)
+    shared = [i for i, e in enumerate(now["entries"]) if not e["locked"] and now["users"].get(e["tile"])]
+    if not shared:
+        return {"copied": 0}
+    mt = tablemod.load(path_cells)
+    base = info.char_base[layer]
+    reach = [b for b in (base, base + 1) if 1 <= b <= 3]
+    labels = info.resources["blocks"]
+    sheets = {}
+    for b in reach:
+        with Image.open(project.label_path(labels[b - 1])) as img:
+            img.load()
+            sheets[b] = img.copy()
+    used = set()
+    retired = retired_blocks(project, info)
+    for bid, r in enumerate(mt.rows):
+        if bid in retired:
+            continue
+        for li in range(len(info.layers)):
+            for e in r:
+                used.add(_block_tile(info, e, info.char_base[li]))
+    free = [(b, t) for b in reach for t in range(1, (sheets[b].height // 8) * 32)
+            if (b, t) not in used and all(v & 15 == 0 for v in _tile(sheets[b], t).getdata())]
+    copies = {}
+    for i in shared:
+        key = now["entries"][i]["tile"]
+        if key not in copies:
+            if not free:
+                raise ValueError(tr("There's no room left in this place's tile set for more tiles."))
+            copies[key] = free.pop(0)
+    row = list(mt.rows[block])
+    changed = set()
+    for i in shared:
+        key = now["entries"][i]["tile"]
+        b, t = copies[key]
+        rel = b * 512 + t - base * 512
+        row[i] = (row[i] & ~0x3FF) | rel
+        sb, st = map(int, key.split(":"))
+        src = sheets[sb] if sb in sheets else Image.open(project.label_path(labels[sb - 1]))
+        px = [v & 15 for v in _tile(src, st).getdata()]
+        data = list(sheets[b].getdata())
+        w = sheets[b].width
+        x0, y0 = (t % 32) * 8, (t // 32) * 8
+        for k, v in enumerate(px):
+            at = (y0 + k // 8) * w + x0 + k % 8
+            data[at] = (data[at] & ~15) | v
+        sheets[b].putdata(data)
+        changed.add(b)
+    for b in changed:
+        write_like(project.label_path(labels[b - 1]), sheets[b])
+    for col, value in enumerate(row):
+        if value != mt.rows[block][col]:
+            mt.set(block, col, value)
+    tablemod.save(mt, path_cells)
+    project._parse_cache.pop(path_cells, None)
+    project._sheet_cache.clear()
+    return {"copied": len(copies)}

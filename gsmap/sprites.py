@@ -407,6 +407,41 @@ class Sprites:
         report["users"] = info["users"]
         return report
 
+    # ---- drawing on a picture (the pixel editor) ---------------------------------------
+
+    def pixels(self, sprite_id, frame):
+        """One picture's colour numbers, for drawing on in the editor: colour 0
+        is transparent, the rest are the 224 shared colours."""
+        info = self.info(sprite_id)
+        w, h = info["width"], info["height"]
+        if not 0 <= frame < info["frames"]:
+            raise ValueError(tr("This sprite has no picture {n}.", n=frame))
+        with Image.open(strip_path(self.root, info["strip"])) as img:
+            img.load()
+            px = list(img.crop((0, frame * h, w, frame * h + h)).getdata())
+        return {"width": w, "height": h, "pixels": px, "palette": [list(c) for c in self.palette()],
+                "transparent": [0], "users": info["users"], "frames": info["frames"]}
+
+    def set_pixels(self, sprite_id, frame, pixels):
+        """Write one picture's colour numbers, as drawn in the editor."""
+        info = self.info(sprite_id)
+        w, h = info["width"], info["height"]
+        if not 0 <= frame < info["frames"]:
+            raise ValueError(tr("This sprite has no picture {n}.", n=frame))
+        colours = len(self.palette())
+        if not isinstance(pixels, list) or len(pixels) != w * h \
+                or not all(isinstance(v, int) and 0 <= v < colours for v in pixels):
+            raise ValueError(tr("That drawing doesn't fit this picture."))
+        path = strip_path(self.root, info["strip"])
+        with Image.open(path) as img:
+            img.load()
+            strip = img.copy()
+        out = Image.new("P", (w, h))
+        out.putdata(pixels)
+        strip.paste(out, (0, frame * h))
+        _write_strip(path, strip, colours)
+        return {"users": info["users"]}
+
     # ---- adding and removing pictures --------------------------------------------------
 
     def _list_owners(self, strip):

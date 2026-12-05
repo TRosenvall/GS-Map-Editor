@@ -81,6 +81,7 @@ function drawDetail() {
       <span data-notr>${esc(i.file)}</span></div>
     ${i.banked ? `<div class="muted">${esc(T('Each 8×8 square of this picture uses one row of 16 colours; a picture brought in keeps to the row each square has.'))}</div>` : ''}
     <div class="row">
+      <button id="drawBtn" class="primary" title="${esc(T('Draw on this picture here, in its own colours'))}">${esc(T('Draw on the picture…'))}</button>
       <button id="exportBtn" title="${esc(T('Save this picture as a PNG, with its colours, to draw on in any art program'))}">${esc(T('Save the picture…'))}</button>
       <button id="importBtn" title="${esc(T('Bring in a picture drawn for this one: the same size, or drawn 2, 3 or more times bigger'))}">${esc(T('Bring in a picture…'))}</button>
     </div>
@@ -95,8 +96,29 @@ function drawDetail() {
     sw.title = T('Colour {n}', { n: c });
     box.appendChild(sw);
   });
+  $('#drawBtn').onclick = drawPicture;
   $('#exportBtn').onclick = exportPicture;
   $('#importBtn').onclick = () => { $('#file').value = ''; $('#file').click(); };
+}
+
+// The picture in the pixel editor (static/pixeledit.js), in its own colours.
+async function drawPicture() {
+  const path = I.sel, r = await api(`/api/image/pixels?path=${encodeURIComponent(path)}`);
+  if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+  PixelEditor.open({
+    title: title({ name: path.split('/').pop().replace(/\.png$/, '') }),
+    note: r.banked ? esc(T('Each 8×8 square of this picture uses one row of 16 colours; a picture brought in keeps to the row each square has.')) : '',
+    width: r.width, height: r.height, palette: r.palette, storage: r.pixels, clear: r.transparent,
+    banked: r.banked, flips: true,
+    save: async pixels => {
+      const s = await api('/api/image/pixels', { path, pixels });
+      if (s.error) return s;
+      I.stamp = Date.now();
+      if (I.sel === path) await select(path);
+      status(`<span class="ok">${esc(T('New picture saved. Undo in the place editor takes it back.'))}</span>`);
+      return s;
+    },
+  });
 }
 
 async function exportPicture() {

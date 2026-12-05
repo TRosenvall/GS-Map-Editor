@@ -1045,6 +1045,7 @@ function drawPalette() {
 function drawPick() {
   const img = S.atlas[layer().char_base], ctx = $('#pickCv').getContext('2d');
   ctx.imageSmoothingEnabled = false; ctx.clearRect(0, 0, 16, 16);
+  $('#pickDraw').style.display = S.block == null || !img ? 'none' : '';
   if (S.block == null || !img) { $('#pickText').textContent = localWords(T('Pick a block below, or ⌥-click the map')); return; }
   ctx.drawImage(img, (S.block % 32) * 16, Math.floor(S.block / 32) * 16, 16, 16, 0, 0, 16, 16);
   $('#pickText').innerHTML = T('block {b} on L{l}', { b: `<b>${hex(S.block)}</b>`, l: layer().index });
@@ -2654,6 +2655,60 @@ $('#pkOk').onclick = () => {
   }
   doorAction(S.doorAt?.door ? 'relink' : 'add', { target_scene: PK.scene, target_entrance: PK.entrance });
 };
+
+// ---- draw on a block's tiles (static/pixeledit.js, gsmap/tileset.py) ---------------
+// The block's four 8×8 tiles as one 16×16 picture: each quarter keeps to its
+// colour row, and a tile the block shows twice (or mirrored) changes in both.
+$('#pickDraw').onclick = () => drawBlock();
+async function drawBlock() {
+  if (!S.map || S.block == null) return status(`<span class="warn">${T('Pick a block first.')}</span>`);
+  if (!await saveFirst()) return;
+  const n = S.map.number, block = S.block, li = layer().index;
+  const r = await api(`/api/map/${n}/block/${block}/tiles?layer=${li}`);
+  if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+  if (r.entries.some(e => e.locked)) return status(`<span class="warn">${T('This block uses tiles the editor can’t draw on (the game’s window tiles or menu colours).')}</span>`);
+  const keys = [...new Set(r.entries.map(e => e.tile))], storage = [], where = [], rows = [];
+  for (const k of keys) storage.push(...r.tiles[k]);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const e = r.entries[(y >> 3) * 2 + (x >> 3)], lx = x & 7, ly = y & 7;
+    where.push(keys.indexOf(e.tile) * 64 + (e.vflip ? 7 - ly : ly) * 8 + (e.hflip ? 7 - lx : lx));
+    rows.push(e.row);
+  }
+  const others = Object.values(r.users).reduce((a, b) => a + b, 0);
+  const placeNames = [...new Set(r.places.map(p => { const m = S.maps.find(q => q.number === p); return m ? (m.label || m.folder) : p; }))];
+  const notes = [];
+  if (placeNames.length) notes.push(T('This place shares its art with {n} other places, such as {places}: drawing here changes them too.', { n: placeNames.length, places: placeNames.slice(0, 3).join(', ') }));
+  if (others) notes.push(T('Its tiles are also in {n} other blocks of this place, which change with it.', { n: others }));
+  const extra = r.own_tileset && others ? [{
+    label: T('Give this block tiles of its own'),
+    title: T('Copy the tiles other blocks use too into free room in this place’s tile set, so drawing changes this block alone'),
+    run: async () => {
+      const s = await api(`/api/map/${n}/block/${block}/separate`, { layer: li });
+      if (s.error) return s;
+      PixelEditor.close();
+      await openMap(n);
+      S.block = block; drawPalette();
+      status(`<span class="ok">${T('Block {b} has {n} tiles of its own now.', { b: hex(block), n: s.copied })}</span>`);
+      drawBlock();
+      return s;
+    },
+  }] : [];
+  PixelEditor.open({
+    title: T('Block {b} on layer {l}', { b: hex(block), l: li }),
+    note: notes.map(esc).join('<br>'),
+    width: 16, height: 16, palette: r.palette.flat(), storage, where, rows, extra,
+    save: async pixels => {
+      const tiles = {};
+      keys.forEach((k, i) => { tiles[k] = pixels.slice(i * 64, i * 64 + 64); });
+      const s = await api(`/api/map/${n}/block/${block}/tiles`, { layer: li, tiles });
+      if (s.error) return s;
+      await openMap(n);
+      S.block = block; drawPalette();
+      status(`<span class="ok">${T('Block {b} redrawn. Undo takes it back.', { b: hex(block) })}</span>`);
+      return s;
+    },
+  });
+}
 
 // ---- import an image into this map's own tile set ------------------------------
 let importData = null;

@@ -643,13 +643,30 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 # The Images page (gsmap/images.py): the game's other pictures.
                 if path == "/api/images":
                     return self.send_json({"images": imagesmod.Images(project.root).list()})
-                if path in ("/api/image", "/api/image.png"):
+                if path in ("/api/image", "/api/image.png", "/api/image/pixels"):
                     rel = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
                     im = imagesmod.Images(project.root)
                     try:
                         if path == "/api/image.png":
                             return self.send_bytes(im.png(rel), "image/png")
+                        if path == "/api/image/pixels":
+                            return self.send_json(im.pixels(rel))
                         return self.send_json(im.info(rel))
+                    except (ValueError, OSError) as e:
+                        return self.send_json({"error": str(e)}, 404)
+                # The pixel editor (static/pixeledit.js): a sprite's picture, a block's tiles.
+                m = re.fullmatch(r"/api/sprite/(\d+)/pixels/(\d+)", path)
+                if m:
+                    try:
+                        return self.send_json(spritesmod.Sprites(project.root).pixels(int(m.group(1)), int(m.group(2))))
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 404)
+                m = re.fullmatch(r"/api/map/(\w+)/block/(\d+)/tiles", path)
+                if m and m.group(1) in project.maps:
+                    q = parse_qs(urlsplit(self.path).query)
+                    try:
+                        return self.send_json(tilesetmod.block_tiles(project, project.maps[m.group(1)], int(m.group(2)),
+                                                                     int(q.get("layer", ["0"])[0])))
                     except (ValueError, OSError) as e:
                         return self.send_json({"error": str(e)}, 404)
                 m = re.fullmatch(r"/api/asset/item/(\d+)\.png", path)
@@ -1287,6 +1304,42 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         return self.send_json({"ok": True, **report})
                     except ValueError as e:
                         return self.send_json({"error": str(e)}, 409)
+                # The pixel editor's saves: a sprite's picture, a picture, a block's tiles.
+                m = re.fullmatch(r"/api/sprite/(\d+)/pixels/(\d+)", path)
+                drawn = None
+                if m:
+                    label, where = N_("a sprite's pictures"), None
+                    drawn = lambda: spritesmod.Sprites(project.root).set_pixels(  # noqa: E731
+                        int(m.group(1)), int(m.group(2)), body.get("pixels"))
+                elif path == "/api/image/pixels":
+                    label, where = N_("a picture"), None
+                    drawn = lambda: imagesmod.Images(project.root).set_pixels(  # noqa: E731
+                        body.get("path") or "", body.get("pixels"))
+                else:
+                    m = re.fullmatch(r"/api/map/(\w+)/block/(\d+)/(tiles|separate)", path)
+                    if m and m.group(1) in project.maps:
+                        info, block, layer_no = project.maps[m.group(1)], int(m.group(2)), int(body.get("layer", 0))
+                        where = m.group(1)
+                        if m.group(3) == "tiles":
+                            label = N_("a block's picture")
+                            drawn = lambda: tilesetmod.set_block_tiles(  # noqa: E731
+                                project, info, block, layer_no, body.get("tiles"))
+                        else:
+                            label = N_("a block's own tiles")
+                            drawn = lambda: tilesetmod.separate_block(project, info, block, layer_no)  # noqa: E731
+                if drawn:
+                    try:
+                        with writing(label, where):
+                            try:
+                                report = drawn()
+                            except (ValueError, TypeError, OSError):
+                                fsio.abort()
+                                raise
+                    except (ValueError, TypeError, OSError) as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    project._sheet_cache.clear()
+                    cache.drop(lambda k: True)  # whatever drew the old pixels, on any page
+                    return self.send_json({"ok": True, **(report or {})})
                 m = re.fullmatch(r"/api/map/(\w+)/import-image", path)
                 if m and m.group(1) in project.maps:
                     n = m.group(1)

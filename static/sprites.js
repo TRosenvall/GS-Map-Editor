@@ -55,7 +55,7 @@ function sheetCanvas(img, w, h, frames, picked = null, onPick = null) {
   }
   if (onPick) {
     cv.style.cursor = 'pointer';
-    cv.title = T('Click a picture to bring in a new one for it or copy it.');
+    cv.title = T('Click a picture to draw on it, bring in a new one for it or copy it.');
     cv.onclick = e => {
       const r = cv.getBoundingClientRect(), sx = cv.width / r.width, sy = cv.height / r.height;
       const col = Math.floor((e.clientX - r.left) * sx / (w * ZOOM)), row = Math.floor((e.clientY - r.top) * sy / (h * ZOOM));
@@ -131,11 +131,13 @@ function drawFrameRow() {
   if (!row) return;
   const f = P.frame;
   row.innerHTML = (f == null
-    ? `<span class="muted">${esc(T('Click a picture to bring in a new one for it or copy it.'))}</span>`
+    ? `<span class="muted">${esc(T('Click a picture to draw on it, bring in a new one for it or copy it.'))}</span>`
     : `<b>${esc(T('Picture {n}', { n: f }))}</b>
+       <button id="frameDraw" class="primary" title="${esc(T('Draw on this picture here, in the game\'s colours'))}">${esc(T('Draw on this picture…'))}</button>
        <button id="frameIn" title="${esc(T('Bring in a picture for this one only, {w}×{h} pixels (or drawn bigger)', { w: i.width, h: i.height }))}">${esc(T('Bring in this picture…'))}</button>
        <button id="frameCopy" title="${esc(T('Add a copy of this picture after the last, to draw over and use in the animations'))}">${esc(T('Copy it to the end'))}</button>`)
     + `<button id="frameDrop" style="margin-left:auto" title="${esc(T('Take the last picture away, when no animation shows it'))}"${i.frames < 2 ? ' disabled' : ''}>${esc(T('Remove the last picture'))}</button>`;
+  if ($('#frameDraw')) $('#frameDraw').onclick = () => drawPicture(f);
   if ($('#frameIn')) $('#frameIn').onclick = () => bringIn(f);
   if ($('#frameCopy')) $('#frameCopy').onclick = async () => {
     const r = await api(`/api/sprite/${P.sel}/add-picture`, { copy: f });
@@ -149,6 +151,25 @@ function drawFrameRow() {
     if (P.frame != null && P.frame >= P.info.frames - 1) P.frame = null;
     await changed(T('Picture {n} taken away. Undo in the place editor puts it back.', { n: r.picture }));
   };
+}
+
+// One picture in the pixel editor (static/pixeledit.js), in the 224 colours.
+async function drawPicture(f) {
+  const id = P.sel, r = await api(`/api/sprite/${id}/pixels/${f}`);
+  if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+  const others = r.users.filter(u => u !== P.info.name);
+  PixelEditor.open({
+    title: T('Picture {n} of {name}', { n: f, name: title(P.list.find(s => s.id === id) || P.info) }),
+    note: others.length ? esc(T('These pictures also draw: {names}. Changing them changes those too.', { names: others.join(', ') })) : '',
+    width: r.width, height: r.height, palette: r.palette, storage: r.pixels, clear: r.transparent, flips: true,
+    save: async pixels => {
+      const s = await api(`/api/sprite/${id}/pixels/${f}`, { pixels });
+      if (s.error) return s;
+      P.frame = f;
+      if (P.sel === id) await changed(T('Picture {n} saved. Undo in the place editor takes it back.', { n: f }));
+      return s;
+    },
+  });
 }
 
 async function exportSheet() {

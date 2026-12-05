@@ -215,6 +215,35 @@ class Images:
         write_like(self.path(rel), out)
         return report
 
+    def pixels(self, rel):
+        """The picture's colour numbers, for drawing on in the editor."""
+        info = self.info(rel)
+        with Image.open(self.path(rel)) as img:
+            img.load()
+            px = list(img.getdata())
+        return {"width": info["width"], "height": info["height"], "pixels": px, "palette": info["palette"],
+                "transparent": [], "banked": info["banked"]}
+
+    def set_pixels(self, rel, pixels):
+        """Write the picture's colour numbers, as drawn in the editor; a banked
+        picture's 8×8 squares must each keep to one row of 16 colours."""
+        info = self.info(rel)
+        w, h, n = info["width"], info["height"], info["colours"]
+        if not isinstance(pixels, list) or len(pixels) != w * h \
+                or not all(isinstance(v, int) and 0 <= v < n for v in pixels):
+            raise ValueError(tr("That drawing doesn't fit this picture."))
+        if info["banked"]:
+            for ty in range(0, h, 8):
+                for tx in range(0, w, 8):
+                    banks = {pixels[y * w + x] // 16 for y in range(ty, ty + 8) for x in range(tx, tx + 8)
+                             if pixels[y * w + x] % 16}
+                    if len(banks) > 1:
+                        raise ValueError(tr("Each 8×8 square can use colours from only one row."))
+        out = Image.new("P", (w, h))
+        out.putdata(pixels)
+        write_like(self.path(rel), out)
+        return {"changed": True}
+
 
 def _banked(img, colours):
     """True when the picture has more than one bank of 16 colours and every
