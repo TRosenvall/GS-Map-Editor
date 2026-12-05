@@ -404,6 +404,7 @@ with tempfile.TemporaryDirectory() as tmp:
     ov = Overrides(tmp)
     key = next(k for k in ov.data["tables"] if ov.data["tables"][k]["symbol"] == good_symbol)
     ov.data["tables"][key]["fingerprint"]["stock"] = "not-what-it-was"
+    ov.data["tables"][key]["fingerprint"]["named"] = "not-what-it-was"  # its contents, not only where code sits
     ov.save()
     summary = generate(tmp, s, Overrides(tmp))
     check("an edit to a table whose original changed is left out, not built",

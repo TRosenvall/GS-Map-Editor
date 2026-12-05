@@ -1919,7 +1919,7 @@ async function moveUp() {
   refreshUndoSave();
   S.moveSel = { x: a.x + d.dx, y: a.y + d.dy, w: a.w, h: a.h }; drawStampOverlay(); updateStampInfo();
   status(`<span class="ok">${T('Moved the area.')}</span>` + (r.moved ? ' ' + T('{n} thing(s) in it moved with it.', { n: r.moved }) : '')
-    + (r.code ? ` <span class="warn">${T('The scene code still puts people or the camera at {n} spot(s) where the area was.', { n: r.code })}</span>` : ''));
+    + (r.code ? ' ' + T('{n} number(s) in the scene code moved with it.', { n: r.code }) : ''));
 }
 
 function drawStampThumb(x0, y0, w, h) {
@@ -3324,11 +3324,9 @@ async function pszCheck() {
   if (!s.left && !s.top && !s.right && !s.bottom) { $('#pszMsg').innerHTML = ''; return; }
   const r = await api(`/api/map/${m.number}/resize`, { ...s, dry: true });
   if (r.error) { $('#pszMsg').innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
-  if (r.code && (s.left || s.top)) {
-    $('#pszMsg').innerHTML = `<span class="err">${T("This place's scene code puts people and the camera at {n} spots counted from its top-left corner, and the editor can't shift those yet. Make it bigger on the right or at the bottom for now.", { n: r.code })}</span>`;
-    return;
-  }
-  $('#pszMsg').innerHTML = `<span class="ok">${T('This works.')}</span>` + (r.moves ? ' ' + T("Some of the place's layers move to another part of the grid to make room.") : '');
+  if (r.trouble) { $('#pszMsg').innerHTML = `<span class="err">${esc(r.trouble)}</span>`; return; }
+  $('#pszMsg').innerHTML = `<span class="ok">${T('This works.')}</span>` + (r.moves ? ' ' + T("Some of the place's layers move to another part of the grid to make room.") : '')
+    + (r.code ? ' ' + T('{n} number(s) in the scene code move with it, so its people and camera keep their spots.', { n: r.code }) : '');
   $('#pszGo').disabled = false;
 }
 $('#sizeBtn').onclick = () => {

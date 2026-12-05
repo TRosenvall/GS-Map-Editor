@@ -1060,7 +1060,9 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                             sides = [int(body.get(k, 0)) for k in ("left", "top", "right", "bottom")]
                             if body.get("dry"):
                                 plan = reshapemod.plan_resize(project, scenes(), info, *sides)
-                                return self.send_json({"ok": True, "size": plan["size"], "code": len(plan["code"]),
+                                return self.send_json({"ok": True, "size": plan["size"],
+                                                       "code": sum(len(v) for v in plan["code"].values()),
+                                                       "trouble": reshapemod.code_trouble(plan["problems"]),
                                                        "moves": sum(g["moves"] for g in plan["windows"])})
                             with writing(N_("resizing a place"), m.group(1)):
                                 try:

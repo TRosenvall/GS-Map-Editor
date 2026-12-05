@@ -19,10 +19,11 @@ from PIL import Image  # noqa: E402
 from gsmap import fsio, images, layout, sprites, tileset  # noqa: E402
 from gsmap.project import Project  # noqa: E402
 sys.path.insert(0, os.path.join(ROOT, "tests"))
-from copies import mirror  # noqa: E402
+from copies import mirror, untouched  # noqa: E402
 
 source = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/gs_project/alchemy")
 failed = 0
+same_source = untouched(source)
 
 
 def check(what, ok, info=""):
@@ -196,5 +197,6 @@ for game in layout.games(source):
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+check("the real game source is as it was", same_source())
 print("all ok" if not failed else f"{failed} FAILED")
 sys.exit(1 if failed else 0)

@@ -215,9 +215,43 @@ def reset_map(project, scenes, names, info, settings=None, shared_too=False):
     changed += restored_zones
     dropped, shared = _drop_tables(root, scenes, names, project, mine, shared_too)
     text = _drop_unused_text(root, base)
+    changed += _restore_scene_code(project, scenes, mine, info)
     project.reload()
     return {"files": changed, "tables": dropped, "shared_tables": shared, "text": text,
             "zones": restored_zones, "shared_zones": len(shared_zones) if restored_zones else 0}
+
+
+def _restore_scene_code(project, scenes, mine, info=None):
+    """The scene sources of overlays only this place's scenes load, as the
+    copy's own commit has them: a resize or a moved area changes numbers in
+    them (gsmap/reshape.py), and the place's files going back makes those
+    wrong. Code other places' scenes run too is left as it is. From HEAD, not
+    the original game: in a checkout with commits of its own, those stay.
+    In code other places' scenes share, only the numbers of this place's own
+    calls go back (codeshift.restore_mine)."""
+    from .doors import _scene_files
+    changed = 0
+    shared = set()
+    for ovl in sorted({s["overlay"] for s in scenes.scenes if s["id"] in mine}):
+        if any(s["overlay"] == ovl and s["id"] not in mine for s in scenes.scenes):
+            shared.add(ovl)
+            continue
+        try:
+            o = scenes.overlay(ovl)
+        except FileNotFoundError:
+            continue
+        for path in _scene_files(project.tbs, o):
+            changed += _restore(project.root, "HEAD", os.path.relpath(path, project.root))
+    if shared:
+        # Code other places run too: only the numbers in this place's own calls go back.
+        from . import codeshift
+        info = info or next((m for m in project.maps.values()
+                             if {s["id"] for s in scenes.for_rows(m.gmaps_rows())} & mine), None)
+        if info is not None:
+            edits, _ = codeshift.restore_mine(project, scenes, info)
+            codeshift.apply(edits)
+            changed += len(edits)
+    return changed
 
 
 def reset_world(project, scenes, names, settings=None):

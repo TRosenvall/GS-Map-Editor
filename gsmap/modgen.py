@@ -203,9 +203,88 @@ def ensure_hook(root):
 def fingerprint(overlay, symbol):
     """What identifies a scene table across game-source versions: where it is
     and what the unmodified game holds there. Names change; these say whether
-    an edit made to the old table still applies to the one found now."""
+    an edit made to the old table still applies to the one found now.
+
+    "named" is the same contents with every word that points into the
+    overlay (a script, an actor's routine) written as the symbol it points
+    into, and "refs" those words: {address: "symbol+offset"}. When the scene
+    code changes (a place resized moves numbers in it), the code after it
+    moves and the table's words with it, but "named" stays: the edit still
+    applies once its own pointers follow (reconcile)."""
+    data = overlay.table_bytes(symbol)
+    refs = _refs(overlay, data)
+    named = b"".join(refs.get(w, str(w)).encode() + b"," for w in _words(data))
     return {"addr": overlay.tables[symbol]["addr"],
-            "stock": hashlib.sha1(overlay.table_bytes(symbol)).hexdigest()[:16]}
+            "stock": hashlib.sha1(data).hexdigest()[:16],
+            "named": hashlib.sha1(named).hexdigest()[:16],
+            "refs": {str(a): n for a, n in refs.items()}}
+
+
+def _words(data):
+    return struct.unpack(f"<{len(data) // 4}I", data[:len(data) // 4 * 4])
+
+
+def _symbol_starts(overlay):
+    """Sorted [(address, name)] of the overlay's symbols, kept on it."""
+    got = overlay.memo.get("symbol starts")
+    if got is None:
+        seen = {}
+        for name, (a, size, typ) in overlay.symbols.items():
+            if typ in ("FUNC", "OBJECT") and not name.startswith("$"):
+                seen.setdefault(a & ~1, name)
+        got = overlay.memo["symbol starts"] = sorted(seen.items())
+    return got
+
+
+def _name_of(overlay, addr):
+    """"symbol+offset" an overlay address points into, or None."""
+    from .scenes import OVERLAY_BASE
+    if not OVERLAY_BASE <= addr < OVERLAY_BASE + len(overlay.image):
+        return None
+    starts = _symbol_starts(overlay)
+    lo, hi = 0, len(starts)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if starts[mid][0] <= addr:
+            lo = mid + 1
+        else:
+            hi = mid
+    if not lo:
+        return None
+    a, name = starts[lo - 1]
+    return f"{name}+{addr - a}"
+
+
+def _address_of(overlay, named):
+    name, _, off = named.rpartition("+")
+    sym = overlay.symbols.get(name)
+    if sym is None:
+        return None
+    return (sym[0] & ~1) + int(off)
+
+
+def _refs(overlay, data):
+    out = {}
+    for w in _words(data):
+        n = _name_of(overlay, w)
+        if n:
+            out[w] = n
+    return out
+
+
+def _follow(value, moved):
+    """The rows with each old pointer replaced by where its symbol is now."""
+    if isinstance(value, dict):
+        return {k: _follow(v, moved) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_follow(v, moved) for v in value]
+    if isinstance(value, int) and not isinstance(value, bool):
+        if value in moved:
+            return moved[value]
+        if value < 0 and (value & 0xFFFFFFFF) in moved:  # a signed field holding a pointer
+            new = moved[value & 0xFFFFFFFF]
+            return new - (1 << 32) if new >= 1 << 31 else new
+    return value
 
 
 def reconcile(overrides, scenes):
@@ -235,8 +314,40 @@ def reconcile(overrides, scenes):
             continue
         now = fingerprint(o, symbol)
         if known and known["stock"] != now["stock"]:
-            stale.append(t)
+            if known.get("named") and known["named"] == now["named"]:
+                # The same table; the scene code before what it points to moved.
+                moved = {}
+                for a, n in known.get("refs", {}).items():
+                    new = _address_of(o, n)
+                    if new is not None and new != int(a):
+                        moved[int(a)] = new | (int(a) & 1)
+                t["rows"] = _follow(t["rows"], moved)
+                t["fingerprint"] = now
+                overrides.renamed = True
+            else:
+                stale.append(t)
     return stale
+
+
+def name_pointers(overrides, scenes):
+    """Give every edit noted before fingerprints named their pointers a named
+    one, while the build still matches its table: done before the editor
+    changes scene code, so the edits follow it (reconcile). True if any."""
+    named = False
+    for t in overrides.data["tables"].values():
+        known = t.get("fingerprint")
+        if not known or "named" in known:
+            continue
+        try:
+            o = scenes.overlay(t["overlay"])
+        except FileNotFoundError:
+            continue
+        if t["symbol"] in o.tables:
+            now = fingerprint(o, t["symbol"])
+            if now["stock"] == known["stock"]:
+                t["fingerprint"] = now
+                named = True
+    return named
 
 
 # Play's "start at the place you're editing". The word below stays at its "none"

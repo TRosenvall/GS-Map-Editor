@@ -8,36 +8,35 @@ offset / 2 + bounds left (top) / 2. Positions in the place count from layer
 0's offset: pixel x is grid column offset / 2 + x / 16 (field/field_map_grid.c;
 Project.ground_height).
 
-Made bigger on the right or at the bottom, a window just takes in the cells
-past its edge. Made bigger on the left or at the top, a window's offset moves
-back instead of its cells moving on: the grid stays as it was, and so do
-everything kept by grid cell (chests and stones in spots.tsv, the doors,
-signs and step events painted into the behaviour plane, the cell copies of the
-scene code). What counts from the place's corner moves by as much: the
-people a scene places, its arrival points (and the camera's bounds there), its
-exit boxes, and The Lost Age's points, arrival points and camera boxes beside
-the map.
+A window stays where it starts and takes in the cells past its right and
+bottom edges; made bigger on the left or at the top, its cells move on by as
+much, so a spot worked out while playing from where someone stands still
+finds its cell. What is kept by grid cell moves with them: chests and stones
+(spots.tsv), the doors, signs and step events painted into the behaviour
+plane, and the cell copies of the scene code. What counts from the place's
+corner moves by the same: the people a scene places, its arrival points (and
+the camera's bounds there), its exit boxes, The Lost Age's points, arrival
+points and camera boxes beside the map, and the positions in the scene code.
+Code that tests a position against a number has the number moved too
+(codeshift.compared); a switch on a position can't be followed, and then the
+place grows only on the right and at the bottom.
 
 Where the bigger windows would run into each other, or into cells the scene
 code copies from, the upper layers' windows move to free space with their
-cells. One the scene code copies cells into or out of stays where it is (its
-calls name grid cells); the change is refused then.
+cells, and the scene code's cell copies into them follow.
 
 Positions written in the scene code (people walked to a spot, the camera
-moved) count from the place's corner too. They are found and listed, from
-calls whose parameters are named x and z, or ...X and ...Z (fdActorSetPos,
-fdActorWalkTo, SC_MOVE, a scene's own helpers): see code_positions.
+moved) count from the place's corner too, and its cell copies name grid
+cells: gsmap/codeshift.py finds both and moves them, or says why it can't.
 """
 
 import os
-import re
 
 from . import grid as gridmod
 from . import layout
 from .fsio import atomic_write
 from .i18n import tr
-from .project import read_rows
-from .sceneedit import copy_rows
+from . import codeshift
 
 MAX_CELLS = 127  # a byte of 8-pixel units: 254 is the last even bound
 
@@ -164,9 +163,11 @@ def plan_resize(project, scenes, info, left, top, right, bottom):
     reserved = copied - every_old  # spare cells the code copies from (or to)
 
     for g in windows:
-        g["to_x"], g["to_y"] = (g["x"] - left) % 128, (g["y"] - top) % 128
-        g["moves"] = False
-    # Layer 0's window (the one positions count from) grows where it is.
+        g["to_x"], g["to_y"], g["moves"] = g["x"], g["y"], False
+    # Each window stays where it starts and takes in the cells to its right and
+    # below; its cells move on by what's added on the left and top. Layer 0's
+    # window (the one positions count from) always stays; another runs into
+    # it, or into cells the code copies, moves to free space.
     first = next((g for g in windows if 0 in g["layers"]), windows[0])
     taken = set(reserved)
 
@@ -182,17 +183,58 @@ def plan_resize(project, scenes, info, left, top, right, bottom):
         if fits(g):
             taken |= _cells(g["to_x"], g["to_y"], nw, nh)
             continue
-        if copied & old[id(g)]:
-            raise ValueError(tr("Layer {n}'s cells are copied by the scene code, so the editor can't move them out "
-                                "of the way to make the place bigger.", n=g["layers"][0] + 1))
         spot = _free_spot(taken, nw, nh)
         if spot is None:
             raise ValueError(tr("The grid has no room for all of this place's layers at {w}×{h}.", w=nw, h=nh))
         g["to_x"], g["to_y"], g["moves"] = spot[0], spot[1], True
         taken |= _cells(spot[0], spot[1], nw, nh)
-    return {"size": [nw, nh], "was": [w, h], "sides": sides, "windows": windows,
-            "shift": [16 * left, 16 * top], "reserved": reserved,
-            "code": code_positions(project, scenes, info) if (left or top) else []}
+
+    def delta(g):
+        return g["to_x"] + left - g["x"], g["to_y"] + top - g["y"]
+
+    def cell_move(x, y):
+        """Where a grid cell's contents go; a coordinate worked out while
+        playing (None) comes from where someone stands, on layer 0."""
+        g = first
+        if x is not None and y is not None:
+            g = next((g for g in windows if (x, y) in old[id(g)]), None)
+            if g is None:
+                return x, y  # spare cells off to the side stay
+        dx, dy = delta(g)
+        return (None if x is None else (x + dx) % 128), (None if y is None else (y + dy) % 128)
+    code, problems = {}, []
+    moving = left or top or any(g["moves"] for g in windows)
+    if moving:
+        found = codeshift.find(project, scenes, info)
+        code, problems = codeshift.edits_for(found, spot_shift=(16 * left, 16 * top) if (left or top) else None,
+                                             cell_move=cell_move)
+        if left or top:
+            more, trouble = codeshift.compared(project, scenes, info, (left, top))
+            for path, changes in more.items():
+                code.setdefault(path, []).extend(changes)
+            problems += trouble
+    return {"size": [nw, nh], "was": [w, h], "sides": sides, "windows": windows, "old": old,
+            "shift": [16 * left, 16 * top], "reserved": reserved, "code": code, "problems": problems,
+            "cell_move": cell_move}
+
+
+def code_trouble(problems):
+    """A message for numbers in scene code the editor can't move, or None."""
+    if not problems:
+        return None
+    p = problems[0]
+    where = f"{p['file']}:{p['line']}"
+    more = len(problems) - 1
+    why = {"shared": tr("{where} ({call}) puts something at a spot in code another place runs too.",
+                        where=where, call=p["call"]),
+           "named": tr("{where} ({call}) names its spot with a constant rather than a number.",
+                       where=where, call=p["call"]),
+           "unreached": tr("{where} ({call}) puts something at a spot, and the editor can't tell which place runs it.",
+                           where=where, call=p["call"]),
+           "computed": tr("{where} tests a position ({call}) in a way the editor can't follow, so the place can only "
+                          "grow on the right and at the bottom.", where=where, call=p["call"])}[p["why"]]
+    return tr("The scene code has positions the editor can't move safely, so the place can't change this way. "
+              "{why}", why=why) + (" " + tr("({n} more like it.)", n=more) if more else "")
 
 
 def _free_spot(taken, w, h):
@@ -218,10 +260,12 @@ def resize(project, scenes, info, left, top, right, bottom):
     """Make the place bigger; inside the caller's transaction. Returns the plan
     carried out (plan_resize)."""
     plan = plan_resize(project, scenes, info, left, top, right, bottom)
+    trouble = code_trouble(plan["problems"])
+    if trouble:
+        raise ValueError(trouble)
     if plan["code"]:
-        raise ValueError(tr("This place's scene code puts people and the camera at {n} spots counted from its "
-                            "top-left corner, and the editor can't shift those yet. Make it bigger on the right or "
-                            "at the bottom for now.", n=len(plan["code"])))
+        _before_code_changes(project, scenes)
+        codeshift.apply(plan["code"])
     w, h = plan["was"]
     nw, nh = plan["size"]
     left, top = plan["sides"][0], plan["sides"][1]
@@ -229,28 +273,37 @@ def resize(project, scenes, info, left, top, right, bottom):
     for tg in _grids(info):
         planes = tg.planes
         fill = _fill(planes, windows, w, h, plan["reserved"])
-        for g in windows:
-            if g["moves"]:
-                for name, rows in planes.items():
-                    block = [[rows[(g["y"] + j) % 128][(g["x"] + i) % 128] for i in range(w)] for j in range(h)]
-                    for j in range(h):
-                        for i in range(w):
-                            rows[(g["y"] + j) % 128][(g["x"] + i) % 128] = fill[name]
-                    for j in range(h):
-                        for i in range(w):
-                            rows[(g["to_y"] + top + j) % 128][(g["to_x"] + left + i) % 128] = block[j][i]
-        # The new cells: whatever was there before is nothing of this place's.
-        for g in windows:
-            inside = _cells(g["to_x"] + left, g["to_y"] + top, w, h)
-            for (x, y) in _cells(g["to_x"], g["to_y"], nw, nh) - inside:
-                for name, rows in planes.items():
-                    rows[y][x] = fill[name]
+        for name, rows in planes.items():
+            blocks = [[[rows[(g["y"] + j) % 128][(g["x"] + i) % 128] for i in range(w)] for j in range(h)]
+                      for g in windows]
+            for g in windows:
+                for j in range(h):
+                    for i in range(w):
+                        rows[(g["y"] + j) % 128][(g["x"] + i) % 128] = fill[name]
+            for g, block in zip(windows, blocks):
+                for (x, y) in _cells(g["to_x"], g["to_y"], nw, nh):
+                    rows[y][x] = fill[name]  # new cells: whatever was there is nothing of this place's
+                for j in range(h):
+                    for i in range(w):
+                        rows[(g["to_y"] + top + j) % 128][(g["to_x"] + left + i) % 128] = block[j][i]
         gridmod.save_tables(tg)
+    if left or top or any(g["moves"] for g in windows):
+        _move_markers_by(project, info, plan["cell_move"])
     _write_frame(info, nw, nh, windows)
     if left or top:
         shift_positions(project, scenes, info, 16 * left, 16 * top, None)
     project.refresh(info)
     return plan
+
+
+def _before_code_changes(project, scenes):
+    """Name the pointers of every table edit while they still match the build
+    (modgen.fingerprint), so they follow the scene code when it is rebuilt."""
+    from .modgen import Overrides, generate, name_pointers
+    ov = Overrides(project.root)
+    if name_pointers(ov, scenes):
+        ov.save()
+    generate(project.root, scenes, Overrides(project.root))
 
 
 def _write_frame(info, nw, nh, windows):
@@ -429,149 +482,6 @@ def _shift_map_files(info, dx, dz, box):
     return moved
 
 
-# ---- positions in the scene code -------------------------------------------------
-
-_PARAMS_CACHE = {}
-RELATIVE = re.compile(r"^(d[xyz]$|delta|offset|step|speed|distance|radius)", re.I)
-GRID = re.compile(r"MapGrid|Metatile|Cell", re.I)
-
-
-# A function's declaration or definition: a return type before its name on the line.
-DECLARATION = re.compile(r"^[ \t]*(?:(?:static|inline|const|extern|INLINE)\s+)*[A-Za-z_]\w*[\s\*]+(\w+)\s*"
-                         r"\(([^;{}()]*)\)\s*(?:\{|;)", re.M)
-NOT_A_SPOT = re.compile(r"By|Offset|Relative|Delta|Shake", re.I)  # moves by an amount, or shakes
-TABLE_ROW = re.compile(r"PLACEMENT|ENTRANCE|REGION")  # rows of the scene tables: those move through the editor's own copies
-
-
-def _signatures(texts):
-    """{function or macro: [parameter names]} from these sources."""
-    out = {}
-    for text in texts:
-        for m in re.finditer(r"#define\s+(\w+)\(([^)]*)\)", text):
-            out[m.group(1)] = [p.strip() for p in m.group(2).split(",")]
-        for m in DECLARATION.finditer(text):
-            params = m.group(2).strip()
-            if not params or params == "void" or m.group(1) in ("if", "while", "for", "switch", "return", "sizeof"):
-                continue
-            names = []
-            for p in params.split(","):
-                ids = re.findall(r"\w+", p)
-                if len(ids) < 2:  # a call, not a declaration
-                    names = None
-                    break
-                names.append(ids[-1])
-            if names:
-                out.setdefault(m.group(1), names)
-    return out
-
-
-def _position_args(params):
-    """[(i, j)] argument pairs that are a position in the place: x and z, or
-    ...X and ...Z (not offsets)."""
-    pairs = []
-    for i, p in enumerate(params):
-        if RELATIVE.match(p):
-            continue
-        if p == "x":
-            j = next((k for k, q in enumerate(params) if q == "z"), None)
-        elif p.endswith("X") and len(p) > 1:
-            j = next((k for k, q in enumerate(params) if q == p[:-1] + "Z"), None)
-        else:
-            continue
-        if j is not None:
-            pairs.append((i, j))
-    return pairs
-
-
-def _headers(tbs):
-    key = tbs
-    if key not in _PARAMS_CACHE:
-        texts = []
-        inc = os.path.join(os.path.dirname(tbs), "include")
-        for folder, _, files in os.walk(inc):
-            for f in files:
-                if f.endswith(".h"):
-                    with open(os.path.join(folder, f), encoding="utf-8", errors="replace") as fh:
-                        texts.append(fh.read())
-        _PARAMS_CACHE[key] = _signatures(texts)
-    return _PARAMS_CACHE[key]
-
-
-def _split_args(text, start):
-    """(args, end) of the call whose '(' is at start."""
-    depth, args, cur, i = 0, [], [], start
-    while i < len(text):
-        c = text[i]
-        if c == "(":
-            depth += 1
-            if depth > 1:
-                cur.append(c)
-        elif c == ")":
-            depth -= 1
-            if depth == 0:
-                args.append("".join(cur))
-                return args, i + 1
-            cur.append(c)
-        elif c == "," and depth == 1:
-            args.append("".join(cur))
-            cur = []
-        else:
-            cur.append(c)
-        i += 1
-    return None, start
-
-
-NUMBER = re.compile(r"\s*-?\d+\s*")
-
-
-def code_positions(project, scenes, info):
-    """[{file, line, call, x, z}] positions written as numbers in the scene code
-    of this place's scenes, found by parameter name (see the module's notes).
-    Code shared with another place's scenes is listed too, with "shared"."""
-    from .doors import _scene_files
-    mine = {s["overlay"] for s in _scene_rows(scenes, info)}
-    out = []
-    sigs = dict(_headers(project.tbs))
-    files = []
-    for ovl in sorted(mine):
-        try:
-            o = scenes.overlay(ovl)
-        except FileNotFoundError:
-            continue
-        shared = any(s["overlay"] == ovl and s not in _scene_rows(scenes, info) for s in scenes.scenes)
-        for path in _scene_files(project.tbs, o):
-            files.append((path, shared))
-    texts = {}
-    for path, _ in files:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            texts[path] = f.read()
-    for name, params in _signatures(texts.values()).items():
-        sigs.setdefault(name, params)
-    wanted = {name: _position_args(p) for name, p in sigs.items()}
-    wanted = {k: v for k, v in wanted.items() if v and not GRID.search(k) and not NOT_A_SPOT.search(k) and not TABLE_ROW.search(k)}
-    if not wanted:
-        return out
-    call = re.compile(r"\b(" + "|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) + r")\s*\(")
-    for path, shared in files:
-        text = texts[path]
-        for m in call.finditer(text):
-            line_start = text.rfind("\n", 0, m.start()) + 1
-            if text[line_start:m.start()].lstrip().startswith(("#define", "//", "*")):
-                continue
-            args, _ = _split_args(text, m.end() - 1)
-            if not args:
-                continue
-            for i, j in wanted[m.group(1)]:
-                if j >= len(args) or not NUMBER.fullmatch(args[i]) or not NUMBER.fullmatch(args[j]):
-                    continue
-                x, z = int(args[i]), int(args[j])
-                if (x, z) == (0, 0):
-                    continue  # put out of the way, not a spot in the place
-                out.append({"file": os.path.relpath(path, project.root), "line": text.count("\n", 0, m.start()) + 1,
-                            "call": m.group(1), "x": x, "z": z, "shared": shared})
-    return out
-
-
 # ---- moving an area --------------------------------------------------------------
 
 
@@ -593,15 +503,45 @@ def move_area(project, scenes, info, x, y, w, h, dx, dy, carry=True):
         raise ValueError(tr("The area would end up outside the place. Make the place bigger first."))
     windows = _windows(info)
     copies = _copies(project, scenes, info)
+    src_cells, dst_cells = set(), set()
     for g in windows:
-        area = _cells(g["x"] + x, g["y"] + y, w, h) | _cells(g["x"] + x + dx, g["y"] + y + dy, w, h)
-        for sx, sy, cw, ch, tx, ty in copies:
-            if area & (_cells(sx, sy, cw, ch) | _cells(tx, ty, cw, ch)):
-                raise ValueError(tr("The scene code copies cells in this area (a door that opens, a bridge that "
-                                    "lowers), so it can't be moved."))
+        src_cells |= _cells(g["x"] + x, g["y"] + y, w, h)
+        dst_cells |= _cells(g["x"] + x + dx, g["y"] + y + dy, w, h)
+    for sx, sy, cw, ch, tx, ty in copies:
+        for rect in (_cells(sx, sy, cw, ch), _cells(tx, ty, cw, ch)):
+            if (rect & src_cells and not rect <= src_cells) or (rect & dst_cells - src_cells):
+                raise ValueError(tr("The scene code copies cells across this area's edge or where it would land "
+                                    "(a door that opens, a bridge that lowers), so it can't be moved there."))
     reserved = set()
     for sx, sy, cw, ch, tx, ty in copies:
         reserved |= _cells(sx, sy, cw, ch) | _cells(tx, ty, cw, ch)
+    # Pixels count from layer 0's offset, the window from bounds left and top on.
+    bx, bz = info.bounds[0] * 8, info.bounds[1] * 8
+    box = [bx + x * 16, bz + y * 16, bx + (x + w) * 16, bz + (y + h) * 16]
+    found = codeshift.find(project, scenes, info)
+
+    def px(f, k):
+        a = f["args"][k]
+        if a["value"] is None:
+            return None
+        return a["value"] >> 16 if f["fixed"] and a["form"] != "fixed" else a["value"]
+
+    def in_box(f):
+        x_, z_ = px(f, 0), px(f, 1)
+        return x_ is not None and z_ is not None and _in(box, x_, z_)
+    spots = [f for f in found if f["kind"] == "spot" and in_box(f)]
+    cells = [f for f in found if f["kind"] != "spot"]
+    edits, problems = codeshift.edits_for(spots, spot_shift=(16 * dx, 16 * dy)) if carry else ({}, [])
+    more, trouble = codeshift.edits_for(cells, cell_move=lambda cx, cy: ((cx + dx) % 128, (cy + dy) % 128)
+                                        if (cx, cy) in src_cells else (cx, cy))
+    for path, changes in more.items():
+        edits.setdefault(path, []).extend(changes)
+    message = code_trouble(problems + trouble)
+    if message:
+        raise ValueError(message)
+    if edits:
+        _before_code_changes(project, scenes)
+        codeshift.apply(edits)
     for tg in _grids(info):
         planes = tg.planes
         fill = _fill(planes, windows, W, H, reserved)
@@ -616,14 +556,29 @@ def move_area(project, scenes, info, x, y, w, h, dx, dy, carry=True):
                         rows[(g["y"] + y + dy + j) % 128][(g["x"] + x + dx + i) % 128] = block[j][i]
         gridmod.save_tables(tg)
     moved = 0
-    # Pixels count from layer 0's offset, the window from bounds left and top on.
-    bx, bz = info.bounds[0] * 8, info.bounds[1] * 8
-    box = [bx + x * 16, bz + y * 16, bx + (x + w) * 16, bz + (y + h) * 16]
     if carry:
         moved += shift_positions(project, scenes, info, dx * 16, dy * 16, box)
         moved += _move_markers(project, info, windows, x, y, w, h, dx, dy)
-    code = [c for c in code_positions(project, scenes, info) if _in(box, c["x"], c["z"])]
+    code = sum(len(v) for v in edits.values())
     return {"moved": moved, "code": code}
+
+
+def _move_markers_by(project, info, cell_move):
+    """Chests and stones (spots.tsv, grid cells) to where their cells went."""
+    if not project.has_markers(info):
+        return 0
+    path, t = project.load_markers(info)
+    n = 0
+    for r in t.rows:
+        if tuple(r[:3]) == (0xFF, 0xFF, 0xFF):
+            continue
+        new = cell_move(r[0], r[1])
+        if new != (r[0], r[1]):
+            r[0], r[1] = new
+            n += 1
+    if n:
+        t.save()
+    return n
 
 
 def _move_markers(project, info, windows, x, y, w, h, dx, dy):

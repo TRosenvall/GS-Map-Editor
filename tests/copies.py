@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import subprocess
 
 
 def mirror(real, mine, copy):
@@ -17,3 +18,19 @@ def mirror(real, mine, copy):
                 os.path.join(real, name), os.path.join(mine, name))
         else:
             os.symlink(os.path.join(real, name), os.path.join(mine, name))
+
+
+def untouched(real):
+    """A check that the real source is as it was: call it once to note how
+    it stands, and the result again to compare (git status and the changed
+    files' contents). A copy writing through one of its links shows up here."""
+    def state():
+        try:
+            out = subprocess.run(["git", "-C", real, "status", "--porcelain"], capture_output=True, text=True,
+                                 check=True).stdout
+            diff = subprocess.run(["git", "-C", real, "diff"], capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        return out, diff
+    before = state()
+    return lambda: before is None or state() == before
