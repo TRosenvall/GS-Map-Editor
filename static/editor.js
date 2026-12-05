@@ -1368,7 +1368,7 @@ $('#cv').addEventListener('mousedown', e => {
 });
 window.addEventListener('mouseup', e => {
   if (painting) { painting = false; finishStroke(); }
-  if (S.tool === 'stamp' && S.sel && S.sel.dragging) stampUp();
+  if (S.tool === 'stamp' && ((S.sel && S.sel.dragging) || S.moveDrag)) stampUp();
   if (S.pointDrag) endPointDrag(e);
   if (S.drag) {
     const mk = S.drag; S.drag = null;
@@ -1768,12 +1768,20 @@ function setStampMode(mode) {
   S.stampMode = mode; S.sel = null; clearOverlay();
   $('#stampCopy').classList.toggle('on', mode === 'copy');
   $('#stampPaste').classList.toggle('on', mode === 'paste');
+  $('#stampMove').classList.toggle('on', mode === 'move');
   $('#stampPaste').disabled = !S.clip;
+  $('#stampMoveRow').style.display = mode === 'move' ? '' : 'none';
+  S.moveSel = null; S.moveDrag = null;
   updateStampInfo();
 }
 
 function updateStampInfo() {
   const c = S.clip;
+  if (S.stampMode === 'move') {
+    $('#stampInfo').innerHTML = S.moveSel ? T('Now drag the area to where it should go. Esc picks another area.')
+      : T('Drag on the map to pick the area to move.');
+    return;
+  }
   $('#stampInfo').innerHTML = !c ? T('Drag on the map to copy an area.')
     : `${S.stampMode === 'paste' ? T('Click to paste') : T('Drag to copy a new area')} · ${T('clipboard {w}×{h} from {place}', { w: c.w, h: c.h, place: `<b>${esc(c.from)}</b>` })}` +
       (S.map && !stampFits(c) ? `<br><span class="err">${T('This map uses a different block set; the stamp can only be pasted into maps sharing its blocks.')}</span>` : '');
@@ -1831,6 +1839,13 @@ function objectTester(l) {
 function stampDown(x, y) {
   const m = S.map;
   if (x < 0 || y < 0 || x >= m.size[0] || y >= m.size[1]) return;
+  if (S.stampMode === 'move') {
+    const a = S.moveSel;
+    if (a && x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h) S.moveDrag = { sx: x, sy: y, dx: 0, dy: 0 };
+    else { S.moveSel = null; S.sel = { x0: x, y0: y, x1: x, y1: y, dragging: true }; }
+    drawStampOverlay();
+    return;
+  }
   if (S.stampMode === 'copy') { S.sel = { x0: x, y0: y, x1: x, y1: y, dragging: true }; drawStampOverlay(); }
   else pasteStamp(x, y);
 }
@@ -1839,11 +1854,17 @@ function stampMove(x, y) {
   const m = S.map;
   x = Math.max(0, Math.min(m.size[0] - 1, x)); y = Math.max(0, Math.min(m.size[1] - 1, y));
   if (S.sel && S.sel.dragging) { S.sel.x1 = x; S.sel.y1 = y; }
+  if (S.moveDrag) {
+    const a = S.moveSel, d = S.moveDrag;
+    d.dx = Math.max(-a.x, Math.min(m.size[0] - a.x - a.w, x - d.sx));
+    d.dy = Math.max(-a.y, Math.min(m.size[1] - a.y - a.h, y - d.sy));
+  }
   S.hoverCell = [x, y];
   drawStampOverlay();
 }
 
 function stampUp() {
+  if (S.stampMode === 'move') return moveUp();
   const m = S.map, s = S.sel; s.dragging = false;
   const x0 = Math.min(s.x0, s.x1), y0 = Math.min(s.y0, s.y1), w = Math.abs(s.x1 - s.x0) + 1, h = Math.abs(s.y1 - s.y0) + 1;
   const layers = m.layers.map(l => l.priority ? l : null);
@@ -1878,6 +1899,29 @@ function stampUp() {
   status(T('Copied {w}×{h}. Click to paste (here or in another map with the same block set); Esc to copy again.', { w, h }));
 }
 
+// Move area: pick an area, then drag it; the server moves its cells (every layer,
+// walkability and height) and, if asked, the people, chests and arrival points in it.
+async function moveUp() {
+  const s = S.sel;
+  if (s && s.dragging) {
+    s.dragging = false;
+    S.moveSel = { x: Math.min(s.x0, s.x1), y: Math.min(s.y0, s.y1), w: Math.abs(s.x1 - s.x0) + 1, h: Math.abs(s.y1 - s.y0) + 1 };
+    S.sel = null; updateStampInfo(); drawStampOverlay();
+    return;
+  }
+  const a = S.moveSel, d = S.moveDrag; S.moveDrag = null;
+  if (!a || !d || (!d.dx && !d.dy)) { drawStampOverlay(); return; }
+  if (!await saveFirst()) { drawStampOverlay(); return; }
+  const n = S.map.number;
+  const r = await api(`/api/map/${n}/move-area`, { x: a.x, y: a.y, w: a.w, h: a.h, dx: d.dx, dy: d.dy, carry: $('#stampCarry').checked });
+  if (r.error) { drawStampOverlay(); return status(`<span class="err">${esc(r.error)}</span>`); }
+  await reopenPlace();
+  refreshUndoSave();
+  S.moveSel = { x: a.x + d.dx, y: a.y + d.dy, w: a.w, h: a.h }; drawStampOverlay(); updateStampInfo();
+  status(`<span class="ok">${T('Moved the area.')}</span>` + (r.moved ? ' ' + T('{n} thing(s) in it moved with it.', { n: r.moved }) : '')
+    + (r.code ? ` <span class="warn">${T('The scene code still puts people or the camera at {n} spot(s) where the area was.', { n: r.code })}</span>` : ''));
+}
+
 function drawStampThumb(x0, y0, w, h) {
   const t = $('#stampThumb'), src = $('#cv'), z = +$('#zoom').value, s = 16 * z;
   const sc = Math.min(1, 270 / (w * 16));
@@ -1889,6 +1933,19 @@ function drawStampThumb(x0, y0, w, h) {
 function drawStampOverlay() {
   const ov = $('#ov'), g = ov.getContext('2d'), z = +$('#zoom').value, s = 16 * z;
   g.clearRect(0, 0, ov.width, ov.height);
+  if (S.stampMode === 'move') {
+    const a = S.moveSel || (S.sel && { x: Math.min(S.sel.x0, S.sel.x1), y: Math.min(S.sel.y0, S.sel.y1),
+      w: Math.abs(S.sel.x1 - S.sel.x0) + 1, h: Math.abs(S.sel.y1 - S.sel.y0) + 1 });
+    if (!a) return;
+    const d = S.moveDrag || { dx: 0, dy: 0 };
+    if (d.dx || d.dy) {
+      g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(a.x * s, a.y * s, a.w * s, a.h * s);
+      g.globalAlpha = 0.85; g.drawImage($('#cv'), a.x * s, a.y * s, a.w * s, a.h * s, (a.x + d.dx) * s, (a.y + d.dy) * s, a.w * s, a.h * s); g.globalAlpha = 1;
+    }
+    g.fillStyle = 'rgba(88,166,255,0.15)'; g.fillRect((a.x + d.dx) * s, (a.y + d.dy) * s, a.w * s, a.h * s);
+    g.strokeStyle = '#58a6ff'; g.lineWidth = 2; g.strokeRect((a.x + d.dx) * s + 1, (a.y + d.dy) * s + 1, a.w * s - 2, a.h * s - 2);
+    return;
+  }
   if (S.stampMode === 'copy' && S.sel) {
     const x0 = Math.min(S.sel.x0, S.sel.x1), y0 = Math.min(S.sel.y0, S.sel.y1);
     const w = Math.abs(S.sel.x1 - S.sel.x0) + 1, h = Math.abs(S.sel.y1 - S.sel.y0) + 1;
@@ -2769,6 +2826,7 @@ $('#importApply').onclick = async () => {
 
 $('#stampCopy').onclick = () => setStampMode('copy');
 $('#stampPaste').onclick = () => setStampMode('paste');
+$('#stampMove').onclick = () => setStampMode('move');
 $('#stampObjects').onchange = drawStampOverlay;
 $('#cv').addEventListener('mouseleave', () => { S.hoverCell = null; S.lastMove = null; if (S.tool === 'stamp' && !(S.sel && S.sel.dragging)) drawStampOverlay(); });
 try { S.clip = JSON.parse(localStorage.getItem('gsmap.clip')); } catch (e) { S.clip = null; }
@@ -3253,6 +3311,45 @@ async function afterHistory(r) {
 function placeLabel(n) { const m = S.maps?.find(x => x.number === n); return m ? (m.label || m.folder) : null; }
 $('#save').onclick = doSave;
 $('#resetMap').onclick = resetPlace;
+
+// Place size: squares added on each side (gsmap/reshape.py).
+const PSZ = ['pszTop', 'pszLeft', 'pszRight', 'pszBottom'];
+let pszTimer = null;
+function pszSides() { const v = PSZ.map(id => Math.max(0, parseInt($('#' + id).value, 10) || 0)); return { top: v[0], left: v[1], right: v[2], bottom: v[3] }; }
+async function pszCheck() {
+  const m = S.map, s = pszSides();
+  const w = m.size[0] + s.left + s.right, h = m.size[1] + s.top + s.bottom;
+  $('#pszNew').textContent = T('New size: {w}×{h} squares', { w, h });
+  $('#pszGo').disabled = true;
+  if (!s.left && !s.top && !s.right && !s.bottom) { $('#pszMsg').innerHTML = ''; return; }
+  const r = await api(`/api/map/${m.number}/resize`, { ...s, dry: true });
+  if (r.error) { $('#pszMsg').innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
+  if (r.code && (s.left || s.top)) {
+    $('#pszMsg').innerHTML = `<span class="err">${T("This place's scene code puts people and the camera at {n} spots counted from its top-left corner, and the editor can't shift those yet. Make it bigger on the right or at the bottom for now.", { n: r.code })}</span>`;
+    return;
+  }
+  $('#pszMsg').innerHTML = `<span class="ok">${T('This works.')}</span>` + (r.moves ? ' ' + T("Some of the place's layers move to another part of the grid to make room.") : '');
+  $('#pszGo').disabled = false;
+}
+$('#sizeBtn').onclick = () => {
+  if (!S.map) return;
+  $('#pszNow').textContent = T('Now {w}×{h} squares. Add squares on any side; new squares start empty, ready to paint.', { w: S.map.size[0], h: S.map.size[1] });
+  PSZ.forEach(id => { $('#' + id).value = 0; });
+  $('#pszMsg').innerHTML = ''; $('#pszGo').disabled = true; $('#pszNew').textContent = '';
+  $('#psz').style.display = 'flex';
+};
+PSZ.forEach(id => { $('#' + id).oninput = () => { clearTimeout(pszTimer); pszTimer = setTimeout(pszCheck, 250); }; });
+$('#pszClose').onclick = () => { $('#psz').style.display = 'none'; };
+$('#pszGo').onclick = async () => {
+  if (!await saveFirst()) return;
+  $('#pszGo').disabled = true;
+  const r = await api(`/api/map/${S.map.number}/resize`, pszSides());
+  if (r.error) { $('#pszMsg').innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
+  $('#psz').style.display = 'none';
+  await reopenPlace();
+  refreshUndoSave();
+  status(`<span class="ok">${T('This place is now {w}×{h} squares.', { w: r.size[0], h: r.size[1] })}</span>`);
+};
 $('#build').onclick = doBuild;
 $('#play').onclick = doPlay;
 for (const b of document.querySelectorAll('#tools button')) b.onclick = () => setTool(b.dataset.tool);
@@ -3272,7 +3369,7 @@ window.addEventListener('keydown', e => {
   if (isTyping(e.target)) return;  // typing isn't a shortcut
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); (e.shiftKey ? $('#redo') : $('#undo')).click(); return; }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (dirtyCount()) doSave(); return; }
-  if (e.key === 'Escape' && S.tool === 'stamp') { setStampMode('copy'); return; }
+  if (e.key === 'Escape' && S.tool === 'stamp') { setStampMode(S.stampMode === 'move' ? 'move' : 'copy'); return; }
   if (e.key.toLowerCase() === 'f' && !e.metaKey && !e.ctrlKey && $('#fillBox').style.display !== 'none') { $('#fill').checked = !$('#fill').checked; return; }
   const t = { v: 'view', b: 'block', c: 'collision', h: 'shape', k: 'chest', e: 'events', d: 'doors', p: 'points', s: 'stamp' }[e.key.toLowerCase()];
   if (t && !e.metaKey && !e.ctrlKey) setTool(t);

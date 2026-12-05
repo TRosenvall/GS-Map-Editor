@@ -343,11 +343,8 @@ class MapInfo:
         info = cls.__new__(cls)
         info.number, info.folder, info.games_root = number, folder, games_root
         info.path = os.path.join(folder, layout.MAP_HEADER)
-        _, header = read_rows(info.path)
-        vals = [int(v) for v in header[0][:12]]
-        info.bounds, info.priority, info.char_base = vals[0:4], vals[4:7], vals[7:10]
-        _, layers = read_rows(os.path.join(folder, "layers.tsv"))
-        info.layers = [[int(v) for v in r[:8]] for r in layers][:3]
+        info._frame_stamp = None
+        info.read_frame()
         info.sources, info.spots = {}, None
         _, contents = read_rows(os.path.join(folder, "contents.tsv"))
         for block, file, *_ in contents:
@@ -392,6 +389,24 @@ class MapInfo:
         self.palette = None  # display name when a recolour palette is used
         self.resources = None  # from gMaps, see Project._read_directory
         self.alternates = []  # further gMaps rows naming this map
+
+    def read_frame(self):
+        """The header's bounds, priorities and char bases and the layers'
+        offsets (table layout), again when header.tsv or layers.tsv changed:
+        a place resized, or the resize undone. True if they were read."""
+        if not self.tables_layout():
+            return False
+        layers_path = os.path.join(self.folder, "layers.tsv")
+        stamp = tuple(_stamp(p) for p in (self.path, layers_path))
+        if stamp == getattr(self, "_frame_stamp", None):
+            return False
+        _, header = read_rows(self.path)
+        vals = [int(v) for v in header[0][:12]]
+        self.bounds, self.priority, self.char_base = vals[0:4], vals[4:7], vals[7:10]
+        _, layers = read_rows(layers_path)
+        self.layers = [[int(v) for v in r[:8]] for r in layers][:3]
+        self._frame_stamp = stamp
+        return True
 
     @property
     def size(self):
@@ -791,6 +806,10 @@ class Project:
                 tiles[e] = tile
                 atlas.paste(tile, (ox + (k % 2) * 8, oy + (k // 2) * 8))
         return atlas
+
+    def refresh(self, info):
+        """Read the place's frame again if its files changed (MapInfo.read_frame)."""
+        return info.read_frame()
 
     def layer_origin(self, info, li):
         """Top-left cell of layer `li` in the 128x128 grid."""

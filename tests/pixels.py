@@ -18,6 +18,8 @@ from PIL import Image  # noqa: E402
 
 from gsmap import fsio, images, layout, sprites, tileset  # noqa: E402
 from gsmap.project import Project  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+from copies import mirror  # noqa: E402
 
 source = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/gs_project/alchemy")
 failed = 0
@@ -35,21 +37,6 @@ def refused(what, fn):
         check(what, False, "accepted")
     except ValueError:
         check(what, True)
-
-
-def mirror(real, mine, copy):
-    """mine/ as real/: the entries in `copy` (relative paths, nested with /)
-    copied or made real, everything else linked."""
-    os.makedirs(mine, exist_ok=True)
-    for name in os.listdir(real):
-        here = [c.split("/", 1)[1] for c in copy if "/" in c and c.split("/", 1)[0] == name]
-        if here:
-            mirror(os.path.join(real, name), os.path.join(mine, name), here)
-        elif name in copy:
-            (shutil.copytree if os.path.isdir(os.path.join(real, name)) else shutil.copy)(
-                os.path.join(real, name), os.path.join(mine, name))
-        else:
-            os.symlink(os.path.join(real, name), os.path.join(mine, name))
 
 
 def meta(path):

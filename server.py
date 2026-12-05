@@ -38,6 +38,7 @@ from gsmap.scene_cells import room_changes
 from gsmap.sceneedit import scene_tables
 from gsmap.chests import ChestEditor
 from gsmap.doors import DoorEditor
+from gsmap import reshape as reshapemod
 from gsmap.events import AT_SCENE_POINT
 from gsmap.checks import Checker
 from gsmap.encounters import Encounters
@@ -552,6 +553,9 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 return self.send_json({"error": "forbidden"}, 403)
             i18n.begin(self.headers)
             path = self.path.split("?")[0]
+            framed = re.match(r"/api/map/(\w+)", path)
+            if framed and framed.group(1) in project.maps and project.refresh(project.maps[framed.group(1)]):
+                cache.drop(lambda k: True)  # resized, or a resize undone: pictures of it are another size now
             auth = self.authorized()
             if not auth:
                 return self.send_bytes(
@@ -866,6 +870,9 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 return self.send_json({"error": "forbidden"}, 403)
             i18n.begin(self.headers)
             path = self.path.split("?")[0]
+            framed = re.match(r"/api/map/(\w+)", path)
+            if framed and framed.group(1) in project.maps and project.refresh(project.maps[framed.group(1)]):
+                cache.drop(lambda k: True)  # resized, or a resize undone: pictures of it are another size now
             if not self.authorized() or self.authorized() == "query":
                 return self.send_json({"error": "forbidden"}, 403)
             # Writes must come from the editor page itself: a custom header
@@ -1045,6 +1052,35 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                             return self.send_json({"error": str(e)}, 409)
                         forget_loaded()
                     return self.send_json({"ok": True, **r})
+                m = re.fullmatch(r"/api/map/(\w+)/(resize|move-area)", path)
+                if m and m.group(1) in project.maps:
+                    info = project.maps[m.group(1)]
+                    try:
+                        if m.group(2) == "resize":
+                            sides = [int(body.get(k, 0)) for k in ("left", "top", "right", "bottom")]
+                            if body.get("dry"):
+                                plan = reshapemod.plan_resize(project, scenes(), info, *sides)
+                                return self.send_json({"ok": True, "size": plan["size"], "code": len(plan["code"]),
+                                                       "moves": sum(g["moves"] for g in plan["windows"])})
+                            with writing(N_("resizing a place"), m.group(1)):
+                                try:
+                                    plan = reshapemod.resize(project, scenes(), info, *sides)
+                                except (ValueError, TypeError):
+                                    fsio.abort()
+                                    raise
+                            cache.drop(lambda k: True)
+                            return self.send_json({"ok": True, "size": plan["size"]})
+                        with writing(N_("moving an area"), m.group(1)):
+                            try:
+                                r = reshapemod.move_area(project, scenes(), info, *[int(body[k]) for k in
+                                                         ("x", "y", "w", "h", "dx", "dy")], carry=bool(body.get("carry", True)))
+                            except (ValueError, TypeError, KeyError):
+                                fsio.abort()
+                                raise
+                        cache.drop(lambda k: True)
+                        return self.send_json({"ok": True, "moved": r["moved"], "code": len(r["code"])})
+                    except (ValueError, TypeError, KeyError) as e:
+                        return self.send_json({"error": str(e)}, 409)
                 if path == "/api/world/reset":
                     with writing(N_("resetting the world map"), "world"):
                         try:

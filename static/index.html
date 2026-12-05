@@ -124,7 +124,13 @@
   .gbabox { width: 200px; min-height: 58px; background: #f4f4f4; color: #222; border: 3px solid #3a5ca8; border-radius: 6px; padding: 5px 7px;
             font: 12px/16px ui-monospace, monospace; white-space: pre; box-shadow: 0 2px 0 #1b2f66; }
   .gbabox.long { border-color: var(--bad); }
-  #ptc, #exp, #upd { position: fixed; inset: 0; background: #000a; z-index: 50; display: none; align-items: center; justify-content: center; }
+  #ptc, #exp, #upd, #psz { position: fixed; inset: 0; background: #000a; z-index: 50; display: none; align-items: center; justify-content: center; }
+  #psz .ex { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; width: min(440px, 94vw); padding: 16px 18px; }
+  #psz .psz { display: grid; grid-template-columns: 1fr auto 1fr; grid-template-areas: ". top ." "left mid right" ". bottom ."; gap: 8px; align-items: center; justify-items: center; margin-top: 12px; }
+  #psz .psz label { display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text); }
+  #psz .psz input { width: 64px; text-align: center; }
+  .psz-top { grid-area: top; } .psz-left { grid-area: left; } .psz-right { grid-area: right; } .psz-bottom { grid-area: bottom; }
+  .psz-mid { grid-area: mid; color: var(--muted); font-size: 12px; text-align: center; min-width: 120px; }
   #ptc .ex, #exp .ex, #upd .ex { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; width: min(640px, 94vw); padding: 16px 18px; }
   #ptc > .ex > label, #exp label { display: block; color: var(--muted); font-size: 12px; margin: 10px 0 3px; }
   #exp input, #exp textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 6px; font: inherit; }
@@ -220,6 +226,7 @@
     <button id="undo" disabled title="Undo (⌘Z)">Undo</button>
     <button id="redo" disabled title="Redo (⇧⌘Z)">Redo</button>
     <button id="save" class="primary" disabled>Saved</button>
+    <button id="sizeBtn" title="Make this place bigger on any side">Place size…</button>
     <button id="resetMap" title="Put this place back as the original game has it">Reset place…</button>
     <button id="connBtn" title="See how this place connects to the rest of the game">Connections</button><button id="atlasBtn" title="Every place on one map, joined by its doors">Atlas</button><button id="spritesBtn" title="See every sprite's pictures, change their colours or bring in new pictures">Sprites</button><button id="imagesBtn" title="The game's other pictures (title screens, menu icons, monsters, effects): save them to draw on, or bring in new ones">Images</button><button id="battlesBtn" title="The random battles in this place: how often, and which enemies">Battles…</button>
     <button id="check" title="Look for problems your changes would cause in the game">Check<span id="checkBadge" style="display:none"></span></button>
@@ -282,7 +289,8 @@
   </div>
   <h2 id="stampTitle" style="display:none">Stamp</h2>
   <div id="stampPanel">
-    <div class="row"><button id="stampCopy">Copy area</button><button id="stampPaste">Paste</button></div>
+    <div class="row"><button id="stampCopy">Copy area</button><button id="stampPaste">Paste</button><button id="stampMove" title="Pick an area up and put it somewhere else in this place">Move area</button></div>
+    <div class="row" id="stampMoveRow" style="display:none"><label><input type="checkbox" id="stampCarry" checked> Bring the people, chests and arrival points in it</label></div>
     <div class="row"><label><input type="checkbox" id="stampObjects"> Objects only</label>
       <label><input type="checkbox" id="stampWalk" checked> Walkability &amp; height</label></div>
     <div id="stampInfo" class="note" style="color:var(--muted);font-size:12px">Drag on the map to copy an area.</div>
@@ -345,6 +353,20 @@
   <div id="exMsg" style="margin-top:10px;min-height:20px"></div>
   <div class="row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
     <button id="exReveal" style="display:none">Show in Finder</button><button id="exClose">Close</button><button id="exGo" class="primary">Export</button></div>
+</div></div>
+<div id="psz" class="modal"><div class="ex">
+  <h2 style="margin:0 0 4px;font-size:16px">Place size</h2>
+  <div class="note" id="pszNow"></div>
+  <div class="psz">
+    <label class="psz-top">Up <input id="pszTop" type="number" min="0" max="120" value="0"></label>
+    <label class="psz-left">Left <input id="pszLeft" type="number" min="0" max="120" value="0"></label>
+    <span class="psz-mid" id="pszNew"></span>
+    <label class="psz-right">Right <input id="pszRight" type="number" min="0" max="120" value="0"></label>
+    <label class="psz-bottom">Down <input id="pszBottom" type="number" min="0" max="120" value="0"></label>
+  </div>
+  <div id="pszMsg" style="margin-top:10px;min-height:20px"></div>
+  <div class="row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+    <button id="pszClose">Cancel</button><button id="pszGo" class="primary" disabled>Make bigger</button></div>
 </div></div>
 <div id="upd" class="modal"><div class="ex">
   <h2 style="margin:0 0 4px;font-size:16px">Update the game source</h2>
