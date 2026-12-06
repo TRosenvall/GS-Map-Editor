@@ -1369,14 +1369,16 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                             else None  # one picture, or the whole strip
                         if action == "preview":
                             png = base64.b64decode((body.get("png") or "").split(",", 1)[-1])
-                            picture, report = sp.preview(sid, png, frame)
+                            picture, report = sp.preview(sid, png, frame, body.get("shape") or "fit",
+                                                         bool(body.get("dither")))
                             return self.send_json({**report, "png": "data:image/png;base64,"
                                                    + base64.b64encode(picture).decode()})
                         with writing(N_("a sprite's pictures") if action == "replace" else N_("a sprite's colours")):
                             try:
                                 if action == "replace":
                                     png = base64.b64decode((body.get("png") or "").split(",", 1)[-1])
-                                    report = sp.replace(sid, png, frame)
+                                    report = sp.replace(sid, png, frame, body.get("shape") or "fit",
+                                                        bool(body.get("dither")))
                                 else:
                                     report = sp.recolour(sid, body.get("swaps") or {})
                             except ValueError:
@@ -1429,10 +1431,15 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     png = base64.b64decode(data.split(",", 1)[-1])
                     with writing(N_("an imported image"), n):
                         try:
+                            size = body.get("size")
+                            size = (int(size[0]), int(size[1])) if isinstance(size, list) and len(size) == 2 else None
                             report = tilesetmod.import_image(
                                 project, project.maps[n], png, int(body.get("layer", 1)),
-                                dry_run=not body.get("apply"))
-                        except ValueError as e:
+                                dry_run=not body.get("apply"), size=size, shape=body.get("shape") or "fit",
+                                colours=body.get("colours") or "place", dither=bool(body.get("dither")),
+                                scenes=scenes(), row=body.get("row"))
+                            report["rows"] = tilesetmod.colour_rows(project, scenes(), project.maps[n])
+                        except (ValueError, TypeError) as e:
                             fsio.abort()
                             return self.send_json({"error": str(e)}, 409)
                         if body.get("apply"):

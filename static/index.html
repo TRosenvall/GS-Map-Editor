@@ -297,8 +297,18 @@
     <canvas id="stampThumb" width="0" height="0"></canvas>
     <div class="row" style="margin-top:10px"><button id="importBtn" title="Add your own picture to this map's tile set">Import image…</button>
       <select id="importLayer" title="Overlay: drawn over the ground, with a transparent background"><option value="1">Overlay</option><option value="0">Ground (L0)</option></select>
-      <input type="file" id="importFile" accept="image/png,image/gif,image/bmp" style="display:none"></div>
+      <input type="file" id="importFile" accept="image/png,image/gif,image/bmp,image/jpeg,image/webp" style="display:none"></div>
     <div id="importBox" style="display:none">
+      <div class="row imp-opts">
+        <label title="How big the picture becomes, in blocks of 16×16 pixels">Size <input id="impW" type="number" min="1" max="64" style="width:46px"> × <input id="impH" type="number" min="1" max="64" style="width:46px"> blocks</label>
+        <label title="Keep the picture's shape when its size changes"><input id="impKeep" type="checkbox" checked> keep shape</label>
+        <select id="impShape" title="When the shape differs: fit it whole with a clear border, fill the size and cut the edges, or stretch it"><option value="fit">Fit whole</option><option value="fill">Fill, cut edges</option><option value="stretch">Stretch</option></select>
+        <button id="impAsDrawn" title="Pixel for pixel, as drawn">As drawn</button>
+      </div>
+      <div class="row imp-opts">
+        <select id="impColours" title="Which colours the picture is drawn with"><option value="own">Colours of its own (15)</option><option value="place">This place's colours</option></select>
+        <label title="Blend where the colours fall short, so gradients come through as mixed pixels"><input id="impDither" type="checkbox"> blend colours</label>
+      </div>
       <img id="importPreview" style="image-rendering:pixelated;border:1px solid var(--line);max-width:100%;background:repeating-conic-gradient(#333 0 25%,#222 0 50%) 0 0/8px 8px">
       <div id="importInfo" class="note" style="color:var(--muted);font-size:12px"></div>
       <div class="row"><button id="importApply" class="primary">Add to tile set</button><button id="importCancel">Cancel</button></div>

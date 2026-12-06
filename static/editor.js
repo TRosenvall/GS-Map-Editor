@@ -2782,20 +2782,72 @@ $('#importBtn').onclick = () => {
   if (!S.map.own_tileset) return explainNoImport();
   $('#importFile').value = ''; $('#importFile').click();
 };
+// The picture's own size in pixels, and the import's choices: its size in
+// blocks (or as drawn), how its shape is kept, its colours and blending.
+const IMP = { src: null, asDrawn: true, timer: null, rows: null };
 $('#importFile').onchange = async () => {
   const f = $('#importFile').files[0]; if (!f) return;
   importData = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+  const img = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = importData; });
+  IMP.src = img ? [img.naturalWidth, img.naturalHeight] : null;
+  // Small pictures come in as drawn; bigger ones start 8 blocks on their longest side.
+  const w16 = IMP.src ? Math.ceil(IMP.src[0] / 16) : 4, h16 = IMP.src ? Math.ceil(IMP.src[1] / 16) : 4;
+  IMP.asDrawn = w16 * h16 <= 64 && w16 <= 16 && h16 <= 16;
+  if (IMP.asDrawn) { $('#impW').value = w16; $('#impH').value = h16; }
+  else { const k = 8 / Math.max(w16, h16); $('#impW').value = Math.max(1, Math.round(w16 * k)); $('#impH').value = Math.max(1, Math.round(h16 * k)); }
+  $('#impColours').value = 'own';
   await importPreview();
 };
+function impShapeKept(changed) {
+  if (!$('#impKeep').checked || !IMP.src) return;
+  const ratio = IMP.src[0] / IMP.src[1];
+  if (changed === 'w') $('#impH').value = Math.max(1, Math.round(+$('#impW').value / ratio));
+  else $('#impW').value = Math.max(1, Math.round(+$('#impH').value * ratio));
+}
+function impSoon() { clearTimeout(IMP.timer); IMP.timer = setTimeout(importPreview, 350); }
+$('#impW').oninput = () => { IMP.asDrawn = false; impShapeKept('w'); impSoon(); };
+$('#impH').oninput = () => { IMP.asDrawn = false; impShapeKept('h'); impSoon(); };
+$('#impKeep').onchange = () => { if ($('#impKeep').checked) { IMP.asDrawn = false; impShapeKept('w'); impSoon(); } };
+$('#impShape').onchange = () => { IMP.asDrawn = false; impSoon(); };
+$('#impAsDrawn').onclick = () => {
+  IMP.asDrawn = true;
+  if (IMP.src) { $('#impW').value = Math.ceil(IMP.src[0] / 16); $('#impH').value = Math.ceil(IMP.src[1] / 16); }
+  importPreview();
+};
+$('#impColours').onchange = importPreview;
+$('#impDither').onchange = importPreview;
+function importChoices() {
+  return {
+    png: importData, layer: +$('#importLayer').value,
+    size: IMP.asDrawn ? null : [+$('#impW').value, +$('#impH').value],
+    shape: $('#impShape').value, colours: $('#impColours').value, dither: $('#impDither').checked,
+  };
+}
 $('#importLayer').onchange = () => { if (importData) importPreview(); };
 async function importPreview() {
+  if (!importData) return;
   status(T('Fitting the image to this map’s colours…'));
-  const r = await api(`/api/map/${S.map.number}/import-image`, { png: importData, layer: +$('#importLayer').value });
+  let r = await api(`/api/map/${S.map.number}/import-image`, importChoices());
+  if (r.error && $('#impColours').value === 'own') {
+    // No colours of its own here: say why, and use the place's.
+    const why = r.error;
+    $('#impColours').value = 'place';
+    r = await api(`/api/map/${S.map.number}/import-image`, importChoices());
+    if (!r.error) r.ownWhy = why;
+  }
   if (r.error) { $('#importBox').style.display = 'none'; return status(`<span class="err">${esc(r.error)}</span>`); }
   $('#importBox').style.display = 'block';
-  $('#importPreview').src = r.preview; $('#importPreview').style.width = (r.cells[0] * 16 * 3) + 'px';
+  $('#impW').value = r.cells[0]; $('#impH').value = r.cells[1];
+  const ownOpt = $('#impColours').querySelector('option[value=own]');
+  ownOpt.disabled = !!(r.rows && r.rows.why);
+  ownOpt.title = r.rows && r.rows.why ? r.rows.why : '';
+  $('#importPreview').src = r.preview; $('#importPreview').style.width = Math.min(r.cells[0] * 16 * 3, 480) + 'px';
+  const colours = r.own_row != null ? T('15 colours of its own, in colour row {n}', { n: r.own_row })
+    : r.palette_row != null ? T('colours from palette row {n}', { n: r.palette_row }) : T('colours per tile');
   $('#importInfo').innerHTML = T('{w}×{h} blocks · {added} new tiles, {reused} reused', { w: r.cells[0], h: r.cells[1], added: r.new_tiles, reused: r.reused_tiles }) +
-    ' · ' + (r.palette_row != null ? T('colours from palette row {n}', { n: r.palette_row }) : T('colours per tile')) +
+    ' · ' + colours +
+    (r.source && !IMP.asDrawn ? ' · ' + T('from {w}×{h} pixels', { w: r.source[0], h: r.source[1] }) : '') +
+    (r.ownWhy ? `<br><span class="warn">${esc(r.ownWhy)}</span>` : '') +
     (r.retired_blocks ? `<br><span class="warn">${T('Makes room by retiring {n} unused block(s).', { n: r.retired_blocks })}</span>` : '') +
     `<br>${T('Room left afterwards: about {n} tiles. This is how it will look in game.', { n: r.free_tiles_left })}`;
   status(T('Preview ready. “Add to tile set” saves the tiles and blocks, then puts them on the Stamp clipboard.'));
@@ -2804,7 +2856,7 @@ $('#importCancel').onclick = () => { importData = null; $('#importBox').style.di
 $('#importApply').onclick = async () => {
   if (!await saveFirst()) return;
   const layer = +$('#importLayer').value, n = S.map.number;
-  const r = await api(`/api/map/${n}/import-image`, { png: importData, layer, apply: true });
+  const r = await api(`/api/map/${n}/import-image`, { ...importChoices(), apply: true });
   if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
   importData = null; $('#importBox').style.display = 'none';
   S.pending.clear(); S.markerMoves.clear(); S.tableEdits.clear();

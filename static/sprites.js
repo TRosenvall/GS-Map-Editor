@@ -134,7 +134,7 @@ function drawFrameRow() {
     ? `<span class="muted">${esc(T('Click a picture to draw on it, bring in a new one for it or copy it.'))}</span>`
     : `<b>${esc(T('Picture {n}', { n: f }))}</b>
        <button id="frameDraw" class="primary" title="${esc(T('Draw on this picture here, in the game\'s colours'))}">${esc(T('Draw on this picture…'))}</button>
-       <button id="frameIn" title="${esc(T('Bring in a picture for this one only, {w}×{h} pixels (or drawn bigger)', { w: i.width, h: i.height }))}">${esc(T('Bring in this picture…'))}</button>
+       <button id="frameIn" title="${esc(T('Bring in a picture for this one only: any size, fitted to {w}×{h} pixels', { w: i.width, h: i.height }))}">${esc(T('Bring in this picture…'))}</button>
        <button id="frameCopy" title="${esc(T('Add a copy of this picture after the last, to draw over and use in the animations'))}">${esc(T('Copy it to the end'))}</button>`)
     + `<button id="frameDrop" style="margin-left:auto" title="${esc(T('Take the last picture away, when no animation shows it'))}"${i.frames < 2 ? ' disabled' : ''}>${esc(T('Remove the last picture'))}</button>`;
   if ($('#frameDraw')) $('#frameDraw').onclick = () => drawPicture(f);
@@ -184,9 +184,15 @@ async function exportSheet() {
 $('#file').onchange = async () => {
   const f = $('#file').files[0];
   if (!f || P.sel == null) return;
+  P.fitShape = 'fit'; P.dither = false;
+  previewIncoming(await readFile(f));
+};
+
+// The picture brought in, as the game would show it: fitted to the sprite's
+// size when it's another size (P.fitShape), blended or not (P.dither).
+async function previewIncoming(png) {
   document.body.classList.add('busy');
-  const png = await readFile(f);
-  const r = await api(`/api/sprite/${P.sel}/preview`, { png, frame: P.importFrame });
+  const r = await api(`/api/sprite/${P.sel}/preview`, { png, frame: P.importFrame, shape: P.fitShape, dither: P.dither });
   document.body.classList.remove('busy');
   const work = $('#work');
   if (r.error) { work.innerHTML = `<div class="panel err">${esc(r.error)}</div>`; return; }
@@ -200,6 +206,12 @@ $('#file').onchange = async () => {
       ? T('Shrunk from {s} times bigger; {n} of the game\'s colours.', { s: r.scale, n: r.colours })
       : T('{n} of the game\'s colours.', { n: r.colours }))}</span></div>
     ${r.added ? `<div class="warn">${esc(T('{n} new pictures are added after the last; use them in the animations by number.', { n: r.added }))}</div>` : ''}
+    ${r.resized ? `<div class="muted">${esc(T('Brought from {w}×{h} pixels to this sprite\'s {sw}×{sh}.', { w: r.source[0], h: r.source[1], sw: i.width, sh: i.height }))}</div>` : ''}
+    <div class="row">${r.resized ? `<select id="fitShape" title="${esc(T('When the shape differs: fit it whole with a clear border, fill the size and cut the edges, or stretch it'))}">
+        <option value="fit"${P.fitShape === 'fit' ? ' selected' : ''}>${esc(T('Fit whole'))}</option>
+        <option value="fill"${P.fitShape === 'fill' ? ' selected' : ''}>${esc(T('Fill, cut edges'))}</option>
+        <option value="stretch"${P.fitShape === 'stretch' ? ' selected' : ''}>${esc(T('Stretch'))}</option></select>` : ''}
+      <label class="muted" title="${esc(T('Blend where the colours fall short, so gradients come through as mixed pixels'))}"><input type="checkbox" id="fitDither"${P.dither ? ' checked' : ''}> ${esc(T('blend colours'))}</label></div>
     ${far ? `<div class="warn">${esc(T('Some colours are far from any the game\'s sprites have, so they look different here. Drawing with the colours from Save the pictures… keeps them exact.'))}</div>` : ''}
     <div class="compare"><figure><figcaption>${esc(T('Now'))}</figcaption><div id="cmpNow"></div></figure>
       <figure><figcaption>${esc(T('After'))}</figcaption><div id="cmpAfter"></div></figure></div>
@@ -213,11 +225,13 @@ $('#file').onchange = async () => {
   }
   $('#cancelBtn').onclick = () => { work.innerHTML = ''; P.incoming = null; };
   $('#useBtn').onclick = useIncoming;
-};
+  if ($('#fitShape')) $('#fitShape').onchange = e => { P.fitShape = e.target.value; previewIncoming(png); };
+  $('#fitDither').onchange = e => { P.dither = e.target.checked; previewIncoming(png); };
+}
 
 async function useIncoming() {
   document.body.classList.add('busy');
-  const r = await api(`/api/sprite/${P.sel}/replace`, { png: P.incoming, frame: P.importFrame });
+  const r = await api(`/api/sprite/${P.sel}/replace`, { png: P.incoming, frame: P.importFrame, shape: P.fitShape, dither: P.dither });
   document.body.classList.remove('busy');
   if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
   await changed(T('New pictures saved. Undo in the place editor takes them back.'));

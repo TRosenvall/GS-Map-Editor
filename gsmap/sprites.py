@@ -25,7 +25,7 @@ import zlib
 
 from PIL import Image
 
-from . import layout
+from . import layout, picfit
 from .fsio import atomic_write
 from .fsio import remove as fsio_remove
 from .i18n import tr
@@ -343,30 +343,25 @@ class Sprites:
 
     # ---- bringing a picture in --------------------------------------------------
 
-    def fit(self, sprite_id, png_bytes, frame=None):
+    def fit(self, sprite_id, png_bytes, frame=None, shape="fit", dither=False):
         """The picture matched to the sprite's strip: (indexed image, report).
         Without `frame` it is the whole strip: its pictures one under another,
-        as many as the sprite has or more (pictures added at the end); with
-        `frame`, one picture. Either may be drawn a whole number of times
-        bigger, and is shrunk before its colours are matched."""
+        as many as the sprite has or more (pictures added at the end), drawn
+        that size or a whole number of times bigger. With `frame`, one
+        picture, of any size: brought to the sprite's (picfit.fitted, by
+        `shape`). Colours are matched to the sprite colours, blended where
+        they fall short with `dither`."""
         info = self.info(sprite_id)
         w, fh, frames = info["width"], info["height"], info["frames"]
         if frame is not None and not 0 <= frame < frames:
             raise ValueError(tr("This sprite has no picture {n}.", n=frame))
-        try:
-            img = Image.open(io.BytesIO(png_bytes), formats=["PNG", "GIF", "BMP"])
-            if img.width * img.height > MAX_PIXELS:
-                raise ValueError(tr("That picture is too big."))
-            img.load()  # a damaged file only fails once its pixels are read
-        except (OSError, SyntaxError, Image.DecompressionBombError):
-            raise ValueError(tr("That doesn't look like a PNG, GIF or BMP picture.")) from None
+        img = picfit.open_picture(png_bytes)
         scale = img.width // w if img.width % w == 0 else 0
+        resized = False
         if frame is not None:
             count = 1
             if not scale or img.height != fh * scale:
-                raise ValueError(tr("The picture must be {w}×{h} pixels, the size of one of this sprite's pictures "
-                                    "(or the same shape drawn 2, 3 or more times bigger). This one is {iw}×{ih}.",
-                                    w=w, h=fh, iw=img.width, ih=img.height))
+                scale, resized = 0, True
         else:
             count = img.height // (fh * scale) if scale and img.height % (fh * scale) == 0 else 0
             if count < frames:
@@ -378,32 +373,23 @@ class Sprites:
                 raise ValueError(tr("A sprite can have up to {n} pictures.", n=MAX_PICTURE + 1))
         h = fh * count
         rgba = img.convert("RGBA")
-        if scale > 1:
+        if resized:
+            rgba = picfit.fitted(rgba, (w, h), shape)
+        elif scale > 1:
             rgba = _shrink(rgba, (w, h), scale)
         palette = self.palette()
-        cache = {}
-
-        def nearest(rgb):
-            got = cache.get(rgb)
-            if got is None:
-                got = min(range(1, len(palette)), key=lambda c: (rgb[0] - palette[c][0]) ** 2 * 3
-                          + (rgb[1] - palette[c][1]) ** 2 * 4 + (rgb[2] - palette[c][2]) ** 2 * 2)
-                cache[rgb] = got
-            return got
         out = Image.new("P", (w, h), 0)
         out.putpalette([v for c in palette for v in c])
-        px, err, opaque = [], 0, 0
-        for q in rgba.getdata():
-            if q[3] < ALPHA_CUT:
-                px.append(0)
-                continue
-            c = nearest(q[:3])
-            p = palette[c]
-            err += (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2
-            opaque += 1
-            px.append(c)
+        px = picfit.match(rgba, palette[1:], dither)  # 1 + place among colours 1..: the colour's own number
+        err, opaque = 0, 0
+        for q, c in zip(rgba.getdata(), px):
+            if c:
+                p = palette[c]
+                err += (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2
+                opaque += 1
         out.putdata(px)
-        report = {"scale": scale, "colours": len(set(px) - {0}), "opaque": opaque,
+        report = {"scale": scale, "colours": len(set(px) - {0}), "opaque": opaque, "resized": resized,
+                  "source": [img.width, img.height], "shape": shape if resized else None,
                   "closeness": round((err / opaque) ** 0.5, 1) if opaque else 0,
                   "added": 0 if frame is not None else count - frames}
         return out, report
@@ -419,17 +405,17 @@ class Sprites:
         strip.paste(out, (0, frame * info["height"]))
         return strip
 
-    def preview(self, sprite_id, png_bytes, frame=None):
+    def preview(self, sprite_id, png_bytes, frame=None, shape="fit", dither=False):
         """The whole strip as the game would show it with the picture in, and the report."""
-        out, report = self.fit(sprite_id, png_bytes, frame)
+        out, report = self.fit(sprite_id, png_bytes, frame, shape, dither)
         buf = io.BytesIO()
         _shown(self._placed(sprite_id, out, frame)).save(buf, "PNG")
         return buf.getvalue(), report
 
-    def replace(self, sprite_id, png_bytes, frame=None):
+    def replace(self, sprite_id, png_bytes, frame=None, shape="fit", dither=False):
         """Write the picture over the sprite's strip (or over one of its
         pictures); the report says what else the strip draws."""
-        out, report = self.fit(sprite_id, png_bytes, frame)
+        out, report = self.fit(sprite_id, png_bytes, frame, shape, dither)
         info = self.info(sprite_id)
         _write_strip(strip_path(self.root, info["strip"]), self._placed(sprite_id, out, frame), len(self.palette()))
         if report["added"]:

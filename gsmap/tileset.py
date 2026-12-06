@@ -25,10 +25,12 @@ import hashlib
 import io
 import json
 import os
+import re
 
 from PIL import Image
 
 from . import layout
+from . import picfit
 from . import table as tablemod
 from .fsio import atomic_write
 from .i18n import tr
@@ -118,7 +120,119 @@ def _flips(key):
     return {(key, 0): 0, (h, 0): 0x400, (v, 0): 0x800, (hv, 0): 0xC00}
 
 
-def import_image(project, info, png_bytes, layer, dry_run=True):
+_ROW_WRITE = re.compile(r"\bBG_PLTT_COLOR\s*\(\s*([^,()]*(?:\([^()]*\)[^,()]*)*)\s*,"
+                        r"|\bBG_PLTT\s*\[\s*([^\]]+)\]|\b(BG_PLTT|PLTT)\b(?!_)")
+
+
+def _value(expr, numbers):
+    """An expression of numbers and named numbers, worked out, or None."""
+    text = re.sub(r"\b[A-Za-z_]\w*\b", lambda m: str(numbers[m.group(0)]) if isinstance(numbers.get(m.group(0)), int)
+                  else "?", expr.strip())
+    text = re.sub(r"(?<=\d)[uUlL]+\b", "", text)
+    if "?" in text or not re.fullmatch(r"[\d\s+\-*/()x]+", text):
+        return None
+    try:
+        return int(eval(text.replace("/", "//"), {"__builtins__": {}}))  # noqa: S307 - digits and operators only
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def colour_rows(project, scenes, info):
+    """Which of the place's 14 colour rows a picture may take for colours of
+    its own: {free: [rows], used: [rows its blocks use], written: {row:
+    "file:line"} its scene code changes, why: None, or why none may be
+    taken}. A row is free when no block of the place uses it and its scene
+    code doesn't change it; none is when the palette is another place's too,
+    or the code changes colours in a way the editor can't work out."""
+    from .codeshift import _blank_comments
+    from .doors import _scene_files, _source_text
+    from .scene_cells import _numbers
+    out = {"free": [], "used": [], "written": {}, "why": None}
+    try:
+        mine = project.palette_path(info)
+    except FileNotFoundError:
+        out["why"] = tr("This place has no colours of its own to change.")
+        return out
+    others = sorted({m.number for m in project.maps.values() if m is not info
+                     for row in [m.resources] + list(m.alternates) if row and row.get("palette")
+                     and project.label_path(row["palette"]) == mine})
+    if others:
+        out["why"] = tr("This place's colours are also {places}'s, so new colours here would change them too.",
+                        places=", ".join(others[:3]))
+        return out
+    if any(row and row.get("palette") and project.label_path(row["palette"]) != mine for row in info.alternates):
+        out["why"] = tr("This place switches to other colours at times, so colours of its own would be missing then.")
+        return out
+    used = {(e >> 12) & 15 for row in project.load_metatiles(info).rows for e in row}
+    out["used"] = sorted(r for r in used if r < ROWS)
+    written = {0: "backdrop"}
+    if scenes is not None:
+        rows = scenes.for_rows(info.gmaps_rows())
+        for ovl in sorted({r["overlay"] for r in rows}):
+            try:
+                o = scenes.overlay(ovl)
+            except FileNotFoundError:
+                continue
+            numbers = None
+            for path in _scene_files(project.tbs, o):
+                text = _blank_comments(_source_text(path))
+                for m in _ROW_WRITE.finditer(text):
+                    where = f"{os.path.relpath(path, project.root)}:{text.count(chr(10), 0, m.start()) + 1}"
+                    if m.group(3):
+                        out["why"] = tr("This place's scene code changes its colours in a way the editor can't follow "
+                                        "({where}), so it can't tell which are free.", where=where)
+                        return out
+                    if numbers is None:
+                        numbers = _numbers(project.tbs, o)
+                    v = _value(m.group(1) if m.group(1) is not None else m.group(2), numbers)
+                    if v is None:
+                        out["why"] = tr("This place's scene code changes colours the editor can't work out ({where}), "
+                                        "so it can't tell which are free.", where=where)
+                        return out
+                    written.setdefault(v if m.group(1) is not None else v // 16, where)
+    out["written"] = {r: w for r, w in sorted(written.items()) if r < ROWS}
+    out["free"] = [r for r in range(1, ROWS) if r not in used and r not in written]
+    if not out["free"]:
+        out["why"] = tr("Every colour row of this place is in use, so a picture has to use the place's colours.")
+    return out
+
+
+def _write_row(path, row, colours):
+    """Colours 1-15 of palette row `row` in the palette picture at path, its
+    format kept (an indexed PNG whose pixels number its colours)."""
+    with Image.open(path) as img:
+        img.load()
+        n = len(img.getpalette()) // 3
+        if img.mode == "P":
+            pal = img.getpalette()[:3 * n]
+            for c, rgb in enumerate(colours[:15], start=1):
+                i = img.getpixel((c, row))
+                pal[3 * i:3 * i + 3] = list(rgb)
+            img.putpalette(pal)
+            out = img
+        else:
+            out = img.convert("RGB")
+            for c, rgb in enumerate(colours[:15], start=1):
+                out.putpixel((c, row), tuple(rgb))
+        buf = io.BytesIO()
+        out.save(buf, "PNG")
+    data = buf.getvalue()
+    if img.mode == "P":
+        from .sprites import _palette_entries
+        data = _palette_entries(data, n)
+    atomic_write(path, data)
+
+
+def import_image(project, info, png_bytes, layer, dry_run=True, size=None, shape="fit", colours="place",
+                 dither=False, scenes=None, row=None):
+    """Fit an image into info's tile set for drawing on `layer`.
+    `size` (blocks across, down) brings the picture to that size first
+    (picfit.fitted, by `shape`); without it the picture is used as drawn.
+    `colours` "place" matches it to the place's colour rows; "own" gives it
+    up to 15 colours of its own in a free row (colour_rows; `row` picks
+    one). `dither` blends where the colours fall short.
+    Returns a report; unless dry_run, writes sheets, blocks, palette and
+    metadata."""
     """Fit an image into info's tile set for drawing on `layer`.
     Returns a report; unless dry_run, writes sheets, blocks and metadata."""
     if not own_tileset(project, info):
@@ -131,17 +245,30 @@ def import_image(project, info, png_bytes, layer, dry_run=True):
     pal_img = Image.open(project.palette_path(info)).convert("RGB")
     palette = [[pal_img.getpixel((c, r)) for c in range(16)] for r in range(min(ROWS, pal_img.height))]
 
-    # Its size is in the file's header, so a huge picture is refused before it's decoded.
-    try:
-        img = Image.open(io.BytesIO(png_bytes), formats=["PNG", "GIF", "BMP"])
-    except OSError:
-        raise ValueError(tr("That doesn't look like a PNG, GIF or BMP picture.")) from None
-    w16, h16 = (img.width + 15) // 16, (img.height + 15) // 16
+    img = picfit.open_picture(png_bytes)
+    source_size = [img.width, img.height]
+    if size:
+        w16, h16 = int(size[0]), int(size[1])
+        if w16 < 1 or h16 < 1:
+            raise ValueError(tr("A picture needs at least one block each way."))
+    else:
+        w16, h16 = (img.width + 15) // 16, (img.height + 15) // 16
     if w16 * h16 > 256:
         raise ValueError(tr("That picture is too big: at most 256 squares, for example 256×256 pixels."))
-    img = img.convert("RGBA")
     canvas = Image.new("RGBA", (w16 * 16, h16 * 16), (0, 0, 0, 0))
-    canvas.paste(img, (0, 0))
+    canvas.paste(picfit.fitted(img, (w16 * 16, h16 * 16), shape) if size else img, (0, 0))
+    own = None
+    if colours == "own":
+        rows_ok = colour_rows(project, scenes, info)
+        if rows_ok["why"]:
+            raise ValueError(rows_ok["why"])
+        own = row if row in rows_ok["free"] else rows_ok["free"][0]
+        picked = picfit.own_colours(canvas, 15)
+        if not picked:
+            raise ValueError(tr("That picture is all clear: there's nothing to import."))
+        palette[own] = [palette[own][0]] + picked + [palette[own][len(picked) + 1 + k] for k in range(15 - len(picked))]
+    elif colours != "place":
+        raise ValueError(tr("Unknown colour choice: {c}.", c=colours))
 
     mt_path = info.cells_path()
     mt = tablemod.load(mt_path)
@@ -186,9 +313,19 @@ def import_image(project, info, png_bytes, layer, dry_run=True):
     # One row for the whole image keeps its colours consistent from tile to
     # tile; only when no row comes close does each tile pick its own.
     opaque_px = [q[:3] for q in canvas.getdata() if q[3] >= 128]
-    row_cost = [sum(nearest(row, c)[1] for c in opaque_px) for row in palette]
-    image_row = min(range(len(palette)), key=lambda r: row_cost[r])
-    per_tile = bool(opaque_px) and row_cost[image_row] / len(opaque_px) > 40 ** 2
+    if own is not None:
+        image_row, per_tile = own, False
+    else:
+        sample = opaque_px if len(opaque_px) <= 4096 else opaque_px[::len(opaque_px) // 4096]
+        row_cost = [sum(nearest(row, c)[1] for c in sample) for row in palette]
+        image_row = min(range(len(palette)), key=lambda r: row_cost[r])
+        per_tile = bool(sample) and row_cost[image_row] / len(sample) > 40 ** 2
+    if not per_tile and opaque_px:
+        # One row for the whole picture: match it to that row's 15 colours now, blended if asked,
+        # so each tile below finds its colours exactly.
+        idx = picfit.match(canvas, palette[image_row][1:16], dither)
+        exact = [(0, 0, 0, 0) if v == 0 else tuple(palette[image_row][v]) + (255,) for v in idx]
+        canvas.putdata(exact)
 
     def fit(tile_rgba):
         """Palette row and 4-bit indices for one 8x8 tile."""
@@ -208,6 +345,9 @@ def import_image(project, info, png_bytes, layer, dry_run=True):
                 cost += d
             if best is None or cost < best[0]:
                 best = (cost, r, idx)
+        if dither and per_tile:
+            # Blended within the tile, in the row it fits best.
+            return best[1], picfit.match(tile_rgba, palette[best[1]][1:16], True)
         return best[1], best[2]
 
     # free tiles: blank and unused first, then tiles only retireable blocks use
@@ -267,7 +407,8 @@ def import_image(project, info, png_bytes, layer, dry_run=True):
         cells.append(row_ids)
 
     report = {
-        "cells": [w16, h16], "layer": layer,
+        "cells": [w16, h16], "layer": layer, "source": source_size, "own_row": own,
+        "own_colours": [list(c) for c in palette[own][1:16]] if own is not None else None,
         "palette_row": None if per_tile else image_row,
         "new_tiles": len(new_tiles), "reused_tiles": reused,
         "retired_blocks": len(newly_retired), "free_tiles_left": len(free) + len(reclaimable),
@@ -283,6 +424,8 @@ def import_image(project, info, png_bytes, layer, dry_run=True):
     if len(mt.rows) + count > 4095:
         raise ValueError(tr("a map holds at most 4,095 blocks"))
     family, fsize = block_family(project, info)
+    if own is not None:
+        _write_row(project.palette_path(info), own, palette[own][1:16])
     for b, im in sheets.items():
         if any(nb == b for nb, _ in new_tiles.values()):
             png = io.BytesIO()
