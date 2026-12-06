@@ -4,18 +4,26 @@ sprite's numbers follow its animation list as the build does (another
 sprite's animations included), numbers sharing one animation say so of each
 other, holes are counted, and each number plays as a GIF.
 
+Then, on a copy of the sprites: a hole filled with another sprite's animation
+plays it, with that sprite's pictures (every facing's) added after the last,
+and every other number plays as before; a number past the last is added with
+a list; names given in the editor show over the game's.
+
 Run: python3 tests/compare.py ALCHEMY_ROOT
 """
 
 import os
+import shutil
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
-from copies import untouched  # noqa: E402
+from copies import mirror, untouched  # noqa: E402
+from PIL import Image  # noqa: E402
 
-from gsmap import layout, sprites  # noqa: E402
+from gsmap import fsio, layout, sprites  # noqa: E402
 
 source = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/gs_project/alchemy")
 failed = 0
@@ -89,6 +97,101 @@ for game in layout.games(source):
             if x["state"] != "missing"]
     check(f"{game}: each of the first sprite's numbers plays as a GIF", gifs and all(g == b"GIF89a" for g in gifs), len(gifs))
     refused(f"{game}: a number past the last is refused", lambda: sp.slot_gif(sid, 250))
+
+
+# ---- filling holes, on a copy
+def strip_rows(sp, sid):
+    info = sp.info(sid)
+    with Image.open(sprites.strip_path(sp.root, info["strip"])) as img:
+        h = info["height"]
+        return [img.crop((0, i * h, info["width"], i * h + h)).tobytes() for i in range(info["frames"])]
+
+
+for game in layout.games(source):
+    layout.select(game)
+    tmp = tempfile.mkdtemp(prefix="gsmap-compare-")
+    try:
+        mirror(source, tmp, [layout.SPRITE_PICTURE_DIR, layout.MOD])
+        os.makedirs(os.path.join(tmp, layout.MOD), exist_ok=True)
+        with fsio.transaction(tmp):
+            pass
+        sp = sprites.Sprites(tmp)
+        party = [s["id"] for s in sp.summary() if s["id"] < 8]
+        cols = sp.compare(party)["columns"]
+        most = max(cols, key=lambda c: c["count"])
+        # A hole: a number shared with others, on a sprite the size of the one with the most animations.
+        size = lambda sid: (sp.get(sid)["width"], sp.get(sid)["height"])  # noqa: E731
+        hole = next(((c, n) for c in cols if c["id"] != most["id"] and size(c["id"]) == size(most["id"])
+                     for n, x in enumerate(c["cells"]) if x["state"] == "shared"
+                     and most["cells"][n]["state"] == "own" and most["cells"][n]["pictures"] > 1), None)
+        if hole is None:
+            check(f"{game}: some party sprite has a shared number to fill", False)
+            continue
+        col, n = hole
+        tid = col["id"]
+        plays_before = [sprites.play([x["steps"] or [] for x in sp.slots(tid)], i)[0] for i in range(col["count"])]
+        rows_before = strip_rows(sp, tid)
+        with fsio.transaction(tmp):
+            got = sp.copy_animation(tid, n, most["id"])
+        sp = sprites.Sprites(tmp)
+        after = sp.compare([tid, most["id"]])["columns"][0]
+        check(f"{game}: {col['name']}'s number {n} filled from {most['name']} is its own now",
+              after["cells"][n]["state"] == "own", after["cells"][n])
+        plays = [sprites.play([x["steps"] or [] for x in sp.slots(tid)], i)[0] for i in range(after["count"])]
+        check(f"{game}: and every other number plays as before",
+              all(plays[i] == plays_before[i] for i in range(col["count"]) if i != n))
+        rows = strip_rows(sp, tid)
+        first_row, count = got["rows"]
+        check(f"{game}: its old pictures are untouched and {count} are added", rows[:first_row] == rows_before
+              and len(rows) == first_row + count)
+        src_rows = strip_rows(sp, most["id"])
+        check(f"{game}: the added pictures are {most['name']}'s", all(r in src_rows for r in rows[first_row:]))
+        shown = {p for p, _ in plays[n] if p >= 0}
+        listed = sprites._picture_list(tmp, sp.get(tid)["animations"])
+        to_row = (lambda p: int(listed[p])) if listed else (lambda p: p)  # noqa: E731
+        check(f"{game}: and the copy shows them", shown and all(to_row(p) >= first_row for p in shown), shown)
+        # Its timing is the source's.
+        src_play = sprites.play([x["steps"] or [] for x in sp.slots(most["id"])], n)[0]
+        check(f"{game}: the copy keeps the source's timing", [t for _, t in plays[n]] == [t for _, t in src_play])
+        gif = sp.slot_gif(tid, n)
+        check(f"{game}: and plays as a GIF", gif[:6] == b"GIF89a")
+
+        # A number past the last: the list grows to it.
+        far = after["count"] + 2
+        big = next((x for x in range(len(most["cells"])) if most["cells"][x]["state"] == "own"), 0)
+        with fsio.transaction(tmp):
+            sp.copy_animation(tid, far, most["id"], big)
+        sp = sprites.Sprites(tmp)
+        slots = sp.slots(tid)
+        check(f"{game}: a number past the last is added, with the ones before it", len(slots) == far + 1, len(slots))
+        check(f"{game}: and the ones between stand in with number 0's",
+              all((x["owner"], x["script"]) == (slots[0]["owner"], slots[0]["script"]) for x in slots[after["count"]:far]))
+
+        # Saving the editor's animations keeps the list.
+        a = sp.animations(tid)
+        with fsio.transaction(tmp):
+            sp.save_animations(tid, a["animations"], a["numbers"])
+        check(f"{game}: saving the animations as read changes nothing", sprites.Sprites(tmp).slots(tid) == slots)
+        refused(f"{game}: a list naming an animation that isn't there is refused",
+                lambda: sp.save_animations(tid, a["animations"], (a["numbers"] or ["0"]) + [str(len(a["animations"]) + 5)]))
+        refused(f"{game}: copying between sprites of different sizes is refused",
+                lambda: sp.copy_animation(tid, n, next(s["id"] for s in sp.summary()
+                                                       if (s["width"], s["height"]) != size(tid) and s["frames"] > 1
+                                                       and sp.slots(s["id"]))))
+
+        # Names given in the editor.
+        with fsio.transaction(tmp):
+            sprites.set_animation_name(tmp, 2, "Stroll")
+            sprites.set_animation_name(tmp, 2, "March", sp.get(tid)["animations"])
+        check(f"{game}: a name for every sprite shows over the game's", sprites.animation_labels(tmp)[2]["name"] == "Stroll")
+        check(f"{game}: and one sprite's own name over that",
+              sprites.animation_labels(tmp, sp.get(tid)["animations"])[2]["name"] == "March")
+        with fsio.transaction(tmp):
+            sprites.set_animation_name(tmp, 2, "")
+        check(f"{game}: an empty name gives the game's back",
+              sprites.animation_labels(tmp)[2]["name"] == sprites.animation_names(tmp)[2]["name"])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 check("the real game source is as it was", same_source())
 print("all ok" if not failed else f"{failed} FAILED")

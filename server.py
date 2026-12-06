@@ -1256,13 +1256,43 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     try:
                         with writing(N_("a sprite's animations")):
                             try:
-                                report = spritesmod.Sprites(project.root).save_animations(int(m.group(1)), anims)
+                                numbers = body.get("numbers")
+                                if numbers is not None and not isinstance(numbers, list):
+                                    raise ValueError("numbers must be a list")
+                                report = spritesmod.Sprites(project.root).save_animations(int(m.group(1)), anims, numbers)
                             except ValueError:
                                 fsio.abort()
                                 raise
                     except ValueError as e:
                         return self.send_json({"error": str(e)}, 409)
                     return self.send_json({"ok": True, **report})
+                m = re.fullmatch(r"/api/sprite/(\d+)/copy-animation", path)
+                if m:
+                    try:
+                        with writing(N_("an animation copied")):
+                            try:
+                                report = spritesmod.Sprites(project.root).copy_animation(
+                                    int(m.group(1)), int(body.get("number")), int(body.get("from")),
+                                    None if body.get("from_number") is None else int(body.get("from_number")))
+                            except (ValueError, TypeError):
+                                fsio.abort()
+                                raise
+                    except (ValueError, TypeError) as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    cache.drop(lambda k: True)
+                    return self.send_json({"ok": True, **report})
+                if path == "/api/sprites/animation-name":
+                    try:
+                        with writing(N_("an animation's name")):
+                            try:
+                                spritesmod.set_animation_name(project.root, int(body.get("number")), body.get("name"),
+                                                              body.get("owner") or None)
+                            except (ValueError, TypeError):
+                                fsio.abort()
+                                raise
+                    except (ValueError, TypeError) as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    return self.send_json({"ok": True})
                 m = re.fullmatch(r"/api/sprite/(\d+)/copy", path)
                 if m:
                     try:

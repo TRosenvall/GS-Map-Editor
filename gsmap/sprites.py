@@ -27,6 +27,7 @@ from PIL import Image
 
 from . import layout
 from .fsio import atomic_write
+from .fsio import remove as fsio_remove
 from .i18n import tr
 
 COLUMNS = ("sprite", "width", "height", "scale", "draw", "adjust_x", "adjust_y", "box_x", "box_y", "codec",
@@ -287,29 +288,58 @@ class Sprites:
         listed = _picture_list(self.root, owner)
         return {"owner": owner, "users": users, "animations": read_animations(path), "frames": info["frames"],
                 "pictures": listed, "count": s["row"][12].strip() if len(s["row"]) > 12 else "",
+                "numbers": _number_list(self.root, owner), "labels": animation_labels(self.root, owner),
                 "file": os.path.relpath(path, self.root)}
 
-    def save_animations(self, sprite_id, animations):
-        """Write the animations of the sprite's animation owner. Steps are
-        checked against what the build accepts first."""
+    def save_animations(self, sprite_id, animations, numbers=None):
+        """Write the animations of the sprite's animation owner, and, given
+        `numbers`, its list of which animation each game number plays
+        (OWNER.animations.tsv: a number, or OTHER:number). Steps are checked
+        against what the build accepts first."""
         got = self.animations(sprite_id)
         if not got["owner"] or got.get("missing"):
             raise ValueError(tr("This sprite has no animations of its own to change."))
+        if numbers is None:
+            numbers = got["numbers"]
+        if numbers is not None:
+            numbers = [str(n).strip() for n in numbers]
+            problem = self._check_numbers(numbers, len(animations))
+            if problem:
+                raise ValueError(problem)
         listed = got["pictures"]
-        problem = check_animations(animations, len(listed) if listed else got["frames"])
+        problem = check_animations(animations, len(listed) if listed else got["frames"],
+                                   len(numbers) if numbers is not None else None)
         if problem:
             raise ValueError(problem)
+        count = len(numbers) if numbers is not None else len(animations)
         # Borrowers that use only the first few must still find them all.
         for u in self.rows:
             if u["animations"] == got["owner"] and len(u["row"]) > 12 and u["row"][12].strip().isdigit() \
-                    and int(u["row"][12]) > len(animations):
+                    and int(u["row"][12]) > count:
                 raise ValueError(tr("{name} plays the first {n} of these animations, so there must be at least "
                                     "that many.", name=u["name"], n=u["row"][12]))
         path = _animation_path(self.root, got["owner"])
         with open(path, encoding="utf-8") as f:
             header = tuple(f.readline().rstrip("\n").split("\t"))  # as the file spells it
         atomic_write(path, _animation_text(animations, header))
+        if numbers is not None or got["numbers"] is not None:
+            _write_number_list(self.root, got["owner"], numbers)
+        self.__dict__.pop("_script_cache", None)
         return {"users": got["users"]}
+
+    def _check_numbers(self, numbers, scripts):
+        if not numbers:
+            return tr("A sprite needs at least one animation.")
+        if len(numbers) > 255:
+            return tr("A sprite can have up to {n} animations.", n=255)
+        for i, e in enumerate(numbers):
+            who, _, n = e.rpartition(":")
+            if not n.isdigit():
+                return tr("Number {i} doesn't say which animation it plays.", i=i)
+            limit = scripts if not who else len(self._scripts(who))
+            if int(n) >= limit:
+                return tr("Number {i} plays animation {n}, which isn't there.", i=i, n=e)
+        return None
 
     # ---- bringing a picture in --------------------------------------------------
 
@@ -520,6 +550,116 @@ class Sprites:
             atomic_write(lpath, "\n".join(lines[:-1]) + "\n")
         return last
 
+    # ---- an animation copied from another sprite --------------------------------------
+
+    def copy_animation(self, target_id, number, source_id, from_number=None):
+        """Give the target sprite's animation number `number` a copy of what
+        the source plays as `from_number` (the same number by default): the
+        pictures it shows, every facing's, added at the end of the target's
+        pictures to draw over, and its steps showing them. The target's
+        number then plays the copy; what else plays its old animation keeps
+        it. Returns {number, pictures: [first new picture number, count],
+        users}."""
+        from_number = number if from_number is None else from_number
+        t, src = self.get(target_id), self.get(source_id)
+        owner = t["animations"]
+        if not owner or owner == "-" or not os.path.exists(_animation_path(self.root, owner)):
+            raise ValueError(tr("This sprite has no animations of its own to change."))
+        if not 0 <= number < 255:
+            raise ValueError(tr("A sprite can have up to {n} animations.", n=255))
+        sslots = self.slots(source_id)
+        if not 0 <= from_number < len(sslots) or sslots[from_number]["steps"] is None:
+            raise ValueError(tr("{name} has no animation {n}.", name=src["name"], n=from_number))
+        tinfo, sinfo = self.info(target_id), self.info(source_id)
+        if (tinfo["width"], tinfo["height"]) != (sinfo["width"], sinfo["height"]):
+            raise ValueError(tr("{a}'s pictures are {w}×{h} and {b}'s are {w2}×{h2}: an animation can only be copied "
+                                "between sprites of the same size.", a=src["name"], b=t["name"], w=sinfo["width"],
+                                h=sinfo["height"], w2=tinfo["width"], h2=tinfo["height"]))
+        steps = [dict(r) for r in sslots[from_number]["steps"]]
+        src_list = _picture_list(self.root, src["animations"]) if src["animations"] not in ("", "-") else None
+        tgt_list = _picture_list(self.root, owner)
+        src_kind, tgt_kind = _int(src["row"][4]), _int(t["row"][4])
+
+        # The pictures each step shows: its number and the next ones, a picture for each facing.
+        kind, wanted = src_kind, []
+        for r in steps:
+            if r["command"] == "kind":
+                kind = _int(r["value"])
+            elif r["command"] == "picture":
+                g = (_int(r["value"]), KIND_PICTURES.get(kind, 1))
+                if g not in wanted:
+                    wanted.append(g)
+        frames = tinfo["frames"]
+        first = len(tgt_list) if tgt_list is not None else frames  # the first new picture's number
+        rows, renumber = [], {}
+        for v, span in wanted:
+            renumber[v] = first + len(rows)
+            for k in range(span):
+                i = v + k
+                if src_list is not None:
+                    i = int(src_list[i]) if i < len(src_list) and src_list[i].isdigit() else -1
+                rows.append(i if 0 <= i < sinfo["frames"] else -1)
+        if first + len(rows) - 1 > MAX_PICTURE or frames + len(rows) > MAX_PICTURE + 1:
+            raise ValueError(tr("{name} would have more than {n} pictures with these {k} added.", name=t["name"],
+                                n=MAX_PICTURE + 1, k=len(rows)))
+        for r in steps:
+            if r["command"] == "picture":
+                r["value"] = str(renumber[_int(r["value"])])
+        if tgt_kind != src_kind and not any(r["command"] == "kind" for r in steps[:1]):
+            # The target turns another way: this animation turns as the source's did.
+            for r in steps:
+                if r["command"] == "jump":
+                    r["value"] = str(_int(r["value"]) + 1)
+            steps.insert(0, {"command": "kind", "value": str(src_kind), "ticks": ""})
+
+        scripts = [list(a) for a in self._scripts(owner)]
+        numbers = _number_list(self.root, owner)
+        listed = numbers is not None
+        if numbers is None:
+            numbers = [str(i) for i in range(len(scripts))]
+        cap = t["row"][12].strip() if len(t["row"]) > 12 else ""
+        scripts.append(steps)
+        new = str(len(scripts) - 1)
+        if number < len(numbers):
+            numbers[number] = new
+        else:
+            numbers += [numbers[0]] * (number - len(numbers)) + [new]
+        if not listed and numbers == [str(i) for i in range(len(scripts))]:
+            numbers = None  # each number its own animation, as without a list
+        problem = (self._check_numbers(numbers, len(scripts)) if numbers is not None else None) or check_animations(
+            scripts, (len(tgt_list) if tgt_list is not None else frames) + len(rows),
+            len(numbers) if numbers is not None else None)
+        if problem:
+            raise ValueError(problem)
+
+        # The pictures, at the end of the target's strip.
+        path = strip_path(self.root, tinfo["strip"])
+        w, fh = tinfo["width"], tinfo["height"]
+        with Image.open(path) as img, Image.open(strip_path(self.root, sinfo["strip"])) as simg:
+            img.load()
+            simg.load()
+            out = Image.new("P", (w, fh * (frames + len(rows))), 0)
+            out.putpalette(img.getpalette())
+            out.paste(img, (0, 0))
+            for k, i in enumerate(rows):
+                if i >= 0:
+                    out.paste(simg.crop((0, i * fh, w, i * fh + fh)), (0, (frames + k) * fh))
+        _write_strip(path, out, len(self.palette()))
+        self._list_added(tinfo["strip"], frames, frames + len(rows))
+        apath = _animation_path(self.root, owner)
+        with open(apath, encoding="utf-8") as f:
+            header = tuple(f.readline().rstrip("\n").split("\t"))
+        atomic_write(apath, _animation_text(scripts, header))
+        if numbers is not None:
+            _write_number_list(self.root, owner, numbers)
+        self.__dict__.pop("_script_cache", None)
+        note = None
+        if cap.isdigit() and number >= int(cap):
+            note = tr("{name} plays only its first {n} animation numbers, so it won't play this one.",
+                      name=t["name"], n=cap)
+        return {"number": number, "pictures": [first, len(rows)], "rows": [frames, len(rows)],
+                "users": [u["name"] for u in self.rows if u["animations"] == owner], "note": note}
+
     # ---- comparing sprites' animations ------------------------------------------------
 
     def slots(self, sprite_id):
@@ -571,7 +711,7 @@ class Sprites:
         of the sprites compared moves) or "missing" (no animation this number,
         where another has one). A sprite's holes are its numbers that aren't
         an animation of their own: shared ones but one, still and missing."""
-        names = animation_names(self.root)
+        names = animation_labels(self.root)
         columns = []
         for sid in sprite_ids:
             s = self.get(sid)
@@ -667,11 +807,13 @@ class Sprites:
         return buf.getvalue()
 
     def export_gif(self, sprite_id, number, folder):
+        """Game number `number` (slots) as a GIF, three times bigger, in folder."""
         info = self.info(sprite_id)
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, f"{info['strip'].lower()}-animation-{number}.gif")
+        body = self.slot_gif(sprite_id, number, zoom=3)
         with open(path, "wb") as f:
-            f.write(self.animation_gif(sprite_id, number))
+            f.write(body)
         return path
 
     def recolour(self, sprite_id, swaps):
@@ -711,6 +853,79 @@ COMMANDS = {"picture": ("value", "ticks"), "wait": ("ticks",), "blank": ("ticks"
 # hold and end may carry a number the game ignores; it is kept, being in the game's bytes.
 OPTIONAL = {"hold": "value", "end": "value"}
 MAX_PICTURE = 238  # picture N, N below 239 (the rest are the commands' codes)
+
+
+# How many pictures a pose has, one for each way it can face, by the facing
+# table a sprite's draw column (or an animation's kind step) names: the game's
+# ANIMATION_FACING_KIND. A kind with no table shows the one picture.
+KIND_PICTURES = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 8: 8, 20: 2, 22: 2, 88: 8}
+
+
+def _int(v):
+    try:
+        return int(str(v).strip() or 0)
+    except ValueError:
+        return 0
+
+
+def _number_list(root, owner):
+    """OWNER.animations.tsv: what each game number plays, or None."""
+    path = os.path.join(_dir(root), owner.lower() + ".animations.tsv")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return [l.strip() for l in f.read().splitlines()[1:] if l.strip()]
+
+
+def _write_number_list(root, owner, numbers):
+    path = os.path.join(_dir(root), owner.lower() + ".animations.tsv")
+    if numbers is None:
+        if os.path.exists(path):
+            fsio_remove(path)
+        return
+    atomic_write(path, "animation\n" + "".join(f"{n}\n" for n in numbers))
+
+
+def _read_names(root):
+    try:
+        with open(_names_path(root), encoding="utf-8") as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def animation_labels(root, owner=None):
+    """{number: {name, about, own}}: the game's names for a person's
+    animations (animation_names), with the names given in the editor over
+    them: for every sprite (mod/names.json's animations["*"]) and, over
+    those, for one sprite's animations (animations[OWNER]). `own` says the
+    name was given in the editor."""
+    out = {n: dict(v, own=False) for n, v in animation_names(root).items()}
+    given = _read_names(root).get("animations") or {}
+    for scope in ("*", owner):
+        for k, v in (given.get(scope) or {}).items() if scope else ():
+            if str(k).isdigit() and isinstance(v, str) and v.strip():
+                out.setdefault(int(k), {"name": "", "about": ""})
+                out[int(k)].update(name=v.strip(), own=True)
+    return out
+
+
+def set_animation_name(root, number, name, owner=None):
+    """Name animation `number` for every sprite (owner None) or for one
+    sprite's animations; an empty name goes back to the game's."""
+    number = int(number)
+    if not 0 <= number < 255:
+        raise ValueError(tr("Animations are numbered 0 to {last}.", last=254))
+    name = " ".join(str(name or "").split())[:60]
+    names = _read_names(root)
+    scope = (names.setdefault("animations", {})).setdefault(owner or "*", {})
+    if name:
+        scope[str(number)] = name
+    else:
+        scope.pop(str(number), None)
+    os.makedirs(os.path.dirname(_names_path(root)), exist_ok=True)
+    atomic_write(_names_path(root), json.dumps(names, ensure_ascii=False, indent=1) + "\n")
 
 
 def animation_names(root):
@@ -849,9 +1064,11 @@ def play(animations, number, limit=600):
     return out, True
 
 
-def check_animations(animations, pictures):
+def check_animations(animations, pictures, numbers=None):
     """The first problem with these animations, in words, or None: what the
-    game's build would refuse, said before it does."""
+    game's build would refuse, said before it does. `numbers` is how many
+    animation numbers the sprite has (its list's length), when it has a list:
+    play takes one of those."""
     if not animations:
         return tr("A sprite needs at least one animation.")
     for a, rows in enumerate(animations):
@@ -875,7 +1092,7 @@ def check_animations(animations, pictures):
                           count=pictures)
             if r["command"] == "jump" and not 0 < int(r["value"]) < min(len(rows), 128):
                 return tr("{where}: jump goes to a later step of the same animation, counted from 0.", where=where)
-            if r["command"] == "play" and int(r["value"]) >= len(animations):
+            if r["command"] == "play" and int(r["value"]) >= (numbers if numbers is not None else len(animations)):
                 return tr("{where}: there's no animation {n}.", where=where, n=r["value"])
     return None
 

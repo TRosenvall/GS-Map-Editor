@@ -19,7 +19,7 @@
   header a { color: var(--muted); text-decoration: none; } header a:hover { color: var(--text); }
   .group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .group label { display: flex; gap: 4px; align-items: center; color: var(--muted); }
-  select, input[type=search] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font: inherit; }
+  select, input[type=search], input[type=text] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font: inherit; }
   button { background: #2a2f3a; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer; }
   button:hover { background: #343a47; }
   button.primary { background: #3d4a2a; border-color: #5c7a3a; }
@@ -74,6 +74,10 @@
   table.cmp tr:hover th.what, table.cmp tr:hover td { box-shadow: inset 0 0 0 999px #ffffff08; }
   .k-own { --k: transparent; } table.cmp td.k-borrowed, .k-borrowed { --k: #1d3350; } table.cmp td.k-shared, .k-shared { --k: #57431a; } table.cmp td.k-still, .k-still { --k: #4a4a1c; } table.cmp td.k-missing, .k-missing { --k: #522229; }
   .legend .k-own { --k: #2a2f3a; }
+  table.cmp td { cursor: pointer; }
+  table.cmp td.picked { outline: 2px solid var(--accent); outline-offset: -2px; }
+  table.cmp .rename { padding: 0 4px; border: 0; background: none; color: var(--muted); visibility: hidden; }
+  table.cmp tr:hover .rename { visibility: visible; }
   footer { padding: 4px 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--muted); min-height: 24px; }
   @media (max-width: 700px) { main { grid-template-columns: 1fr; grid-template-rows: 40vh 1fr; } #list { border-right: 0; border-bottom: 1px solid var(--line); } }
 </style>
