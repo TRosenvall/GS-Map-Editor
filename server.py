@@ -635,6 +635,20 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         return self.send_json(spritesmod.Sprites(project.root).animations(int(m.group(1))))
                     except ValueError as e:
                         return self.send_json({"error": str(e)}, 404)
+                if path == "/api/sprites/compare":
+                    q = parse_qs(urlsplit(self.path).query).get("ids", [""])[0]
+                    try:
+                        ids = [int(x) for x in q.split(",") if x.strip()][:24]
+                        return self.send_json(spritesmod.Sprites(project.root).compare(ids))
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 404)
+                m = re.fullmatch(r"/api/sprite/(\d+)/slot/(\d+)\.gif", path)
+                if m:
+                    try:
+                        body = spritesmod.Sprites(project.root).slot_gif(int(m.group(1)), int(m.group(2)))
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 404)
+                    return self.send_bytes(body, "image/gif")
                 m = re.fullmatch(r"/api/sprite/(\d+)/sheet\.png", path)
                 if m:
                     try:

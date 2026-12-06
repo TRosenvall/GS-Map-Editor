@@ -520,13 +520,121 @@ class Sprites:
             atomic_write(lpath, "\n".join(lines[:-1]) + "\n")
         return last
 
+    # ---- comparing sprites' animations ------------------------------------------------
+
+    def slots(self, sprite_id):
+        """The animations the game finds for this sprite, by number, as it
+        builds them (sprite.c in alchemy's ags-graphics): the animation owner's
+        list, OWNER.animations.tsv, where it has one (a number, or OTHER:number
+        for another sprite's), else each of its animations in turn; cut to the
+        row's animation_count. [{owner, script, steps}], steps None when the
+        animation named isn't there."""
+        s = self.get(sprite_id)
+        owner = s["animations"]
+        if not owner or owner == "-":
+            return []
+        listed = os.path.join(_dir(self.root), owner.lower() + ".animations.tsv")
+        if os.path.exists(listed):
+            with open(listed, encoding="utf-8") as f:
+                entries = [l.strip() for l in f.read().splitlines()[1:] if l.strip()]
+        else:
+            entries = [str(i) for i in range(len(self._scripts(owner)))]
+        cap = s["row"][12].strip() if len(s["row"]) > 12 else ""
+        if cap.isdigit():
+            entries = entries[:int(cap)]
+        out = []
+        for e in entries:
+            who, _, n = e.rpartition(":")
+            who = who or owner
+            scripts = self._scripts(who)
+            n = int(n) if n.isdigit() else -1
+            out.append({"owner": who, "script": n, "steps": scripts[n] if 0 <= n < len(scripts) else None})
+        return out
+
+    def _scripts(self, owner):
+        cache = self.__dict__.setdefault("_script_cache", {})
+        if owner not in cache:
+            path = _animation_path(self.root, owner)
+            try:
+                cache[owner] = read_animations(path) if os.path.exists(path) else []
+            except ValueError:
+                cache[owner] = []
+        return cache[owner]
+
+    def compare(self, sprite_ids):
+        """The animations of several sprites side by side, by the number the
+        game plays them by, with what each number is (animation_names). For
+        each sprite and number, a state: "own" (an animation of its own),
+        "borrowed" (another sprite's), "shared" (one animation played by
+        several of its numbers: all but one stand in for something it hasn't
+        got), "still" (only number 0's standing picture held, where another
+        of the sprites compared moves) or "missing" (no animation this number,
+        where another has one). A sprite's holes are its numbers that aren't
+        an animation of their own: shared ones but one, still and missing."""
+        names = animation_names(self.root)
+        columns = []
+        for sid in sprite_ids:
+            s = self.get(sid)
+            info = self.info(sid) if self.strip(s) else None
+            slots = self.slots(sid)
+            plays = [play([x["steps"] or [] for x in slots], i)[0] for i in range(len(slots))]
+            standing = sorted({p for p, _ in plays[0] if p >= 0}) if plays else []
+            users = {}
+            for i, x in enumerate(slots):
+                users.setdefault((x["owner"], x["script"]), []).append(i)
+            cells = []
+            for i, x in enumerate(slots):
+                pictures = sorted({p for p, _ in plays[i] if p >= 0})
+                cell = {"steps": len(x["steps"] or []), "pictures": len(pictures),
+                        "ticks": sum(t for _, t in plays[i]), "owner": x["owner"]}
+                same = [j for j in users[(x["owner"], x["script"])] if j != i]
+                if x["steps"] is None:
+                    cell["state"] = "missing"
+                elif same:
+                    cell["state"], cell["same_as"] = "shared", same
+                elif i and standing and pictures == standing:
+                    cell["state"] = "still"
+                else:
+                    cell["state"] = "borrowed" if x["owner"] != s["name"] else "own"
+                cells.append(cell)
+            columns.append({"id": sid, "name": s["name"], "frames": info["frames"] if info else 0,
+                            "count": len(slots), "cells": cells})
+        rows = max([c["count"] for c in columns] + [max(names) + 1 if names else 0])
+        moves = [any(n < len(c["cells"]) and c["cells"][n]["state"] in ("own", "borrowed")
+                     and c["cells"][n]["pictures"] > 1 for c in columns) for n in range(rows)]
+        for c in columns:
+            for n, cell in enumerate(c["cells"]):
+                if cell["state"] == "still" and not moves[n]:
+                    cell["state"] = "own"
+            seen, holes = set(), 0
+            for n in range(rows):
+                cell = c["cells"][n] if n < len(c["cells"]) else None
+                if cell is None:
+                    holes += any(n < len(o["cells"]) and o["cells"][n]["state"] != "missing" for o in columns)
+                elif cell["state"] in ("still", "missing"):
+                    holes += 1
+                elif cell["state"] == "shared":
+                    key = min([n] + cell["same_as"])
+                    holes += key in seen
+                    seen.add(key)
+            c["holes"] = holes
+        return {"rows": [{"number": n, **names.get(n, {})} for n in range(rows)], "columns": columns}
+
+    def slot_gif(self, sprite_id, number, zoom=2):
+        """Animation `number` as the game plays it for this sprite (slots)."""
+        slots = self.slots(sprite_id)
+        if not 0 <= number < len(slots) or slots[number]["steps"] is None:
+            raise ValueError(tr("There's no animation {n}.", n=number))
+        return self.animation_gif(sprite_id, number, zoom, animations=[x["steps"] or [] for x in slots])
+
     # ---- an animation as a GIF --------------------------------------------------------
 
-    def animation_gif(self, sprite_id, number, zoom=3):
+    def animation_gif(self, sprite_id, number, zoom=3, animations=None):
         """Animation `number` as an animated GIF, `zoom` times bigger, at the
-        game's 60 ticks a second: it repeats if the animation loops."""
+        game's 60 ticks a second: it repeats if the animation loops. Given
+        `animations`, it plays those, in this sprite's pictures."""
         got = self.animations(sprite_id)
-        anims = got["animations"]
+        anims = got["animations"] if animations is None else animations
         if not 0 <= number < len(anims):
             raise ValueError(tr("There's no animation {n}.", n=number))
         info = self.info(sprite_id)
@@ -603,6 +711,70 @@ COMMANDS = {"picture": ("value", "ticks"), "wait": ("ticks",), "blank": ("ticks"
 # hold and end may carry a number the game ignores; it is kept, being in the game's bytes.
 OPTIONAL = {"hold": "value", "end": "value"}
 MAX_PICTURE = 238  # picture N, N below 239 (the rest are the commands' codes)
+
+
+def animation_names(root):
+    """{number: {name, about}} for a person's animation numbers, from the
+    game's enum ACTOR_ANIMATION (layout.ACTOR_ANIMATIONS): the name without
+    ANIM_, and what its comments say. A comment beside an entry (and the lines
+    under it, at the same column) is that entry's; one above an entry, at its
+    indent, is that entry's; one indented further is a group's, for each entry
+    after it with none of its own. {} without the enum."""
+    try:
+        with open(os.path.join(root, layout.ACTOR_ANIMATIONS), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return {}
+    m = re.search(r"typedef\s+enum\s+ACTOR_ANIMATION\s*\{(.*?)\}", text, re.S)
+    if not m:
+        return {}
+    out, block, group, current, column, grouping = {}, [], [], None, None, False
+    lines = m.group(1).split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        code, _, note = line.partition("//")
+        e = re.match(r"\s*ANIM_(\w+)\s*=\s*(\d*)", code)
+        if e:
+            indent = len(line) - len(line.lstrip())
+            value = e.group(2)
+            if not value and i + 1 < len(lines):  # ANIM_X =\n    22, // ...
+                i += 1
+                line = lines[i]
+                code, _, note = line.partition("//")
+                value = (re.match(r"\s*(\d+)", code) or [None, ""])[1]
+            if not value:
+                i += 1
+                continue
+            mine = [note.strip()] if note.strip() else []
+            column = line.index("//") if note.strip() else None
+            if not mine and block:
+                mine, block = block, []
+            current = {"name": " ".join(w.capitalize() for w in e.group(1).split("_")), "own": bool(mine),
+                       "about": mine, "indent": indent}
+            if mine:
+                group = []
+            elif group:
+                current["about"] = group
+            out[int(value)] = current
+        elif line.strip().startswith("//"):
+            at = line.index("//")
+            if current is not None and column is not None and at == column and not block:
+                current["about"] = current["about"] + [note.strip()]
+            else:
+                column = None
+                if current is not None and at > current["indent"] and not block:
+                    group = group if grouping else []
+                    group.append(note.strip())
+                    grouping = True
+                    i += 1
+                    continue
+                block.append(note.strip())
+        elif line.strip():
+            column = None
+        grouping = False
+        i += 1
+    return {n: {"name": v["name"], "about": " ".join(" ".join(v["about"]).split())} for n, v in out.items()}
 
 
 def _animation_path(root, name):

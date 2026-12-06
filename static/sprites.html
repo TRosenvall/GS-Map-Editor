@@ -51,6 +51,29 @@
   #palette { display: grid; grid-template-columns: repeat(16, 18px); gap: 2px; }
   #palette .sw { width: 18px; height: 18px; }
   .panel { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); }
+  #cmpBtn.on { border-color: var(--accent); color: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chip { display: flex; gap: 4px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1px 4px 1px 2px; }
+  .chip img { width: 24px; height: 24px; image-rendering: pixelated; object-fit: contain; }
+  .chip button { padding: 0 5px; border: 0; background: none; color: var(--muted); }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12px; }
+  .legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; background: var(--k); }
+  .cmpwrap { overflow: auto; border: 1px solid var(--line); border-radius: 6px; max-height: calc(100vh - 230px); }
+  @media (min-height: 2400px) { .cmpwrap { max-height: none; } }
+  table.cmp { border-collapse: separate; border-spacing: 0; }
+  table.cmp th, table.cmp td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 4px; vertical-align: middle; }
+  table.cmp thead th { position: sticky; top: 0; background: var(--panel); z-index: 2; font-weight: 500; min-width: 84px; }
+  table.cmp thead th img { width: 40px; height: 40px; image-rendering: pixelated; object-fit: contain; display: block; margin: 0 auto; }
+  table.cmp thead th .n { font-size: 11px; color: var(--muted); font-weight: 400; }
+  table.cmp th.what { position: sticky; left: 0; background: var(--panel); z-index: 1; text-align: left; min-width: 200px; max-width: 260px; font-weight: 400; }
+  table.cmp thead th.what { z-index: 3; }
+  table.cmp th.what b { font-weight: 600; }
+  table.cmp th.what .about { color: var(--muted); font-size: 11px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  table.cmp td { text-align: center; width: 84px; height: 76px; background: var(--k, transparent); font-size: 11px; color: var(--muted); }
+  table.cmp td img { width: 64px; height: 64px; image-rendering: pixelated; display: block; margin: 0 auto; }
+  table.cmp tr:hover th.what, table.cmp tr:hover td { box-shadow: inset 0 0 0 999px #ffffff08; }
+  .k-own { --k: transparent; } table.cmp td.k-borrowed, .k-borrowed { --k: #1d3350; } table.cmp td.k-shared, .k-shared { --k: #57431a; } table.cmp td.k-still, .k-still { --k: #4a4a1c; } table.cmp td.k-missing, .k-missing { --k: #522229; }
+  .legend .k-own { --k: #2a2f3a; }
   footer { padding: 4px 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--muted); min-height: 24px; }
   @media (max-width: 700px) { main { grid-template-columns: 1fr; grid-template-rows: 40vh 1fr; } #list { border-right: 0; border-bottom: 1px solid var(--line); } }
 </style>
@@ -60,6 +83,7 @@
   <a href="/" title="Back to the place editor">← Places</a>
   <h1>Sprites</h1>
   <div class="group"><input id="find" type="search" placeholder="Find a sprite (e.g. Isaac)" style="width:220px"></div>
+  <div class="group"><button id="cmpBtn" title="Put several sprites' animations side by side, to see which each has and where the holes are">Compare animations</button></div>
   <div class="group" style="margin-left:auto"><label title="The editor's language. The game stays in English.">🌐 <select id="lang" style="width:auto"></select></label></div>
 </header>
 <main>

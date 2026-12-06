@@ -31,10 +31,10 @@ function drawList() {
   for (const s of P.list) {
     if (q && !title(s).toLowerCase().includes(q) && !s.name.toLowerCase().includes(q) && String(s.id) !== q) continue;
     const el = document.createElement('div');
-    el.className = 's' + (s.id === P.sel ? ' on' : '');
+    el.className = 's' + ((C.on ? C.ids.includes(s.id) : s.id === P.sel) ? ' on' : '');
     el.innerHTML = `<img loading="lazy" alt="" src="/api/sprite/${s.id}/frame/0.png?t=${P.stamp}"><span data-notr>${esc(title(s))}</span>`;
     el.title = `${title(s)} · ${s.width}×${s.height}`;
-    el.onclick = () => select(s.id);
+    el.onclick = () => C.on ? cmpPick(s.id) : select(s.id);
     box.appendChild(el);
   }
 }
@@ -514,9 +514,114 @@ async function saveAnimations() {
   $('#animMsg').innerHTML = `<span class="ok">${esc(T('Animations saved. Undo in the place editor takes them back.'))}</span>`;
 }
 
+// ---- comparing animations (gsmap/sprites.py compare) ---------------------------------
+// Several sprites' animations side by side, by the number the game plays them
+// by: each row an animation number, named as the game's code names a
+// person's, each column a sprite. Clicking sprites in the list adds or takes
+// them away; the choice is remembered in this browser.
+const C = { on: false, ids: [], data: null, differ: false };
+const CMP_KEY = 'gsmap.compare';
+const STATES = {
+  own: () => T('Its own animation'),
+  borrowed: () => T('Another sprite\'s animation'),
+  shared: () => T('The same animation as other numbers'),
+  still: () => T('Only its standing picture'),
+  missing: () => T('None'),
+};
+
+function cmpLoad() {
+  let ids = null;
+  try { ids = JSON.parse(localStorage.getItem(CMP_KEY)); } catch (e) {}
+  const have = new Set(P.list.map(s => s.id));
+  ids = Array.isArray(ids) ? ids.filter(i => have.has(i)) : [];
+  // The first sprites of the table are the party's in both games.
+  if (!ids.length) ids = P.list.filter(s => s.id < 8).map(s => s.id);
+  C.ids = ids;
+}
+// [10, 11, 12, 15] → "10–12, 15"
+function spans(list) {
+  const out = [];
+  for (const n of [...list].sort((a, b) => a - b)) {
+    const last = out[out.length - 1];
+    if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]);
+  }
+  return out.map(([a, b]) => a === b ? `${a}` : b === a + 1 ? `${a}, ${b}` : `${a}–${b}`).join(', ');
+}
+function cmpSave() { try { localStorage.setItem(CMP_KEY, JSON.stringify(C.ids)); } catch (e) {} }
+
+function toggleCompare(on = !C.on) {
+  C.on = on;
+  $('#cmpBtn').classList.toggle('on', on);
+  if (on) { if (!C.ids.length) cmpLoad(); P.sel = null; drawList(); drawCompare(); }
+  else { drawList(); $('#detail').innerHTML = `<p class="muted">${esc(T('Pick a sprite to see its pictures.'))}</p>`; }
+}
+
+function cmpPick(id) {
+  const i = C.ids.indexOf(id);
+  if (i >= 0) C.ids.splice(i, 1); else if (C.ids.length < 24) C.ids.push(id);
+  cmpSave(); drawList(); drawCompare();
+}
+
+async function drawCompare() {
+  const d = $('#detail');
+  if (!C.ids.length) {
+    d.innerHTML = `<h2>${esc(T('Compare animations'))}</h2><p class="muted">${esc(T('Click sprites on the left to put them side by side.'))}</p>`;
+    return;
+  }
+  document.body.classList.add('busy');
+  const r = await api(`/api/sprites/compare?ids=${C.ids.join(',')}`);
+  document.body.classList.remove('busy');
+  if (!C.on) return;
+  if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
+  C.data = r;
+  const byId = Object.fromEntries(P.list.map(s => [s.id, s]));
+  const name = c => byId[c.id] ? title(byId[c.id]) : c.name;
+  const cell = (c, n) => c.cells[n] || { state: 'missing', absent: true };
+  const holeState = s => s === 'shared' || s === 'still' || s === 'missing';
+  const rows = r.rows.filter(row => {
+    const cells = r.columns.map(c => cell(c, row.number));
+    if (cells.every(x => x.state === 'missing')) return false;
+    if (!C.differ) return true;
+    return new Set(cells.map(x => holeState(x.state))).size > 1;
+  });
+  const head = r.columns.map(c => `<th title="${esc(c.name)}"><img alt="" src="/api/sprite/${c.id}/frame/0.png?t=${P.stamp}">
+      <div data-notr>${esc(name(c))}</div>
+      <div class="n">${esc(T('{n} animations', { n: c.count }))} · ${c.holes ? `<span class="warn">${esc(c.holes === 1 ? T('1 hole') : T('{n} holes', { n: c.holes }))}</span>` : esc(T('no holes'))}</div></th>`).join('');
+  const body = rows.map(row => {
+    const label = row.name || T('Animation {n}', { n: row.number });
+    const tds = r.columns.map(c => {
+      const x = cell(c, row.number);
+      let tip = `${name(c)} · ${STATES[x.state]()}`, inner = '';
+      if (x.state !== 'missing') {
+        tip += '\n' + T('{steps} steps, {pictures} pictures, {s} seconds', { steps: x.steps, pictures: x.pictures, s: (x.ticks / 60).toFixed(1) });
+        if (x.owner && x.owner !== c.name) tip += '\n' + T('From {name}', { name: x.owner });
+        if (x.same_as) tip += '\n' + T('Also played as number {list}', { list: spans(x.same_as) });
+        inner = `<img loading="lazy" alt="" src="/api/sprite/${c.id}/slot/${row.number}.gif?t=${P.stamp}">`;
+        if (x.state === 'shared') inner += `<div>= ${spans(x.same_as)}</div>`;
+      } else inner = '—';
+      return `<td class="k-${x.state}" title="${esc(tip)}" data-id="${c.id}">${inner}</td>`;
+    }).join('');
+    return `<tr><th class="what" title="${esc(row.about || '')}"><span class="muted">${row.number}</span> <b data-notr>${esc(label)}</b>
+      ${row.about ? `<div class="about" data-notr>${esc(row.about)}</div>` : ''}</th>${tds}</tr>`;
+  }).join('');
+  d.innerHTML = `
+    <h2>${esc(T('Compare animations'))}</h2>
+    <div class="muted">${esc(T('Each row is an animation number, as scenes ask for it; each column a sprite. Click sprites on the left to add or take them away.'))}</div>
+    <div class="chips">${r.columns.map(c => `<span class="chip"><img alt="" src="/api/sprite/${c.id}/frame/0.png?t=${P.stamp}"><span data-notr>${esc(name(c))}</span><button data-drop="${c.id}" title="${esc(T('Take it out of the comparison'))}">×</button></span>`).join('')}
+      <label class="muted"><input type="checkbox" id="cmpDiffer"${C.differ ? ' checked' : ''}> ${esc(T('Only rows where they differ'))}</label></div>
+    <div class="legend">${Object.keys(STATES).map(k => `<span class="k-${k}">${esc(STATES[k]())}</span>`).join('')}</div>
+    <div class="cmpwrap"><table class="cmp"><thead><tr><th class="what">${esc(T('Animation'))}</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  d.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => cmpPick(+b.dataset.drop));
+  $('#cmpDiffer').onchange = e => { C.differ = e.target.checked; drawCompare(); };
+  d.querySelectorAll('td[data-id]').forEach(td => td.ondblclick = () => { toggleCompare(false); select(+td.dataset.id); });
+  const holes = r.columns.reduce((a, c) => a + c.holes, 0);
+  status(T('{n} sprites compared, {h} holes. Hover over a square for more; double-click it to open that sprite.', { n: r.columns.length, h: holes }));
+}
+
 // ---- start --------------------------------------------------------------------------
 
 $('#find').oninput = drawList;
+$('#cmpBtn').onclick = () => toggleCompare();
 (async () => {
   document.body.classList.add('busy');
   const r = await api('/api/sprites');
@@ -525,6 +630,7 @@ $('#find').oninput = drawList;
   P.list = r.sprites; P.names = r.names || {}; P.palette = r.palette; P.stamp = Date.now(); P.canAdd = r.can_add;
   drawList();
   status(T('{n} sprites. Pick one to see its pictures.', { n: P.list.length }));
+  if (location.hash === '#compare') return toggleCompare(true);
   const want = +(location.hash.slice(1) || NaN);
   if (P.list.some(s => s.id === want)) select(want);
 })();

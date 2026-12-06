@@ -101,6 +101,7 @@ def _bind(game):
     SPRITE_TABLE = f"{SRC}/graphics/sprite/sprites.tsv"  # a row per sprite id; its pictures column names <name>.png
     SPRITE_PICTURE_DIR = f"{SRC}/graphics/sprite"
     SPRITE_PICTURE = f"{SRC}/graphics/sprite/spr_{{id:03d}}.png"  # before 2026-11-13, with no sprites.tsv
+    ACTOR_ANIMATIONS = f"{INCLUDE}/field/sprite.h"   # enum ACTOR_ANIMATION: what a person's animation numbers are
 
     # The world map
     WORLD_BLOCKS = f"{SRC}/map/world/blocks.tsv"
