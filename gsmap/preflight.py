@@ -49,7 +49,7 @@ def _check(root):
     for rel, problem in ((layout.MAPS, tr("Can't find the maps ({path}).")),
                          (layout.map_table(root), tr("Can't find the map list ({path}).")),
                          (layout.directory(root), tr("Can't find the resource directory ({path}).")),
-                         (layout.SCENE_TABLE, tr("Can't find the scene list ({path}).")),
+                         (layout.scene_table(root), tr("Can't find the scene list ({path}).")),
                          (layout.EXIT_NAMES, tr("Can't find the exit names ({path}).")),
                          (layout.TEXT_EN, tr("Can't find the English text ({path}).")),
                          (layout.WORLD_BLOCKS, tr("Can't find the world map ({path}).")),
@@ -69,7 +69,7 @@ def _check(root):
         return problems
 
     # Text the editor rewrites has to be real text: a stray byte can't be saved back.
-    for rel in (layout.TEXT_EN, layout.SCENE_TABLE):
+    for rel in (layout.TEXT_EN, layout.scene_table(root)):
         try:
             with open(os.path.join(root, rel), encoding="utf-8") as f:
                 f.read()
@@ -171,7 +171,7 @@ def _check(root):
     scenes = Scenes(root).scenes
     if len(scenes) < 100:
         problems.append(tr("Only found {n} scenes in {path}; expected about 200.", n=len(scenes),
-                           path=layout.SCENE_TABLE))
+                           path=layout.scene_table(root)))
     bad = sum(1 for s in scenes if not 0 <= s["layered_row"] < len(rows))
     if bad:
         problems.append(tr("{n} scenes name a map that isn't in the map list.", n=bad))

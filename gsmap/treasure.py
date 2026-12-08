@@ -278,7 +278,7 @@ class TreasureEditor:
 
     def scene_rows(self):
         """[(id, name, overlay, area, map row)] of gScenes, in order."""
-        with open(os.path.join(self.root, layout.SCENE_TABLE), encoding="utf-8") as f:
+        with open(os.path.join(self.root, layout.scene_table(self.root)), encoding="utf-8") as f:
             text = f.read()
         maps = map_numbers(self.root)
         out = []
@@ -323,19 +323,11 @@ class TreasureEditor:
         return bool(path and os.path.exists(path) and len(self.point_users(path)) == 1 and self.map_scenes(info))
 
     def _overlay_sources(self, overlay):
-        """The C files linked into an overlay (overlay.ld's block for it)."""
-        try:
-            with open(os.path.join(self.root, layout.OVERLAY_SCRIPT), encoding="utf-8") as f:
-                text = f.read()
-        except OSError:
-            return []
-        m = re.search(r"#(?:el)?if\s+defined\(OVERLAY_" + re.escape(overlay) + r"\)\s*\n(.*?)(?=\n#(?:elif|else|endif))",
-                      text, re.S)
-        if not m:
-            return []
-        out = [f"{layout.SRC}/scene/{n}.c" for n in re.findall(r"SCENE\((\w+)\)", m.group(1))]
-        out += [o[:-2] + ".c" for o in re.findall(r'"\*/([\w/]+\.o)"', m.group(1))]
-        return sorted(set(out))
+        """The C files linked into an overlay (overlay.ld's block for it, as
+        gsmap.doors reads it), relative to the checkout."""
+        from .doors import overlay_sources
+        found = (overlay_sources(os.path.join(self.root, layout.SRC)) or {}).get(overlay, [])
+        return sorted({os.path.relpath(p, self.root) for p in found})
 
     def actor_points(self, info):
         """Point ids actor placements of this map's scenes' overlays stand on."""

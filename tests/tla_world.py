@@ -71,7 +71,7 @@ def fixture(tmp):
             os.symlink(src, os.path.join(mine, "src/map", name))
     for name in os.listdir(os.path.join(real, "src/field")):
         src = os.path.join(real, "src/field", name)
-        if name in ("world_map_places.s", "encounter_zones.c"):
+        if name in ("world_map_places.tsv", "world_map_places.s", "encounter_zones.c"):
             shutil.copy(src, os.path.join(mine, "src/field", name))
         else:
             os.symlink(src, os.path.join(mine, "src/field", name))
@@ -133,20 +133,20 @@ with tempfile.TemporaryDirectory() as tmp:
             lambda: worldmod.apply_world_edits(worldmod.World(tmp), [{"gx": 512, "gy": 0, "block": 1}]))
     check("and nothing was written by the refusals", read(tmp, layout.WORLD_BLOCKS) == blocks_text)
 
-    places_text = read(tmp, layout.WORLD_PLACES)
+    places_text = read(tmp, layout.places_table(tmp))
     worldmod.set_place_position(tmp, 6, icons[6]["x"] + 40, icons[6]["z"] - 8)
     moved = worldmod.place_icons(tmp)[6]
     check("moving an icon rewrites its row's x and z", (moved["x"], moved["z"]) == (icons[6]["x"] + 40, icons[6]["z"] - 8))
     check("and only those", worldmod.place_icons(tmp)[7] == icons[7] and
-          places_text.count("\n") == read(tmp, layout.WORLD_PLACES).count("\n"))
+          places_text.count("\n") == read(tmp, layout.places_table(tmp)).count("\n"))
     worldmod.set_place_position(tmp, 6, icons[6]["x"], icons[6]["z"])
-    check("moving it back gives the file back byte for byte", read(tmp, layout.WORLD_PLACES) == places_text)
+    check("moving it back gives the file back byte for byte", read(tmp, layout.places_table(tmp)) == places_text)
 
     # ---- new town icons: rows after the ship's, their triggers follow them ------------
     from gsmap.names import Names
     from gsmap.scenes import Scenes
     tp, tsc, tnames = Project(tmp), Scenes(tmp), Names(tmp)
-    places_text = read(tmp, layout.WORLD_PLACES)
+    places_text = read(tmp, layout.places_table(tmp))
     sprites = worldmod.icon_sprites(tp, tsc, tnames)
     check("new icons can use the world map's pictures of places",
           sprites and all(tnames.sprite_name(s["sprite"]) for s in sprites), sprites[:3])
@@ -168,7 +168,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("removing the first moves the second up, its trigger with it",
           len(now) == stock + 1 and now[-1]["lead"] and now[-1]["lead"]["scene"] == 17, now[-1])
     worldmod.remove_icon(tw, tp, tsc, tnames, stock)
-    check("removing both gives the places table back byte for byte", read(tmp, layout.WORLD_PLACES) == places_text)
+    check("removing both gives the places table back byte for byte", read(tmp, layout.places_table(tmp)) == places_text)
     check("and the world map's triggers and exits as they were",
           not worldmod.world_places(tw, tp, tsc, tnames)["icons"][stock:])
 

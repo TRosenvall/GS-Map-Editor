@@ -30,7 +30,7 @@ import re
 from PIL import Image
 
 from . import layout
-from . import picfit
+from . import palfile, picfit
 from . import table as tablemod
 from .fsio import atomic_write
 from .i18n import tr
@@ -198,29 +198,9 @@ def colour_rows(project, scenes, info):
 
 
 def _write_row(path, row, colours):
-    """Colours 1-15 of palette row `row` in the palette picture at path, its
-    format kept (an indexed PNG whose pixels number its colours)."""
-    with Image.open(path) as img:
-        img.load()
-        n = len(img.getpalette()) // 3
-        if img.mode == "P":
-            pal = img.getpalette()[:3 * n]
-            for c, rgb in enumerate(colours[:15], start=1):
-                i = img.getpixel((c, row))
-                pal[3 * i:3 * i + 3] = list(rgb)
-            img.putpalette(pal)
-            out = img
-        else:
-            out = img.convert("RGB")
-            for c, rgb in enumerate(colours[:15], start=1):
-                out.putpixel((c, row), tuple(rgb))
-        buf = io.BytesIO()
-        out.save(buf, "PNG")
-    data = buf.getvalue()
-    if img.mode == "P":
-        from .sprites import _palette_entries
-        data = _palette_entries(data, n)
-    atomic_write(path, data)
+    """Colours 1-15 of palette row `row` in the palette file at path, its
+    format kept (gsmap.palfile)."""
+    palfile.write_row(path, row, colours)
 
 
 def import_image(project, info, png_bytes, layer, dry_run=True, size=None, shape="fit", colours="place",
@@ -242,8 +222,7 @@ def import_image(project, info, png_bytes, layer, dry_run=True, size=None, shape
     sheets = {b: Image.open(project.label_path(info.resources["blocks"][b - 1])) for b in (1, 2, 3)}
     for b in sheets:
         sheets[b].load()
-    pal_img = Image.open(project.palette_path(info)).convert("RGB")
-    palette = [[pal_img.getpixel((c, r)) for c in range(16)] for r in range(min(ROWS, pal_img.height))]
+    palette = palfile.rows(project.palette_path(info))[:ROWS]
 
     img = picfit.open_picture(png_bytes)
     source_size = [img.width, img.height]

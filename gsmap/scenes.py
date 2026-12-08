@@ -196,8 +196,28 @@ def _asm_lines(text):
     return [line.split("@", 1)[0] for line in text.split("\n")]
 
 
+def tsv_table(text):
+    """(header, rows) of a tab-separated table with a header line, or None for
+    text that isn't one (an assembly table). Since alchemy a5babf8672 the
+    scene, map resource and world map place lists are such tables."""
+    lines = (text or "").splitlines()
+    if not lines or "\t" not in lines[0] or lines[0][:1].isspace() or lines[0][:1] in ".@#/":
+        return None
+    header = lines[0].split("\t")
+    return header, [line.split("\t") for line in lines[1:] if line.strip()]
+
+
 def _macro_rows(text, macro):
-    """The arguments of each use of a macro, in order: `map Vale, Field_Vale, ...`."""
+    """The arguments of each use of a macro, in order: `map Vale, Field_Vale, ...`;
+    or a TSV table's rows, whose columns are the macro's arguments in order
+    (rows for another edition left out)."""
+    table = tsv_table(text)
+    if table is not None:
+        header, rows = table
+        if "edition" in header:
+            at = header.index("edition")
+            rows = [r[:at] for r in rows if layout.in_edition(r[at] if at < len(r) else "")]
+        return rows
     rows = []
     for line in _asm_lines(text):
         m = re.match(r"\s*" + macro + r"(?:\s+(.*))?$", line)
@@ -286,12 +306,12 @@ def map_numbers(root):
 
 
 def read_scene_table(root):
-    """The scene table (field/scenes.s), one row per scene. Its overlay, area and
+    """The scene table (field/scenes.tsv, or scenes.s), one row per scene. Its overlay, area and
     map are numbers, or since 2026-11-25 the names OverlayId_, enum AreaId and
     MapIndex_ give them."""
-    text = _read(root, layout.SCENE_TABLE)
+    text = _read(root, layout.scene_table(root))
     if not text:
-        raise FileNotFoundError(os.path.join(root, layout.SCENE_TABLE))
+        raise FileNotFoundError(os.path.join(root, layout.scene_table(root)))
     # An older table names its map by number or an .equiv (MapIndex_World).
     named = {n: int(v, 0) for n, v in re.findall(r"\.equiv\s+(\w+)\s*,\s*(\w+)", text) if re.fullmatch(r"\d+|0x[0-9a-fA-F]+", v)}
     overlays = maps = areas = None

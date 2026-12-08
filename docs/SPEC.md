@@ -7,7 +7,7 @@ The editor reads and writes only alchemy's source files: TSV, PNG, and narrow re
 ## Ground rules
 
 1. **Byte-exact round trip.** Loading and saving anything unedited must reproduce the file byte-for-byte. Every file kind gets a round-trip test over the whole tree. An unedited build must still `compare` OK.
-2. **Edit in place; append, don't insert.** Table row positions are identities. Actor number = 8 + placement row. Scene id = row in `scenes.s`. Exit tables use plain scene numbers. Inserting a row silently renumbers things, so new rows go at the end.
+2. **Edit in place; append, don't insert.** Table row positions are identities. Actor number = 8 + placement row. Scene id = row in `scenes.tsv`. Exit tables use plain scene numbers. Inserting a row silently renumbers things, so new rows go at the end.
 3. **Validate before save.** Every operation has invariants (below). The editor refuses to save a state that breaks one, or flags it loudly.
 4. **The build is the judge.** After saving, run `make tbs-en`. The editor surfaces build errors. A playtest in mGBA is the final check.
 5. **Pin alchemy.** Work against a known commit. Before moving to a new one, run `tests/roundtrip.py` and the render-all check (about 2 minutes). They caught the Oct 19 path restructure immediately.
@@ -16,7 +16,7 @@ The editor reads and writes only alchemy's source files: TSV, PNG, and narrow re
 
 ### Rendering (implemented, verified on all 182 maps)
 
-- **Resources:** each map's palette, char blocks 1–3 and sheet D come from its `gMaps` row (`map/resources.s`; `map/resources.c` in older checkouts), resolved through the expanded `gamepak/resource_directory.s`. The sheets' labels come from `graphics/tileset/<set>/packed.tsv`. Maps 001, 002, 108 and 110 have alternate rows.
+- **Resources:** each map's palette, char blocks 1–3 and sheet D come from its `gMaps` row (`map/resources.tsv`; `map/resources.s` or `map/resources.c` in older checkouts), resolved through the expanded `gamepak/resource_directory.s`. The sheets' labels come from `graphics/tileset/<set>/packed.tsv`. Maps 001, 002, 108 and 110 have alternate rows.
 - **Placeholders:** the k-th `0xfff` cell, row-major over the whole 128×128 grid, is block k with its top nibble kept (`field/map_grid_convert.s`). The placeholder count equals the `cell_tiles.tsv` row count on all 182 maps.
 - **Windows:** each layer's window starts at the layer origin plus the header bounds and wraps at 128.
 - **Still to do:**
@@ -75,7 +75,7 @@ The exit graph is: collision code / script / region → exit kind → exit table
 
 The checklist is in `local-connections.md` §6:
 - 25 spare resource-directory slots, pinned at 0x08320000;
-- append rows to `gMaps` (`map/resources.s`), `map/maps.tsv` and `scenes.s`;
+- append rows to `gMaps` (`map/resources.tsv`), `map/maps.tsv` and `scenes.tsv`;
 - add the map row to `ld_script.ld` before the overlays, plus the overlay, music, area-name and encounter rules;
 - group ≤ 0x7f, scene ids < 511.
 

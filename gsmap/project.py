@@ -37,7 +37,7 @@ import re
 
 from PIL import Image
 
-from . import fsio, layout
+from . import fsio, layout, palfile
 from .fsio import atomic_write
 from .i18n import tr
 from . import grid as gridmod
@@ -513,7 +513,7 @@ class Project:
             for path in packed:
                 folder = os.path.dirname(path)
                 for part, file, *_ in read_rows(path)[1]:
-                    png = os.path.join(folder, file.split(".")[0] + ".png")
+                    png = _source_file(folder, file.split(".")[0])
                     name = camel(os.path.basename(folder)) + camel(part)
                     # Tileset_ValeTilesA, TilesetValeTilesA since alchemy d9f01a96fb: both are looked up exactly.
                     self.symbols["Tileset_" + name] = self.symbols["Tileset" + name] = png
@@ -521,7 +521,7 @@ class Project:
             for placed in sorted(glob.glob(os.path.join(maps_dir, "*", "placed.tsv"))):
                 for label, file, *_ in read_rows(placed)[1]:
                     full = os.path.normpath(os.path.join(maps_dir, file))
-                    self.symbols[label] = os.path.join(os.path.dirname(full), os.path.basename(full).split(".")[0] + ".png")
+                    self.symbols[label] = _source_file(os.path.dirname(full), os.path.basename(full).split(".")[0])
             # A label's capitals don't always follow the folder (McCoy): match them loosely.
             self._loose_symbols = {_norm(k): v for k, v in self.symbols.items()}
             return
@@ -536,7 +536,7 @@ class Project:
             ):
                 full = resolve_asset(games, inc)
                 stem = os.path.basename(full).split(".")[0]
-                self.symbols[label] = os.path.join(os.path.dirname(full), stem + ".png")
+                self.symbols[label] = _source_file(os.path.dirname(full), stem)
 
     def directory_entries(self):
         """The resource directory as an ordered list of labels, macros expanded."""
@@ -603,10 +603,15 @@ class Project:
 
     @staticmethod
     def parse_map_rows(text):
-        """Rows as `map Name, Field_X, Tileset_P, A, B, C, D` (map/resources.s:
+        """Rows as resources.tsv's (since alchemy a5babf8672), or as
+        `map Name, Field_X, Tileset_P, A, B, C, D` (map/resources.s:
         the six labels), or as positions in the directory: `{0, 1, {2, 3, 4}, 5},`
         (map/resources.c before 2026-11-25) or `{{0, 1, 2, 3, 4, 5}},`
         (map/maps.c before 2026-11-17), each followed by at most a comment."""
+        from .scenes import tsv_table
+        table = tsv_table(text)
+        if table is not None:  # resources.tsv: name, then the six labels
+            return [[v.strip() for v in r[1:7]] for r in table[1]]
         rows = []
         for line in text.splitlines():
             m = re.match(r"\s*map\s+\w+\s*,(.*)", line.split("@")[0])
@@ -665,8 +670,7 @@ class Project:
         return p
 
     def palette_rows(self, info):
-        img = Image.open(self.palette_path(info)).convert("RGB")
-        return [[img.getpixel((x, y)) for x in range(16)] for y in range(img.height)]
+        return palfile.rows(self.palette_path(info))
 
     def _parsed(self, path, parse, key=None):
         """A parsed file, kept until it changes. Shared: treat it as read-only.
@@ -1149,3 +1153,10 @@ class Project:
                 atlases[base] = self.metatile_atlas(info, base)
             out.alpha_composite(self.render_layer(info, li, blocks, atlases[base]))
         return out
+
+
+def _source_file(folder, stem):
+    """What a built file (stem.4bpp.mtf, stem.gbapal.lz) is made from: the
+    picture stem.png, or for a palette since alchemy d35f847ff4 stem.pal."""
+    png = os.path.join(folder, stem + ".png")
+    return png if os.path.exists(png) else palfile.source(folder, stem)

@@ -196,8 +196,13 @@ def overlay_sources(tbs):
     with open(script, encoding="utf-8") as f:
         text = f.read()
     out = {}
+    macros = _ld_macros(text)
     blocks = re.split(r"^#(?:el)?if\s+defined\(OVERLAY_(\w+)\)\s*$", text, flags=re.M)
     for name, body in zip(blocks[1::2], blocks[2::2]):
+        # Since alchemy 7d77375c81 a block is OVERLAY_SCENE(madra, ...) with the shared scene
+        # modules it links as lists (FIELD_EFFECT_TEXT, TEXT(scene/shared/...)): the script's
+        # own macros, expanded, name every object as "*/games/.../src/<part>.o".
+        body = _expand_ld(body.split("#endif")[0], macros)
         # SCENE(daila), and since alchemy 3a55647bcc SCENE_BEFORE(loho, ...),
         # SCENE_AFTER, SCENE_SPLIT, DEBUG_ROOM(level) and
         # OVERLAY_SECTIONS(scene/entry, scene/aqua_rock, ...).
@@ -205,13 +210,71 @@ def overlay_sources(tbs):
         files += [f"{layout.SRC}/debug/{m}.c" for m in re.findall(r"^\s*DEBUG_ROOM\((\w+)\)", body, re.M)]
         files += [f"{layout.SRC}/{m}.c" for m in
                   re.findall(r"^\s*OVERLAY_SECTIONS\(\s*[\w/]+\s*,\s*((?:scene|debug)/\w+)\s*,", body, re.M)]
-        files += [m + ".c" for m in re.findall(rf'"\*/({re.escape(layout.SRC)}/(?:scene|debug)/[\w/]+)\.o"', body)]
+        files += [m + ".c" for m in re.findall(rf'"?\*/({re.escape(layout.SRC)}/(?:scene|debug)/[\w/]+)\.o\b', body)]
         paths = []
         for rel in dict.fromkeys(f for f in files if not f.endswith("/entry.c")):
             _included(os.path.join(root, rel), paths)
         out[name] = paths
     _OVERLAY_SCRIPTS[script] = (stamp, out)
     return out
+
+
+def _ld_macros(text):
+    """{name: (parameters or None, body)} of a linker script's #defines,
+    continuation lines joined."""
+    out = {}
+    for m in re.finditer(r"^#define\s+(\w+)(\(([^)]*)\))?[ \t]*((?:[^\n]*\\\n)*[^\n]*)", text, re.M):
+        params = [p.strip() for p in m.group(3).split(",")] if m.group(2) else None
+        out[m.group(1)] = (params, m.group(4).replace("\\\n", " "))
+    return out
+
+
+def _ld_args(text, at):
+    """The arguments of a call whose "(" is at text[at], and where it ends."""
+    depth, args, start = 0, [], at + 1
+    for i in range(at, len(text)):
+        c = text[i]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                args.append(text[start:i])
+                return [a.strip() for a in args], i + 1
+        elif c == "," and depth == 1:
+            args.append(text[start:i])
+            start = i + 1
+    return None, at
+
+
+def _expand_ld(text, macros, depth=0):
+    """text with the script's macros expanded, as the C preprocessor would
+    (enough of it for overlay.ld: whole identifiers, arguments by position)."""
+    if depth > 20:
+        return text
+    out, pos, changed = [], 0, False
+    for m in re.finditer(r"\b[A-Za-z_]\w*\b", text):
+        if m.start() < pos or m.group(0) not in macros:
+            continue
+        params, body = macros[m.group(0)]
+        end = m.end()
+        if params is not None:
+            j = end
+            while j < len(text) and text[j] in " \t\n":
+                j += 1
+            if j >= len(text) or text[j] != "(":
+                continue
+            args, end = _ld_args(text, j)
+            if args is None:
+                continue
+            body = re.sub(r"\b\w+\b", lambda t: args[params.index(t.group(0))]
+                          if t.group(0) in params and params.index(t.group(0)) < len(args) else t.group(0), body)
+        out.append(text[pos:m.start()])
+        out.append(" " + body + " ")
+        pos, changed = end, True
+    out.append(text[pos:])
+    text = "".join(out)
+    return _expand_ld(text, macros, depth + 1) if changed else text
 
 
 def _scene_files(tbs, overlay):

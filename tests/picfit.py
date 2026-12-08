@@ -49,6 +49,17 @@ def png_of(img):
     return buf.getvalue()
 
 
+def palette_format(path):
+    """What a palette file's format is: a JASC-PAL's header lines and count, or
+    a palette picture's mode, size and entries."""
+    if path.endswith(".pal"):
+        with open(path, encoding="ascii", newline="") as f:
+            text = f.read()
+        return ("pal", text.splitlines()[:3], text.count("\n"), "\r\n" in text)
+    with Image.open(path) as im:
+        return (im.mode, im.size, len(im.getpalette()))
+
+
 def landscape(w, h):
     img = Image.new("RGBA", (w, h))
     d = ImageDraw.Draw(img)
@@ -118,8 +129,7 @@ for game in layout.games(source):
         refused(f"{game}: more than 256 blocks is refused",
                 lambda: tileset.import_image(p, m, png, 1, True, size=(20, 20), scenes=sc))
         before = p.palette_rows(m)
-        with Image.open(p.palette_path(m)) as im:
-            fmt = (im.mode, im.size, len(im.getpalette()))
+        fmt = palette_format(p.palette_path(m))
         with fsio.transaction(tmp):
             r = tileset.import_image(p, m, png, 1, False, size=(4, 3), colours="own", dither=True, scenes=sc)
         p2 = Project(tmp)
@@ -130,8 +140,7 @@ for game in layout.games(source):
         check(f"{game}: and no other colour row changed", all(after[i] == before[i] for i in range(len(before)) if i != row))
         check(f"{game}: the row holds the colours the report gave",
               [list(c) for c in after[row][1:16]] == r["own_colours"])
-        with Image.open(p2.palette_path(m2)) as im:
-            check(f"{game}: the palette file keeps its format", (im.mode, im.size, len(im.getpalette())) == fmt)
+        check(f"{game}: the palette file keeps its format", palette_format(p2.palette_path(m2)) == fmt)
         mt = p2.load_metatiles(m2).rows
         new = [b for line in r["blocks"] for b in line if b is not None]
         check(f"{game}: its new blocks draw with that row",

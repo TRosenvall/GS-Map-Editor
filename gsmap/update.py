@@ -192,6 +192,7 @@ class Update:
             self.markers = {} if self.maps is not None else self._read_markers()
             self.tilesets = self._read_tilesets()
             self.items = self._read_items()
+            self.places = self._read_places()
             self.saved, self.carried = self._save()
         except Stop as e:
             return self._finish(False, str(e))
@@ -263,9 +264,17 @@ class Update:
             # The hook's two lines go back by the editor, into wherever the new
             # version keeps those files.
             # The compilers are the new version's own, never carried over.
-            redone = [p for p in (layout.hook_file(root), layout.object_list(root)[0], "alchemy-gcc") if p]
+            redone = ["alchemy-gcc"]
+            game = layout.GAME
+            try:
+                for g in layout.games(root):  # every game's hook, not only the open one's
+                    layout.select(g)
+                    redone += [p for p in (layout.hook_file(root), layout.object_list(root)[0]) if p]
+            finally:
+                layout.select(game)
             redone += [rel for rel, _, _ in self.markers.values()]  # carried by _carry_markers
             redone += [self.items[0]] if self.items else []  # carried by _carry_items
+            redone += [self.places[0]] if self.places else []  # carried by _carry_places
             redone += [f"{layout.MAPS}/{folder}/{name}" for folder, files in (self.maps or {}).items()
                        for name in files]  # carried by _carry_maps
             _git(root, "reset", "-q", "HEAD", "--", *redone, env=env, check=False)
@@ -357,6 +366,62 @@ class Update:
             if changed:
                 with open(os.path.join(root, new_rel), "w", encoding="utf-8", newline="") as f:
                     f.write(text)
+        finally:
+            layout.select(game)
+
+    def _read_places(self):
+        """The Lost Age's world map places, when the player changed them (moved
+        or added town icons): (path, the old version's rows, the player's),
+        rows as {field: text}, else None."""
+        from . import world
+        root, game = self.root, layout.GAME
+        try:
+            if "tla" not in layout.games(root):
+                return None
+            layout.select("tla")
+            rel = layout.places_table(root)
+            if not _out(root, "diff", "--name-only", "HEAD", "--", rel):
+                return None
+            tsv = rel.endswith(".tsv")
+            with open(os.path.join(root, rel), encoding="utf-8") as f:
+                mine = f.read()
+            fields = lambda text: [{k: str(r[k]) for k in world.PLACE_FIELDS}  # noqa: E731
+                                   for r in world.parse_places(text, tsv)]
+            return rel, fields(_git(root, "show", f"HEAD:{rel}").stdout), fields(mine)
+        finally:
+            layout.select(game)
+
+    def _carry_places(self):
+        """The player's icon changes into the new version's places table, which
+        since alchemy a5babf8672 is world_map_places.tsv rather than .s: each
+        field they changed, where the new version left it as it was, and the
+        icons they added after the last."""
+        if not self.places:
+            return
+        from . import world
+        rel, base, mine = self.places
+        root, game = self.root, layout.GAME
+        self.say(tr("Carrying your world map icons over…"))
+        try:
+            layout.select("tla")
+            theirs = [{k: str(r[k]) for k in world.PLACE_FIELDS} for r in world.read_places(root)]
+            if len(mine) < len(base) or (len(mine) > len(base) and len(theirs) != len(base)):
+                raise Stop(tr("the new version changed the same parts of {files} that your mod changed, so "
+                              "they can't be combined automatically.", files=rel))
+            out = [dict(r) for r in theirs]
+            for i, (b, m) in enumerate(zip(base, mine)):
+                if i >= len(out):
+                    raise Stop(tr("the new version changed the same parts of {files} that your mod changed, so "
+                                  "they can't be combined automatically.", files=rel))
+                for k in world.PLACE_FIELDS:
+                    if m[k] != b[k]:
+                        if out[i][k] not in (b[k], m[k]):
+                            raise Stop(tr("the new version changed the same parts of {files} that your mod "
+                                          "changed, so they can't be combined automatically.", files=rel))
+                        out[i][k] = m[k]
+            out += mine[len(base):]
+            if out != theirs:
+                world.write_places(root, out)
         finally:
             layout.select(game)
 
@@ -452,6 +517,8 @@ class Update:
         self.say(tr("Carrying your map changes over to the new map files…"))
         with open(os.path.join(root, layout.map_table(root)), encoding="utf-8") as f:
             new_rows = _table_folders(f.read())
+        if not new_rows:  # resources.tsv (since alchemy a5babf8672) names no folders: read them as the editor does
+            new_rows = self._rows_by_project()
         for folder, files in self.maps.items():
             target = _new_folder(folder, self.old_rows, new_rows, os.path.join(root, layout.MAPS))
             if target is None:
@@ -527,6 +594,7 @@ class Update:
         self._carry_maps()
         self._carry_tilesets()
         self._carry_items()
+        self._carry_places()
 
     def _rebuild(self):
         root = self.root

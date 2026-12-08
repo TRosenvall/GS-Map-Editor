@@ -261,7 +261,7 @@ def reset_world(project, scenes, names, settings=None):
     from .encounters import Encounters
     files = [layout.WORLD_BLOCKS, layout.first_existing(root, layout.WORLD_CELLS), layout.first_existing(root, layout.WORLD_COLLISION)]
     if layout.WORLD_PLACES:  # The Lost Age's town icons, moved in the main program's table
-        files.append(layout.WORLD_PLACES)
+        files.append(layout.places_table(project.root))
     changed = sum(_restore(root, base, rel) for rel in files)
     # Only the world map's zones: places' battles are theirs to reset.
     try:

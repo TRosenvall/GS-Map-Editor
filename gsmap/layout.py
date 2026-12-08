@@ -25,8 +25,10 @@ def _bind(game):
     MAP_LIST = f"{SRC}/map/maps.tsv"                   # the places' folders in Game Pak order, and a label where the folder's isn't used
     MAP_HEADER = "header.tsv"                          # a place's header, beside layers.tsv, contents.tsv and spots.tsv
     MAP_FILES = ("map.inc", "map.s")                   # a place's header and markers before 2026-11-25 (map.s before 2026-11-17)
-    MAP_TABLES = (f"{SRC}/map/resources.s", f"{SRC}/map/resources.c", f"{SRC}/map/maps.c")
-                                                       # gMaps: each map's resources (resources.c before 2026-11-25, maps.c before 2026-11-17)
+    MAP_TABLES = (f"{SRC}/map/resources.tsv", f"{SRC}/map/resources.s", f"{SRC}/map/resources.c", f"{SRC}/map/maps.c")
+                                                       # gMaps: each map's resources (resources.tsv since alchemy a5babf8672, the
+                                                       # build writing resources.s from it; resources.c before 2026-11-25, maps.c
+                                                       # before 2026-11-17)
     TILESETS = f"{SRC}/graphics/tileset"               # <set>/packed.tsv: each part's packed file, its picture beside it (since 2026-11-25)
     # syResourceDirectoryTable in system/ since alchemy d9f01a96fb; Resource_DirectoryTable in gamepak/ before.
     DIRECTORIES = (f"{SRC}/system/resource_directory.s", f"{SRC}/gamepak/resource_directory.s")
@@ -34,15 +36,17 @@ def _bind(game):
     FIRST_MAP_ENTRIES = ("Field_EmptyMap", "Field_Map001")  # what gMaps' positions count from (Map001 before 2026-11-17)
 
     # Scenes
-    SCENE_TABLE = f"{SRC}/field/scenes.s"              # gScenes
+    # gScenes: scenes.tsv since alchemy a5babf8672 (the build writes scenes.s from it).
+    SCENE_TABLES = (f"{SRC}/field/scenes.tsv", f"{SRC}/field/scenes.s")
+    SCENE_TABLE = SCENE_TABLES[0]                      # the newest spelling, for messages
     # Since 2026-11-25 gScenes names its overlay (OverlayId_, a row of DIRECTORY),
-    # area (enum AreaId) and map (MapIndex_, a `map` row of MAP_ROWS).
+    # area (enum AreaId) and map (MapIndex_, a row of map_table()).
     AREA_IDS = f"{INCLUDE}/area_ids.h"
-    MAP_ROWS = f"{SRC}/map/resources.s"
     SCENE_SOURCES = (f"{SRC}/scene", f"{SRC}/debug")   # where the overlays' C lives
     EXIT_NAMES = f"{INCLUDE}/scene_exits.h"
     EXIT_REQUEST = "Import_EventSetExitRequest"        # what a scene script calls to leave
-    EXIT_REQUESTS = (EXIT_REQUEST, "syImportScriptSetExitRequest")  # and its name since alchemy d9f01a96fb
+    # and its names since alchemy d9f01a96fb (sy) and 278d894878 (sl, SGL's prefix)
+    EXIT_REQUESTS = (EXIT_REQUEST, "syImportScriptSetExitRequest", "slImportScriptSetExitRequest")
     EXIT_REQUEST_HELPERS = ()                          # header inlines that only pass their argument on to it
     WORLD_PLACEMENTS = ("gWorldMapActorPlacements", "WorldMapActorPlacements")  # WorldMap... since d9f01a96fb
     # Pause-map markers, actor 11 + row: gMapScreen_AreaMarkers in map_screen_markers.c since
@@ -137,6 +141,11 @@ def _bind(game):
     # after it. Alchemy renamed gMainRoutineWork to gMainRoutineState after
     # 0240eeebad; older copies have the first spelling.
     HOOKS = (
+        # slOverlayLoad since alchemy 278d894878 (the system library took SGL's prefix).
+        ("    slOverlayLoad(table[MainRoutineStateWork.next].resourceId, &OverlayArea);\n",
+         "    MOD_SCENE_LOADED(MainRoutineStateWork.next, &OverlayArea);\n"),
+        ("    slOverlayLoad(table[MainRoutineStateWork.next].resourceId, OverlayArea);\n",
+         "    MOD_SCENE_LOADED(MainRoutineStateWork.next, (void *)OverlayArea);\n"),
         ("    syOverlayLoad(table[MainRoutineStateWork.next].resourceId, &OverlayArea);\n",
          "    MOD_SCENE_LOADED(MainRoutineStateWork.next, &OverlayArea);\n"),
         # The Lost Age's OverlayArea is an array of words (system/globals.h).
@@ -165,8 +174,7 @@ def _bind(game):
     if game == "tla":
         # The Lost Age's gMaps rows are in map/resources.s (field/map_resources.s
         # before 3a55647bcc), in the same `map Name, Field_X, Tileset_P, A, B, C, D` form.
-        MAP_TABLES = (f"{SRC}/map/resources.s", f"{SRC}/field/map_resources.s")
-        MAP_ROWS = MAP_TABLES[0]
+        MAP_TABLES = (f"{SRC}/map/resources.tsv", f"{SRC}/map/resources.s", f"{SRC}/field/map_resources.s")
         # Scenes: gScenes rows name their kind (enum SceneType) and add
         # attributes; the entry table (struct SceneEntries, scene_tables.h) adds
         # Scene_PrepareMap; the tables have no static asserts to check, so the
@@ -231,7 +239,9 @@ def _bind(game):
         WORLD_STEP_LAST = 230          # CELL_BEHAVIOR_EVENT_LAST
         WORLD_ENCOUNTER_REGIONS = 20   # battles read region % 20 (field_sequence_encounter.c)
         # gWorldMapPlaces: row i is the icon raising step trigger 100 + i, and the pause-map marker.
-        WORLD_PLACES = f"{SRC}/field/world_map_places.s"
+        # world_map_places.tsv since alchemy a5babf8672: a row each, its edition column "ja" or "!ja"
+        # for a row of only (or all but) the Japanese edition; `place` rows in world_map_places.s before.
+        WORLD_PLACES = (f"{SRC}/field/world_map_places.tsv", f"{SRC}/field/world_map_places.s")
         WORLD_SETS = {s: ((f"tiles_{s}1", f"tiles_{s}2"), (f"tiles_{s}3", f"tiles_{s}4"), f"palette_{s}",
                           None if s == "a" else f"{SRC}/graphics/world_map/attr_{s}.tsv") for s in "abcd"}
         WORLD_REGION_SETS = {2: "b", 3: "d", 4: "c"}  # tropical, blizzard, snowfield (field_world_map.c)
@@ -324,9 +334,12 @@ def _bind(game):
 
 def games(root):
     """The games this checkout's source can be edited for: The Lost Age only
-    once its places are tables (alchemy after 2026-11-11)."""
+    once its places are tables (alchemy after 2026-11-11). Its map list is
+    resources.tsv since alchemy a5babf8672; the resources.s beside it is
+    then made by the build, so a fresh copy hasn't got it."""
     return [g for g in GAMES if g == "tbs" or any(
-        os.path.exists(os.path.join(root, f"games/{g}/src/{rel}")) for rel in ("map/resources.s", "field/map_resources.s"))]
+        os.path.exists(os.path.join(root, f"games/{g}/src/{rel}"))
+        for rel in ("map/resources.tsv", "map/resources.s", "field/map_resources.s"))]
 
 
 def editions(root):
@@ -414,6 +427,26 @@ def first_map_entry(entries):
 
 def map_table(root):
     return first_existing(root, MAP_TABLES)
+
+
+def scene_table(root):
+    return first_existing(root, SCENE_TABLES)
+
+
+def places_table(root):
+    """The Lost Age's world map places table as this checkout keeps it."""
+    return first_existing(root, WORLD_PLACES)
+
+
+def in_edition(tag):
+    """Whether a table row with this edition column is in the edition the editor
+    works on: empty for every edition, "ja" for that one only, "!ja" for all
+    but it (alchemy's ags-list)."""
+    tag = (tag or "").strip().lower()
+    if not tag:
+        return True
+    lang = EDITION_DEFINE.rsplit("_", 1)[-1].lower()
+    return lang != tag[1:] if tag.startswith("!") else lang == tag
 
 
 def _read(root, rel):

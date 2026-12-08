@@ -44,7 +44,7 @@ import re
 
 from PIL import Image
 
-from . import layout
+from . import layout, palfile
 from .sceneedit import actor_numbers
 from . import table as tablemod
 from .fsio import atomic_write
@@ -209,8 +209,7 @@ class World:
         key = (set_name, layer)
         if key not in self._tiles:
             ground, overlay, palette, _ = self.sets[set_name]
-            pal = Image.open(os.path.join(self.gfx, palette + ".png")).convert("RGB")
-            colours = [pal.getpixel((i % 16, i // 16)) for i in range(16 * pal.height)]
+            colours = palfile.colours(palfile.source(self.gfx, palette))
             flat = [c for rgb in colours for c in rgb]
             tiles = []
             for sheet in (overlay if layer else ground):
@@ -403,15 +402,61 @@ PLACE_FIELDS = ("number", "marker", "map_marker", "sprite", "x", "z", "facing", 
                 "visit", "visit_entrance", "to", "to_entrance")
 
 
+def _places_path(root):
+    return os.path.join(root, layout.places_table(root))
+
+
 def _places_text(root):
-    with open(os.path.join(root, layout.WORLD_PLACES), encoding="utf-8") as f:
+    with open(_places_path(root), encoding="utf-8") as f:
         return f.read()
+
+
+def _places_tsv(root):
+    """Whether the places are world_map_places.tsv's rows (since alchemy a5babf8672)."""
+    return layout.places_table(root).endswith(".tsv")
+
+
+def _place_args(root, text):
+    """A row's fields as the file writes them, split."""
+    return text.split("\t") if _places_tsv(root) else [p.strip() for p in text.split(",")]
+
+
+def _place_join(root, args):
+    return ("\t" if _places_tsv(root) else ", ").join(args)
+
+
+def _place_line(root, args):
+    """A new row's whole line, as the file writes its rows."""
+    return _place_join(root, args) + "\n" if _places_tsv(root) else f"\tplace {_place_join(root, args)}\n"
 
 
 def read_places(root):
     """gWorldMapPlaces' rows, in order: {field: text} with x and z as numbers,
-    and `span`, where the row's arguments sit in the file."""
-    text = _places_text(root)
+    and `span`, where the row's fields sit in the file. Rows for another
+    edition than the editor's are left out."""
+    return parse_places(_places_text(root), _places_tsv(root))
+
+
+def parse_places(text, tsv):
+    """read_places for the table's text: world_map_places.tsv's when tsv,
+    else world_map_places.s's."""
+    if tsv:
+        out, at = [], 0
+        for n, line in enumerate(text.splitlines(keepends=True)):
+            body = line.rstrip("\r\n")
+            start, at = at, at + len(line)
+            if n == 0 or not body.strip():
+                continue  # the header
+            args = body.split("\t")
+            if len(args) > len(PLACE_FIELDS) and not layout.in_edition(args[len(PLACE_FIELDS)]):
+                continue
+            row = dict(zip(PLACE_FIELDS, args[:len(PLACE_FIELDS)]))
+            if len(row) != len(PLACE_FIELDS):
+                continue
+            row["x"], row["z"] = int(row["x"], 0), int(row["z"], 0)
+            row["span"] = (start, start + len(body))
+            out.append(row)
+        return out
     start = text.find("gWorldMapPlaces:")
     if start < 0:  # WorldMapPlaces since alchemy d9f01a96fb
         m = re.search(r"^WorldMapPlaces:", text, re.M)
@@ -430,6 +475,30 @@ def read_places(root):
         row["span"] = m.span(2)
         out.append(row)
     return out
+
+
+def write_places(root, rows):
+    """The places table with `rows` ([{field: text}], every field of
+    PLACE_FIELDS, in order): each row the table has gets the fields that
+    differ, the rest of its line as it was; rows past its last are added
+    after it. The editor's update carries a player's icons over with it."""
+    text = _places_text(root)
+    have = read_places(root)
+    if len(rows) < len(have):
+        raise ValueError("write_places can't remove rows")
+    for i in reversed(range(len(have))):
+        a, b = have[i]["span"]
+        args = _place_args(root, text[a:b])
+        new = [str(rows[i][f]) for f in PLACE_FIELDS]
+        if args[:len(PLACE_FIELDS)] != new:
+            text = text[:a] + _place_join(root, new + args[len(PLACE_FIELDS):]) + text[b:]
+    if len(rows) > len(have):
+        _, end = _place_line_span(text, parse_places(text, _places_tsv(root))[-1])
+        lines = "".join(_place_line(root, [str(r[f]) for f in PLACE_FIELDS]) for r in rows[len(have):])
+        if end and text[end - 1] != "\n":
+            lines = "\n" + lines
+        text = text[:end] + lines + text[end:]
+    atomic_write(_places_path(root), text)
 
 
 def _sprite_numbers(root):
@@ -479,9 +548,9 @@ def set_place_position(root, row, x, z):
     rows = read_places(root)
     text = _places_text(root)
     a, b = rows[row]["span"]
-    args = [p.strip() for p in text[a:b].split(",")]
+    args = _place_args(root, text[a:b])
     args[4], args[5] = str(int(x)), str(int(z))
-    atomic_write(os.path.join(root, layout.WORLD_PLACES), text[:a] + ", ".join(args) + text[b:])
+    atomic_write(_places_path(root), text[:a] + _place_join(root, args) + text[b:])
 
 
 def world_places(world, project, scenes, names, stock=False):
@@ -1028,13 +1097,15 @@ def _add_place(world, project, scenes, names, x, z, sprite, target_scene, target
         raise ValueError(tr("The world map has no room for another icon."))
     text = _places_text(project.root)
     _, end = _place_line_span(text, rows[-1])
-    line = (f"\tplace {NEW_PLACE}, 0, 0, {by_number[int(sprite)]}, {int(x)}, {int(z)}, FACING_SOUTH, -1, "
-            "never, -2, none, -1\n")
+    line = _place_line(project.root, [NEW_PLACE, "0", "0", by_number[int(sprite)], str(int(x)), str(int(z)),
+                                      "FACING_SOUTH", "-1", "never", "-2", "none", "-1"])
     for _, _, rs in events:
         e_end = next(i for i, r in enumerate(rs) if r["control"] == EVENTS_END)
         rs.insert(e_end, {"control": EVENT_EXIT, "trigger": trigger, "condition": -1, "value": kind})
     de._set_exit(exits, WORLD_SCENE, kind, target_scene, target_entrance)
-    atomic_write(os.path.join(project.root, layout.WORLD_PLACES), text[:end] + line + text[end:])
+    if end and text[end - 1] != "\n":  # a last row without its newline
+        line = "\n" + line
+    atomic_write(_places_path(project.root), text[:end] + line + text[end:])
     de._save(ov, events + exits)
     return {"actor": actor, "trigger": trigger, "kind": kind, "label": names.scene_label(target_scene)}
 
@@ -1072,6 +1143,6 @@ def _remove_place(world, project, scenes, names, actor):
         _drop_exit(de, o, events, exits, kind)
     text = _places_text(project.root)
     a, b = _place_line_span(text, rows[actor])
-    atomic_write(os.path.join(project.root, layout.WORLD_PLACES), text[:a] + text[b:])
+    atomic_write(_places_path(project.root), text[:a] + text[b:])
     de._save(ov, events + exits)
     return {"actor": actor}

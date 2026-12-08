@@ -46,7 +46,7 @@ if " " in CACHE:  # builds run from here too; macOS's per-user temporary folder 
 ALCHEMY_URL = "https://github.com/PascalPixel/alchemy"
 # The alchemy commit this editor was last tested against (round trip,
 # render-all, build). Newer commits usually work; this one is known to.
-ALCHEMY_PIN = "1961ac33cc7b1ea32e4eafaf625bd624db1cee77"
+ALCHEMY_PIN = "d2b512611d2aeab7a6ab097ba8372799513cb9f7"
 # On 2026-12-02 alchemy's history was written anew: its commits before then
 # have new names (3a55647bcc, f967342698 and the rest are no longer upstream;
 # 3a55647bcc's code is 5d3778e7e5's). A copy on the old history shares no
