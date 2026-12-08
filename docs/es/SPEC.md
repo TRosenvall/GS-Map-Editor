@@ -1,4 +1,4 @@
-<!-- translated from docs/SPEC.md @ 189ded4a7d86 -->
+<!-- translated from docs/SPEC.md @ 313da50d7ad3 -->
 # gs-mapedit: especificación del editor y plan de construcción
 
 *Esta es una traducción del documento en inglés [SPEC.md](../SPEC.md); si los dos difieren, el inglés es el actualizado.*
@@ -10,7 +10,7 @@ El editor lee y escribe solo los archivos fuente de alchemy: TSV, PNG y zonas ac
 ## Reglas básicas
 
 1. **Ida y vuelta idéntica byte a byte.** Cargar y guardar cualquier cosa sin editar debe reproducir el archivo byte a byte. Cada tipo de archivo tiene una prueba de ida y vuelta sobre todo el árbol. Una compilación sin editar debe seguir dando OK en `compare`.
-2. **Editar en el sitio; añadir al final, no insertar.** Las posiciones de las filas de una tabla son identidades. Número de actor = 8 + fila de colocación. Id de escena = fila en `scenes.s`. Las tablas de salidas usan números de escena simples. Insertar una fila renumera cosas sin avisar, así que las filas nuevas van al final.
+2. **Editar en el sitio; añadir al final, no insertar.** Las posiciones de las filas de una tabla son identidades. Número de actor = 8 + fila de colocación. Id de escena = fila en `scenes.tsv`. Las tablas de salidas usan números de escena simples. Insertar una fila renumera cosas sin avisar, así que las filas nuevas van al final.
 3. **Validar antes de guardar.** Cada operación tiene invariantes (abajo). El editor se niega a guardar un estado que rompa uno, o lo señala claramente.
 4. **La compilación es el juez.** Después de guardar, ejecuta `make tbs-en`. El editor muestra los errores de compilación. Una prueba de juego en mGBA es la comprobación final.
 5. **Fijar alchemy.** Trabajar con un commit conocido. Antes de pasar a uno nuevo, ejecuta `tests/roundtrip.py` y la comprobación de renderizar todo (unos 2 minutos). Detectaron de inmediato la reestructuración de rutas del 19 de octubre.
@@ -19,7 +19,7 @@ El editor lee y escribe solo los archivos fuente de alchemy: TSV, PNG y zonas ac
 
 ### Renderizado (implementado, verificado en los 182 mapas)
 
-- **Recursos:** la paleta, los bloques de caracteres 1–3 y la hoja D de cada mapa vienen de su fila de `gMaps` (`map/resources.s`; `map/resources.c` en copias más antiguas), resueltos mediante el `gamepak/resource_directory.s` expandido. Las etiquetas de las hojas vienen de `graphics/tileset/<set>/packed.tsv`. Los mapas 001, 002, 108 y 110 tienen filas alternativas.
+- **Recursos:** la paleta, los bloques de caracteres 1–3 y la hoja D de cada mapa vienen de su fila de `gMaps` (`map/resources.tsv`; `map/resources.s` o `map/resources.c` en copias más antiguas), resueltos mediante el `gamepak/resource_directory.s` expandido. Las etiquetas de las hojas vienen de `graphics/tileset/<set>/packed.tsv`. Los mapas 001, 002, 108 y 110 tienen filas alternativas.
 - **Marcadores de posición:** la k-ésima celda `0xfff`, en orden por filas sobre toda la cuadrícula de 128×128, es el bloque k con su nibble superior conservado (`field/map_grid_convert.s`). El número de marcadores de posición es igual al número de filas de `cell_tiles.tsv` en los 182 mapas.
 - **Ventanas:** la ventana de cada capa empieza en el origen de la capa más los límites de la cabecera y da la vuelta en 128.
 - **Pendiente:**
@@ -78,7 +78,7 @@ El grafo de salidas es: código de colisión / script / región → tipo de sali
 
 La lista de comprobación está en `local-connections.md` §6:
 - 25 huecos libres en el directorio de recursos, fijados en 0x08320000;
-- añadir filas al final de `gMaps` (`map/resources.s`), `map/maps.tsv` y `scenes.s`;
+- añadir filas al final de `gMaps` (`map/resources.tsv`), `map/maps.tsv` y `scenes.tsv`;
 - añadir la fila del mapa a `ld_script.ld` antes de los overlays, más el overlay, la música, el nombre de zona y las reglas de encuentros;
 - grupo ≤ 0x7f, ids de escena < 511.
 

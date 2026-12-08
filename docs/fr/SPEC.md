@@ -1,4 +1,4 @@
-<!-- translated from docs/SPEC.md @ 189ded4a7d86 -->
+<!-- translated from docs/SPEC.md @ 313da50d7ad3 -->
 # gs-mapedit : spécification de l'éditeur et plan de construction
 
 *Ceci est une traduction du document anglais [SPEC.md](../SPEC.md) ; en cas de différence, c'est la version anglaise qui fait foi.*
@@ -10,7 +10,7 @@ L'éditeur lit et écrit uniquement les fichiers source d'alchemy : TSV, PNG, et
 ## Règles de base
 
 1. **Aller-retour exact à l'octet près.** Charger puis enregistrer quoi que ce soit de non modifié doit reproduire le fichier octet pour octet. Chaque type de fichier reçoit un test d'aller-retour sur toute l'arborescence. Une compilation non modifiée doit toujours passer `compare` OK.
-2. **Modifier sur place ; ajouter à la fin, ne pas insérer.** Les positions des lignes de table sont des identités. Numéro d'acteur = 8 + ligne de placement. Id de scène = ligne dans `scenes.s`. Les tables de sorties utilisent des numéros de scène simples. Insérer une ligne renumérote les choses sans prévenir, donc les nouvelles lignes vont à la fin.
+2. **Modifier sur place ; ajouter à la fin, ne pas insérer.** Les positions des lignes de table sont des identités. Numéro d'acteur = 8 + ligne de placement. Id de scène = ligne dans `scenes.tsv`. Les tables de sorties utilisent des numéros de scène simples. Insérer une ligne renumérote les choses sans prévenir, donc les nouvelles lignes vont à la fin.
 3. **Valider avant d'enregistrer.** Chaque opération a des invariants (ci-dessous). L'éditeur refuse d'enregistrer un état qui en enfreint un, ou le signale clairement.
 4. **La compilation est le juge.** Après l'enregistrement, lancer `make tbs-en`. L'éditeur fait remonter les erreurs de compilation. Un test en jeu dans mGBA est la vérification finale.
 5. **Épingler alchemy.** Travailler sur un commit connu. Avant de passer à un nouveau, lancer `tests/roundtrip.py` et la vérification de rendu complet (environ 2 minutes). Elles ont détecté immédiatement la restructuration des chemins du 19 octobre.
@@ -19,7 +19,7 @@ L'éditeur lit et écrit uniquement les fichiers source d'alchemy : TSV, PNG, et
 
 ### Rendu (implémenté, vérifié sur les 182 cartes)
 
-- **Ressources :** la palette, les blocs de caractères 1–3 et la planche D de chaque carte proviennent de sa ligne `gMaps` (`map/resources.s` ; `map/resources.c` dans les copies plus anciennes), résolue via le `gamepak/resource_directory.s` développé. Les étiquettes des planches viennent de `graphics/tileset/<set>/packed.tsv`. Les cartes 001, 002, 108 et 110 ont des lignes alternatives.
+- **Ressources :** la palette, les blocs de caractères 1–3 et la planche D de chaque carte proviennent de sa ligne `gMaps` (`map/resources.tsv` ; `map/resources.s` ou `map/resources.c` dans les copies plus anciennes), résolue via le `gamepak/resource_directory.s` développé. Les étiquettes des planches viennent de `graphics/tileset/<set>/packed.tsv`. Les cartes 001, 002, 108 et 110 ont des lignes alternatives.
 - **Emplacements réservés :** la k-ième case `0xfff`, ligne par ligne sur toute la grille de 128×128, est le bloc k avec son quartet supérieur conservé (`field/map_grid_convert.s`). Le nombre d'emplacements réservés est égal au nombre de lignes de `cell_tiles.tsv` sur les 182 cartes.
 - **Fenêtres :** la fenêtre de chaque calque commence à l'origine du calque plus les limites de l'en-tête et boucle à 128.
 - **Reste à faire :**
@@ -78,7 +78,7 @@ Le graphe des sorties est : code de collision / script / région → type de sor
 
 La liste de contrôle se trouve dans `local-connections.md` §6 :
 - 25 emplacements libres dans le répertoire de ressources, épinglés à 0x08320000 ;
-- ajouter des lignes à `gMaps` (`map/resources.s`), à `map/maps.tsv` et à `scenes.s` ;
+- ajouter des lignes à `gMaps` (`map/resources.tsv`), à `map/maps.tsv` et à `scenes.tsv` ;
 - ajouter la ligne de la carte à `ld_script.ld` avant les overlays, plus l'overlay, la musique, le nom de zone et les règles de rencontres ;
 - groupe ≤ 0x7f, id de scène < 511.
 

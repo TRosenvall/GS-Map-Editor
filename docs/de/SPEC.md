@@ -1,4 +1,4 @@
-<!-- translated from docs/SPEC.md @ 189ded4a7d86 -->
+<!-- translated from docs/SPEC.md @ 313da50d7ad3 -->
 # gs-mapedit: Editor-Spezifikation und Bauplan
 
 *Dies ist eine Übersetzung der englischen [SPEC.md](../SPEC.md). Wenn sich die beiden unterscheiden, ist die englische Fassung aktuell.*
@@ -10,7 +10,7 @@ Der Editor liest und schreibt nur alchemys Quelldateien: TSV, PNG und eng begren
 ## Grundregeln
 
 1. **Byte-genauer Round Trip.** Alles Unbearbeitete zu laden und zu speichern muss die Datei Byte für Byte reproduzieren. Jede Dateiart bekommt einen Round-Trip-Test über den ganzen Baum. Ein unbearbeiteter Build muss weiterhin bei `compare` OK ergeben.
-2. **An Ort und Stelle bearbeiten; anhängen, nicht einfügen.** Zeilenpositionen in Tabellen sind Identitäten. Akteursnummer = 8 + Platzierungszeile. Szenen-ID = Zeile in `scenes.s`. Ausgangstabellen benutzen einfache Szenennummern. Eine eingefügte Zeile nummeriert Dinge stillschweigend um, deshalb kommen neue Zeilen ans Ende.
+2. **An Ort und Stelle bearbeiten; anhängen, nicht einfügen.** Zeilenpositionen in Tabellen sind Identitäten. Akteursnummer = 8 + Platzierungszeile. Szenen-ID = Zeile in `scenes.tsv`. Ausgangstabellen benutzen einfache Szenennummern. Eine eingefügte Zeile nummeriert Dinge stillschweigend um, deshalb kommen neue Zeilen ans Ende.
 3. **Vor dem Speichern prüfen.** Jede Operation hat Invarianten (unten). Der Editor weigert sich, einen Zustand zu speichern, der eine davon verletzt, oder markiert ihn deutlich.
 4. **Der Build ist der Richter.** Nach dem Speichern `make tbs-en` ausführen. Der Editor zeigt Build-Fehler an. Ein Testspiel in mGBA ist die letzte Prüfung.
 5. **alchemy festlegen.** Gegen einen bekannten Commit arbeiten. Vor dem Wechsel zu einem neuen `tests/roundtrip.py` und die Alles-rendern-Prüfung ausführen (etwa 2 Minuten). Sie haben die Pfad-Umstrukturierung vom 19. Okt. sofort bemerkt.
@@ -19,7 +19,7 @@ Der Editor liest und schreibt nur alchemys Quelldateien: TSV, PNG und eng begren
 
 ### Darstellung (umgesetzt, auf allen 182 Karten überprüft)
 
-- **Ressourcen:** Palette, Char-Blöcke 1–3 und Sheet D jeder Karte kommen aus ihrer `gMaps`-Zeile (`map/resources.s`; `map/resources.c` in älteren Checkouts), aufgelöst über das expandierte `gamepak/resource_directory.s`. Die Labels der Sheets kommen aus `graphics/tileset/<set>/packed.tsv`. Die Karten 001, 002, 108 und 110 haben alternative Zeilen.
+- **Ressourcen:** Palette, Char-Blöcke 1–3 und Sheet D jeder Karte kommen aus ihrer `gMaps`-Zeile (`map/resources.tsv`; `map/resources.s` oder `map/resources.c` in älteren Checkouts), aufgelöst über das expandierte `gamepak/resource_directory.s`. Die Labels der Sheets kommen aus `graphics/tileset/<set>/packed.tsv`. Die Karten 001, 002, 108 und 110 haben alternative Zeilen.
 - **Platzhalter:** Das k-te `0xfff`-Feld, zeilenweise über das ganze 128×128-Raster, ist Block k mit erhaltenem oberem Nibble (`field/map_grid_convert.s`). Die Anzahl der Platzhalter entspricht auf allen 182 Karten der Zeilenzahl von `cell_tiles.tsv`.
 - **Fenster:** Das Fenster jeder Ebene beginnt am Ursprung der Ebene plus den Grenzen aus dem Header und läuft bei 128 um.
 - **Noch zu tun:**
@@ -78,7 +78,7 @@ Der Ausgangsgraph ist: Kollisionscode / Skript / Region → Ausgangsart → Ausg
 
 Die Checkliste steht in `local-connections.md` §6:
 - 25 freie Plätze im Ressourcenverzeichnis, festgelegt bei 0x08320000;
-- Zeilen an `gMaps` (`map/resources.s`), `map/maps.tsv` und `scenes.s` anhängen;
+- Zeilen an `gMaps` (`map/resources.tsv`), `map/maps.tsv` und `scenes.tsv` anhängen;
 - die Kartenzeile vor den Overlays zu `ld_script.ld` hinzufügen, plus Overlay, Musik, Gebietsname und Kampfregeln;
 - Gruppe ≤ 0x7f, Szenen-IDs < 511.
 

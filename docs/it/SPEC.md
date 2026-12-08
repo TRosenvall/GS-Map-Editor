@@ -1,4 +1,4 @@
-<!-- translated from docs/SPEC.md @ 189ded4a7d86 -->
+<!-- translated from docs/SPEC.md @ 313da50d7ad3 -->
 # gs-mapedit: specifica dell'editor e piano di sviluppo
 
 *Questa è una traduzione del file inglese [SPEC.md](../SPEC.md); se i due differiscono, vale quello inglese.*
@@ -10,7 +10,7 @@ L'editor legge e scrive solo i file sorgente di alchemy: TSV, PNG e zone ristret
 ## Regole di base
 
 1. **Andata e ritorno identica byte per byte.** Caricare e salvare qualsiasi cosa non modificata deve riprodurre il file byte per byte. Ogni tipo di file ha un test di andata e ritorno sull'intero albero. Una build non modificata deve continuare a dare OK con `compare`.
-2. **Modifica sul posto; aggiungi in fondo, non inserire.** Le posizioni delle righe nelle tabelle sono identità. Numero dell'attore = 8 + riga di posizionamento. Id della scena = riga in `scenes.s`. Le tabelle delle uscite usano semplici numeri di scena. Inserire una riga rinumera le cose senza avvisare, quindi le nuove righe vanno in fondo.
+2. **Modifica sul posto; aggiungi in fondo, non inserire.** Le posizioni delle righe nelle tabelle sono identità. Numero dell'attore = 8 + riga di posizionamento. Id della scena = riga in `scenes.tsv`. Le tabelle delle uscite usano semplici numeri di scena. Inserire una riga rinumera le cose senza avvisare, quindi le nuove righe vanno in fondo.
 3. **Valida prima di salvare.** Ogni operazione ha delle invarianti (sotto). L'editor si rifiuta di salvare uno stato che ne viola una, oppure lo segnala chiaramente.
 4. **La build è il giudice.** Dopo il salvataggio, esegui `make tbs-en`. L'editor mostra gli errori di build. Una prova di gioco in mGBA è il controllo finale.
 5. **Fissa alchemy.** Lavora su un commit noto. Prima di passare a uno nuovo, esegui `tests/roundtrip.py` e il controllo di rendering completo (circa 2 minuti). Hanno rilevato subito la ristrutturazione dei percorsi del 19 ottobre.
@@ -19,7 +19,7 @@ L'editor legge e scrive solo i file sorgente di alchemy: TSV, PNG e zone ristret
 
 ### Rendering (implementato, verificato su tutte le 182 mappe)
 
-- **Risorse:** la palette, i char block 1–3 e il foglio D di ogni mappa vengono dalla sua riga di `gMaps` (`map/resources.s`; `map/resources.c` nei checkout più vecchi), risolta tramite il `gamepak/resource_directory.s` espanso. Le etichette dei fogli vengono da `graphics/tileset/<set>/packed.tsv`. Le mappe 001, 002, 108 e 110 hanno righe alternative.
+- **Risorse:** la palette, i char block 1–3 e il foglio D di ogni mappa vengono dalla sua riga di `gMaps` (`map/resources.tsv`; `map/resources.s` o `map/resources.c` nei checkout più vecchi), risolta tramite il `gamepak/resource_directory.s` espanso. Le etichette dei fogli vengono da `graphics/tileset/<set>/packed.tsv`. Le mappe 001, 002, 108 e 110 hanno righe alternative.
 - **Segnaposto:** la k-esima cella `0xfff`, per righe sull'intera griglia 128×128, è il blocco k con il suo nibble alto mantenuto (`field/map_grid_convert.s`). Il numero di segnaposto è uguale al numero di righe di `cell_tiles.tsv` su tutte le 182 mappe.
 - **Finestre:** la finestra di ogni livello parte dall'origine del livello più i limiti dell'intestazione e si avvolge a 128.
 - **Ancora da fare:**
@@ -78,7 +78,7 @@ Il grafo delle uscite è: codice di collisione / script / regione → tipo di us
 
 La lista di controllo è in `local-connections.md` §6:
 - 25 slot liberi nella directory delle risorse, fissati a 0x08320000;
-- aggiungere righe a `gMaps` (`map/resources.s`), `map/maps.tsv` e `scenes.s`;
+- aggiungere righe a `gMaps` (`map/resources.tsv`), `map/maps.tsv` e `scenes.tsv`;
 - aggiungere la riga della mappa a `ld_script.ld` prima degli overlay, più l'overlay, la musica, il nome dell'area e le regole degli incontri;
 - gruppo ≤ 0x7f, id di scena < 511.
 

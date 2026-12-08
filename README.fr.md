@@ -1,4 +1,4 @@
-<!-- translated from README.md @ e63b78d25246 -->
+<!-- translated from README.md @ d3e8f438b7b9 -->
 # GS Map Editor
 
 [English](README.md) · [Español](README.es.md) · [Deutsch](README.de.md) · **Français** · [Italiano](README.it.md) · [日本語](README.ja.md)
