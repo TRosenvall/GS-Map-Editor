@@ -410,27 +410,36 @@ class Names:
         (item_long_sword.icon4, built from item_long_sword.png); a checkout
         without that table numbers its pictures item_001.png."""
         if self._icon_paths is None:
-            self._icon_paths = {}
+            # Built whole, then kept: the server asks for several icons at once,
+            # and a thread must never see the table half made.
+            paths = {}
             listed = os.path.join(self.root, layout.ITEM_ICON_LIST)
             if os.path.exists(listed):  # list.tsv: the table, then the picture's name
                 folder = os.path.dirname(layout.ITEM_ICON_LIST)
                 with open(listed, encoding="utf-8") as f:
                     names = [r[1] for r in (line.rstrip("\n").split("\t") for line in f)
                              if len(r) > 1 and r[0] in ("gItemIcons", "ItemIcons")]
-                self._icon_paths = {n: f"{folder}/{name}.png" for n, name in enumerate(names)}
-                return self._icon_paths.get(icon) or layout.ITEM_ICON.format(icon=icon)
-            try:
-                from .project import EDITION, _preprocess
-                with open(os.path.join(self.root, layout.ITEM_ICONS), encoding="utf-8") as f:
-                    text = _preprocess(f.read(), {EDITION})  # some pictures differ by edition
-            except OSError:
-                text = ""
-            table = re.search(r"^g?ItemIcons:\s*\n((?:\s*\.4byte\s+\w+\s*\n)+)", text, re.M)
-            files = dict(re.findall(r"^(\w+):\s*\n\s*\.incbin\s+\"([^\"]+)\"", text, re.M))
-            for n, label in enumerate(re.findall(r"\.4byte\s+(\w+)", table.group(1) if table else "")):
-                if label in files:
-                    self._icon_paths[n] = os.path.splitext(files[label])[0] + ".png"
+                paths = {n: f"{folder}/{name}.png" for n, name in enumerate(names)}
+            else:
+                paths = self._icon_paths_from_table()
+            self._icon_paths = paths
         return self._icon_paths.get(icon) or layout.ITEM_ICON.format(icon=icon)
+
+    def _icon_paths_from_table(self):
+        """{icon: picture} from gItemIcons in menu_icons.s (before list.tsv)."""
+        paths = {}
+        try:
+            from .project import EDITION, _preprocess
+            with open(os.path.join(self.root, layout.ITEM_ICONS), encoding="utf-8") as f:
+                text = _preprocess(f.read(), {EDITION})  # some pictures differ by edition
+        except OSError:
+            text = ""
+        table = re.search(r"^g?ItemIcons:\s*\n((?:\s*\.4byte\s+\w+\s*\n)+)", text, re.M)
+        files = dict(re.findall(r"^(\w+):\s*\n\s*\.incbin\s+\"([^\"]+)\"", text, re.M))
+        for n, label in enumerate(re.findall(r"\.4byte\s+(\w+)", table.group(1) if table else "")):
+            if label in files:
+                paths[n] = os.path.splitext(files[label])[0] + ".png"
+        return paths
 
     def item_icon_png(self, item_id):
         it = self.items.get(item_id)

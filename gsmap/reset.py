@@ -201,14 +201,14 @@ def reset_map(project, scenes, names, info, settings=None, shared_too=False):
         del meta[info.number]
         tileset.save_meta(root, meta)
         changed += 1
-    # Its colours (the Colours panel), where no other place draws with them.
-    try:
-        palette = project.palette_path(info)
-    except FileNotFoundError:
-        palette = None
-    if palette and not any(o is not info and row and row.get("palette") and project.label_path(row["palette"]) == palette
-                           for o in project.maps.values() for row in [o.resources] + list(o.alternates)):
-        changed += _restore(root, base, os.path.relpath(palette, root))
+    # Its colours (the Colours panel), every set it switches between, where
+    # no other place draws with them.
+    for _row, label in project.colour_sets(info):
+        palette = project.label_path(label)
+        if palette and not any(o is not info and row and row.get("palette")
+                               and project.label_path(row["palette"]) == palette
+                               for o in project.maps.values() for row in [o.resources] + list(o.alternates)):
+            changed += _restore(root, base, os.path.relpath(palette, root))
     if layout.SCENE_ITEMS:
         # The Lost Age's chests of this place's scenes, in the one table every scene's are in.
         from .treasure import TreasureEditor, restore_scenes

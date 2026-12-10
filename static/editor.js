@@ -996,7 +996,7 @@ function drawMarkers(ctx) {
     ctx.strokeRect(w[0] * s + 2, w[1] * s + 2, s - 4, s - 4);
     const c = S.chests?.find(c => c.code === mk.id);  // by its code: a moved chest keeps its picture
     const stone = c?.stone && stoneImage();
-    if (c?.chest && c.value >> 20 === 1 && S.icons[c.value & 0xffff]?.complete) ctx.drawImage(S.icons[c.value & 0xffff], w[0] * s + 2, w[1] * s + 2, s - 4, s - 4);
+    if (c?.chest && c.value >> 20 === 1 && S.icons[c.value & 0xffff]?.complete && S.icons[c.value & 0xffff].naturalWidth) ctx.drawImage(S.icons[c.value & 0xffff], w[0] * s + 2, w[1] * s + 2, s - 4, s - 4);
     else if (stone?.complete && stone.naturalWidth) {  // the game's own stone sprite, fitted to the square
       const k = Math.min((s - 4) / stone.naturalWidth, (s - 4) / stone.naturalHeight);
       ctx.drawImage(stone, w[0] * s + (s - stone.naturalWidth * k) / 2, w[1] * s + (s - stone.naturalHeight * k) / 2, stone.naturalWidth * k, stone.naturalHeight * k);

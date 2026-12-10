@@ -846,7 +846,13 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 m = re.fullmatch(r"/api/map/(\w+)/render\.png", path)
                 if m and m.group(1) in project.maps:
                     n = m.group(1)
-                    body = cache.get(("render", n), lambda: png(project.render(project.maps[n])))
+                    # ?row=R: drawn with another of its gMaps rows (the colours it switches to).
+                    row = parse_qs(urlsplit(self.path).query).get("row", [""])[0]
+                    try:
+                        info = project.variant(project.maps[n], int(row) if row else None)
+                    except (KeyError, ValueError):
+                        return self.send_json({"error": "no such row"}, 404)
+                    body = cache.get(("render", n) + ((int(row),) if row else ()), lambda: png(project.render(info)))
                     return self.send_bytes(body, "image/png")
                 if path == "/api/atlas":
                     data = atlasmod.cached_build(
@@ -1338,7 +1344,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                             colours, report = pal.read_picture(target, data)
                             return self.send_json({"colours": colours, **report})
                         kind, key = palettesmod.parse(target)
-                        where = key if kind == "place" else "world" if kind == "world" else None
+                        where = key.partition("@")[0] if kind == "place" else "world" if kind == "world" else None
                         with writing(N_("colours"), where):
                             try:
                                 report = pal.set_colours(target, body.get("colours"))

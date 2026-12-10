@@ -5,10 +5,12 @@
 // put to the nearest of those, here as on saving.
 //
 // PaletteEditor.open(o):
-//   o.target    "place:N", "world:S", "sprites" or "image:PATH"
+//   o.target    "place:N", "place:N@ROW" (another set of colours the place
+//               switches to, gMaps row ROW), "world:S", "sprites" or "image:PATH"
 //   o.title     what the palette colours ("Vale", "The world map's snowy land")
 //   o.preview   optional: the URL of a picture drawn in these colours, shown
-//               with the new colours as they're changed
+//               with the new colours as they're changed (for a place's other
+//               colours, ?row=ROW is added)
 //   o.placeName optional: number → a place's name, for the places that share it
 //   o.saved()   optional: called once new colours are saved
 (function () {
@@ -65,6 +67,7 @@
       const s = document.createElement('style'); s.id = 'palEditStyle'; s.textContent = STYLE; document.head.appendChild(s);
     }
     const d = await call(`/api/palette?target=${encodeURIComponent(o.target)}`);
+    const row = (o.target.match(/^place:\w+@(\d+)$/) || [])[1];
     if (d.error) { failDialog(T('Colours'), d.error); return; }
     E = { o, d, saved: d.colours.map(c => c.slice()), colours: d.colours.map(c => c.slice()), sel: 1, busy: false,
           preview: null };
@@ -72,7 +75,10 @@
       places: d.shared.slice(0, 8).map(n => (o.placeName && o.placeName(n)) || n).join(', ') + (d.shared.length > 8 ? '…' : '') }) : '';
     const notes = [shared, ...d.notes].filter(Boolean);
     const root = el(`<div id="palEdit"><div class="pl">
-      <div class="pl-head"><h2>${esc(T('Colours of {what}', { what: o.title }))}</h2><span class="pl-file" data-notr>${esc(d.file)}</span></div>
+      <div class="pl-head"><h2>${esc(T('Colours of {what}', { what: o.title }))}</h2>
+        ${d.sets && d.sets.length ? `<select class="pl-set" title="${esc(T('This place switches to other colours at times: which to change'))}">${
+          d.sets.map(s => `<option value="${esc(s.target)}"${s.target === o.target ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
+        <span class="pl-file" data-notr>${esc(d.file)}</span></div>
       ${notes.length ? `<div class="pl-notes">${notes.map(n => `<div>${esc(n)}</div>`).join('')}</div>` : ''}
       <div class="pl-body">
         <div class="pl-grid"></div>
@@ -107,8 +113,13 @@
     root.querySelectorAll('[data-c]').forEach(r => { r.oninput = () => level(+r.dataset.c, +r.value); });
     root.querySelectorAll('[data-n]').forEach(r => { r.onchange = () => level(+r.dataset.n, +r.value); });
     root.querySelector('.pl-file-in').onchange = bringIn;
+    const setPick = root.querySelector('.pl-set');
+    if (setPick) setPick.onchange = () => {
+      if (dirty()) { setPick.value = o.target; return say(T('Save these colours or put them back first.'), 'err'); }
+      open({ ...o, target: setPick.value });
+    };
     window.addEventListener('keydown', onKey, true);
-    if (o.preview) loadPreview(o.preview);
+    if (o.preview) loadPreview(row ? o.preview + (o.preview.includes('?') ? '&' : '?') + 'row=' + row : o.preview);
     drawGrid(); drawPick();
     say(T('Click a colour to change it.'));
   }

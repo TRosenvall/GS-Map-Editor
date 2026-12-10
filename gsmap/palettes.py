@@ -81,13 +81,34 @@ class Palettes:
     # -- where each palette lives --------------------------------------------------
 
     def _place(self, key):
-        info = self.project and self.project.maps.get(key)
+        """(the place, or the place as drawn with another of its gMaps rows
+        for "N@ROW", and the palette file it draws with)."""
+        number, _, row = key.partition("@")
+        info = self.project and self.project.maps.get(number)
         if info is None:
-            raise ValueError(tr("There's no place {name}.", name=key))
+            raise ValueError(tr("There's no place {name}.", name=number))
+        if row:
+            try:
+                info = self.project.variant(info, int(row))
+            except (KeyError, ValueError):
+                raise ValueError(tr("There's no palette {name}.", name="place:" + key)) from None
         try:
             return info, self.project.palette_path(info)
         except FileNotFoundError:
             raise ValueError(tr("This place has no colours of its own to change.")) from None
+
+    def place_sets(self, number):
+        """The palettes a place switches between, for the panel's choice:
+        [{target, name}], its own first. Empty for a place with one."""
+        info = self.project and self.project.maps.get(number)
+        sets = self.project.colour_sets(info) if info else []
+        if len(sets) < 2:
+            return []
+        out = [{"target": f"place:{number}", "name": tr("Usual colours")}]
+        for n, (row, label) in enumerate(sets[1:], 1):
+            out.append({"target": f"place:{number}@{row}",
+                        "name": tr("Other colours {n}", n=n) + f" ({_label_name(label)})"})
+        return out
 
     def _world(self, key):
         sets = layout.WORLD_SETS or {}
@@ -138,12 +159,13 @@ class Palettes:
         cols = self.colours(target)
         out = {"target": target, "kind": kind, "key": key, "file": os.path.relpath(path, self.root),
                "colours": [list(c) for c in cols], "shared": [], "used": [], "ui": [], "written": {},
-               "notes": [], "transparent": kind in ("sprites", "image")}
+               "notes": [], "transparent": kind in ("sprites", "image"), "sets": []}
         if kind == "place":
             from .tileset import ROWS, scene_colour_writes
             info, mine = self._place(key)
             p = self.project
-            out["shared"] = sorted({m.number for m in p.maps.values() if m is not info
+            out["sets"] = self.place_sets(info.number)
+            out["shared"] = sorted({m.number for m in p.maps.values() if m.number != info.number
                                     for row in [m.resources] + list(m.alternates) if row and row.get("palette")
                                     and p.label_path(row["palette"]) == mine}, key=_number_order)
             try:
@@ -159,8 +181,9 @@ class Palettes:
                 out["notes"].append(tr("This place's scene code sets some of its colours while the game runs "
                                        "(rows {rows}): those rows may not show your colours at times.",
                                        rows=", ".join(str(r) for r in sorted(out["written"]))))
-            if any(row and row.get("palette") and p.label_path(row["palette"]) != mine for row in info.alternates):
-                out["notes"].append(tr("This place switches to other colours at times; those aren't changed here."))
+            if out["sets"]:
+                out["notes"].append(tr("This place switches to other colours at times (for the story): "
+                                       "pick which colours to change above."))
             out["notes"].append(tr("Row 0's first colour is the backdrop, shown wherever no tile is drawn."))
         elif kind == "world":
             others = sorted(s for s in (layout.WORLD_SETS or {}) if s != key)
@@ -215,7 +238,7 @@ class Palettes:
         """The palette's picture saved in folder; its path."""
         os.makedirs(folder, exist_ok=True)
         kind, key = parse(target)
-        name = {"place": f"place-{key}", "world": f"world-map-{key}", "sprites": "sprites",
+        name = {"place": "place-" + key.replace("@", "-other-"), "world": f"world-map-{key}", "sprites": "sprites",
                 "image": key[:-4].replace("/", "-") if key.endswith(".png") else key.replace("/", "-")}[kind]
         out = os.path.join(folder, re.sub(r"[^\w.-]", "_", name) + "-colours.png")
         with open(out, "wb") as f:
@@ -286,3 +309,10 @@ def _write_png_palette(path, colours):
             b = bytes(body)
         parts.append(struct.pack(">I", len(b)) + kind + b + struct.pack(">I", zlib.crc32(kind + b)))
     atomic_write(path, b"".join(parts))
+
+
+def _label_name(label):
+    """A palette's directory label as a short name: TilesetPaletteGarohRoomsB
+    -> GarohRoomsB."""
+    m = re.match(r"Tileset_?(?:Palette_?)?(\w+?)(?:_?Palette)?$", label or "")
+    return m.group(1) if m else (label or "")

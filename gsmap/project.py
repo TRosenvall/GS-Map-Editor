@@ -31,6 +31,7 @@ rendering (see README.md):
 
 import collections
 import contextlib
+import copy
 import glob
 import os
 import re
@@ -662,6 +663,38 @@ class Project:
         """Source PNG of a Tileset_* directory label, or None."""
         p = self.symbols.get(label or "") or getattr(self, "_loose_symbols", {}).get(_norm(label or ""))
         return p if p and os.path.exists(p) else None
+
+    @staticmethod
+    def variant(info, row):
+        """The place as drawn with another of its gMaps rows (that row's
+        palette and tile sheets), for the places the game switches to other
+        colours at times. A shallow copy: everything else is the place's own.
+        Row None, or the place's own row, is the place itself; KeyError for a
+        row that doesn't name the place."""
+        if row is None or (info.resources and info.resources["row"] == row):
+            return info
+        for res in info.alternates:
+            if res and res["row"] == row:
+                view = copy.copy(info)
+                view.resources = res
+                return view
+        raise KeyError(row)
+
+    def colour_sets(self, info):
+        """The place's palettes as [(gMaps row, palette label)]: its own
+        first, then each other one its further gMaps rows switch to, once
+        each (rows with the same palette file as one already listed are left
+        out)."""
+        if not info.resources:
+            return []
+        seen = {self.label_path(info.resources["palette"])}
+        out = [(info.resources["row"], info.resources["palette"])]
+        for res in info.alternates:
+            p = res and res.get("palette") and self.label_path(res["palette"])
+            if p and p not in seen:
+                seen.add(p)
+                out.append((res["row"], res["palette"]))
+        return out
 
     def palette_path(self, info):
         p = self.label_path(info.resources and info.resources["palette"])

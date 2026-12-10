@@ -86,6 +86,11 @@ for game in layout.games(source):
     gfx = os.path.dirname(layout.SPRITE_PICTURE_DIR)
     keep = [pal_dir, layout.WORLD_GRAPHICS, f"{gfx}/palettes", layout.SPRITE_PICTURE_DIR, layout.MOD,
             os.path.relpath(real.maps[place].folder, source)] + list(layout.MAP_TABLES)
+    # A place the game switches to other colours at times (its further gMaps rows).
+    alt = next((n for n, m in real.maps.items() if len(real.colour_sets(m)) > 1), None)
+    if alt:
+        for _row, label in real.colour_sets(real.maps[alt]):
+            keep.append(os.path.relpath(os.path.dirname(real.label_path(label)), source))
     battle = next((f"{gfx}/{d}" for d in ("battle_backgrounds", "battle_bg") if os.path.isdir(os.path.join(source, gfx, d))), None)
     if battle:
         keep.append(battle)
@@ -162,6 +167,37 @@ for game in layout.games(source):
                       == open(sprites.strip_path(source, sp.info(sid)["strip"]), "rb").read())
                 with fsio.transaction(tmp):
                     P.set_colours(t, [list(c) for c in cols])
+
+        if alt:
+            d = P.describe(f"place:{alt}")
+            sets = d["sets"]
+            check(f"{game}: a place that switches colours offers each set ({alt})", len(sets) >= 2
+                  and sets[0]["target"] == f"place:{alt}", sets)
+            other = sets[1]["target"]
+            od = P.describe(other)
+            main_file, alt_file = os.path.join(tmp, d["file"]), os.path.join(tmp, od["file"])
+            check(f"{game}: its other colours are another file", main_file != alt_file and od["sets"] == sets,
+                  (d["file"], od["file"]))
+            main_before = open(main_file, "rb").read()
+            alt_before = open(alt_file, "rb").read()
+            new = [list(c) for c in od["colours"]]
+            new[1] = [0, 248, 0] if new[1] != [0, 248, 0] else [248, 0, 0]
+            with fsio.transaction(tmp):
+                P.set_colours(other, new)
+            check(f"{game}: changing the other colours changes that file", open(alt_file, "rb").read() != alt_before
+                  and [tuple(c) for c in P.colours(other)][1] == tuple(new[1]))
+            check(f"{game}: and leaves the usual colours alone", open(main_file, "rb").read() == main_before)
+            row = int(other.split("@")[1])
+            view = project.variant(project.maps[alt], row)
+            check(f"{game}: the place is drawn with its other colours",
+                  project.render(view).tobytes() != project.render(project.maps[alt]).tobytes())
+            check(f"{game}: drawing it so leaves the place as it is", project.maps[alt].resources["row"] != row)
+            with fsio.transaction(tmp):
+                P.set_colours(other, od["colours"])
+            refused(f"{game}: a row that isn't the place's is refused", lambda: P.describe(f"place:{alt}@99999"))
+            refused(f"{game}: a row that isn't a number is refused", lambda: P.describe(f"place:{alt}@x"))
+        else:
+            print(f"skip {game}: no place switches to other colours")
 
         d = P.describe(f"place:{place}")
         check(f"{game}: a place says which rows its blocks use and which the menus own",
