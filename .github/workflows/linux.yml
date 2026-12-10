@@ -52,3 +52,8 @@ jobs:
 
       - name: Saving is safe, refuses bad input and can be undone
         run: python3 tests/safety.py "$RUNNER_TEMP/home/GSMapEditor/alchemy"
+
+      - name: Colours and tile animations save as the build takes them
+        run: |
+          python3 tests/palettes.py "$RUNNER_TEMP/home/GSMapEditor/alchemy"
+          python3 tests/tileanim.py "$RUNNER_TEMP/home/GSMapEditor/alchemy"

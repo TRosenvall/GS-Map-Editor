@@ -46,6 +46,7 @@ from gsmap import atlas as atlasmod
 from gsmap import sprites as spritesmod
 from gsmap import images as imagesmod
 from gsmap import palettes as palettesmod
+from gsmap import tileanim as tileanimmod
 from gsmap.events import EventEditor, flag_label, search_targets
 from gsmap.connections import Connections
 from gsmap import world as worldmod
@@ -843,6 +844,43 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         "arrivals": [dict(a, sz=a["z"] - project.ground_height(info, a["x"], a["z"]) if info else a["z"])
                                      for a in DoorEditor(project, scenes(), names).entrances(sid)],
                     })
+                # Tile animations (gsmap/tileanim.py): the place's, a copy's tiles, a sheet to pick from.
+                m = re.fullmatch(r"/api/map/(\w+)/animations", path)
+                if m and m.group(1) in project.maps:
+                    info = project.maps[m.group(1)]
+                    d = tileanimmod.TileAnimations(project).read(info)
+                    res = info.resources or {}
+                    d["sheets"] = [k for k, label in (("d", res.get("sheet_d")),) + tuple(
+                        (str(b + 1), lab) for b, lab in enumerate(res.get("blocks") or [])) if project.label_path(label)]
+                    return self.send_json(d)
+                m = re.fullmatch(r"/api/map/(\w+)/animation-copy\.png", path)
+                if m and m.group(1) in project.maps:
+                    q = parse_qs(urlsplit(self.path).query)
+                    try:
+                        value, count, dest = (int(q.get(k, ["0"])[0]) for k in ("value", "count", "dest"))
+                    except ValueError:
+                        return self.send_json({"error": "bad copy"}, 404)
+                    return self.send_bytes(tileanimmod.TileAnimations(project).copy_png(
+                        project.maps[m.group(1)], value, max(1, min(64, count)), dest), "image/png")
+                m = re.fullmatch(r"/api/map/(\w+)/animation-sheet\.png", path)
+                if m and m.group(1) in project.maps:
+                    q = parse_qs(urlsplit(self.path).query)
+                    info = project.maps[m.group(1)]
+                    # Drawn in the colours the place shows tile `dest` with.
+                    which, dest = q.get("which", ["d"])[0], q.get("dest", ["0"])[0]
+                    row = str(tileanimmod.TileAnimations(project).row_at(info, int(dest))) if dest.isdigit() else ""
+                    res = info.resources or {}
+                    label = res.get("sheet_d") if which == "d" else (
+                        (res.get("blocks") or [None] * 3)[int(which) - 1] if which in ("1", "2", "3") else None)
+                    sheet = project.label_path(label)
+                    if not sheet or not row.isdigit():
+                        return self.send_json({"error": "no such sheet"}, 404)
+                    try:
+                        palette = project.palette_rows(info)
+                    except FileNotFoundError:
+                        return self.send_json({"error": "no colours"}, 404)
+                    img = project._sheet_rgba(sheet, min(int(row), len(palette) - 1), palette)
+                    return self.send_bytes(png(img), "image/png")
                 m = re.fullmatch(r"/api/map/(\w+)/render\.png", path)
                 if m and m.group(1) in project.maps:
                     n = m.group(1)
@@ -1356,6 +1394,26 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     project._sheet_cache.clear()
                     state["world"] = None
                     cache.drop(lambda k: True)  # whatever was drawn in the old colours, on any page
+                    return self.send_json({"ok": True, **report})
+                m = re.fullmatch(r"/api/map/(\w+)/animations/(preview|save)", path)
+                if m and m.group(1) in project.maps:
+                    n, action = m.groups()
+                    anims = tileanimmod.TileAnimations(project)
+                    if action == "preview":
+                        try:
+                            gif = anims.preview_gif(project.maps[n], body.get("animation") or {})
+                        except (KeyError, TypeError, ValueError, OSError):
+                            gif = None
+                        return self.send_json({"gif": gif and "data:image/gif;base64," + base64.b64encode(gif).decode()})
+                    with writing(N_("tile animations"), n):
+                        try:
+                            report = anims.write(project.maps[n], body.get("animations"))
+                        except (ValueError, OSError) as e:
+                            fsio.abort()
+                            return self.send_json({"error": str(e)}, 409)
+                    here = project.maps[n].sources.get("ANIMATION")
+                    same = {o.number for o in project.maps.values() if o.sources.get("ANIMATION") == here}
+                    cache.drop(lambda k: len(k) > 1 and k[1] in same)  # drawn with the old first frame
                     return self.send_json({"ok": True, **report})
                 m = re.fullmatch(r"/api/image/(preview|replace|export)", path)
                 if m:

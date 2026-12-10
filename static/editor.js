@@ -3397,6 +3397,21 @@ $('#coloursBtn').onclick = async () => {
   });
 };
 
+// The Animations panel (static/animedit.js): the place's tile animations.
+$('#animBtn').onclick = async () => {
+  if (!S.map) return status(`<span class="warn">${T('Pick a place first.')}</span>`);
+  if (!await saveFirst()) return;
+  const n = S.map.number;
+  AnimationEditor.open({
+    map: n, title: placeLabel(n) || T('Place {n}', { n }), placeName: placeLabel,
+    saved: async () => {
+      await openMap(n);
+      refreshUndoSave();
+      status(`<span class="ok">${esc(T('Animations saved. Undo takes them back.'))}</span>`);
+    },
+  });
+};
+
 $('#sizeBtn').onclick = () => {
   if (!S.map) return;
   $('#pszNow').textContent = T('Now {w}×{h} squares. Add squares on any side; new squares start empty, ready to paint.', { w: S.map.size[0], h: S.map.size[1] });
