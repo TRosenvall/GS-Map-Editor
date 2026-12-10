@@ -492,7 +492,9 @@ $('#pkOk').onclick = async () => {
   if (W.sel.newStep) { W.cells = {}; W.sel = { step: W.sel.newStep }; }
   if (W.sel.newIcon) W.sel = { actor: r.actor, trigger: r.trigger };
   await loadPlaces();
-  status(`<span class="ok">${T('Now leads to <b>{place}</b>.', { place: esc(r.label) })}</span> ${T('Press ▶ Play to try it.')}`);
+  const marker = r.marker === true ? ' ' + T('The pause-screen map marks it once it has been visited.')
+    : r.marker === false ? ' ' + T('It has no marker on the pause-screen map.') : '';
+  status(`<span class="ok">${T('Now leads to <b>{place}</b>.', { place: esc(r.label) })}</span>${esc(marker)} ${T('Press ▶ Play to try it.')}`);
 };
 $('#iconLink').onclick = openPicker;
 

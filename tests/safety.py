@@ -56,6 +56,10 @@ def fixture(tmp):
     # src/gamepak before alchemy d9f01a96fb), copied into real folders.
     copied = {os.path.relpath(layout.hook_file(source), layout.GAME_DIR),
               os.path.relpath(layout.directory(source), layout.GAME_DIR)}
+    # A new town icon's pause-map marker is written to this one.
+    markers = layout.first_existing(source, layout.AREA_MARKERS)
+    if markers:
+        copied.add(os.path.relpath(markers, layout.GAME_DIR))
     for name in ("src/scene", "src/debug", "src/field", "src/game", "src/gamepak", "src/system", "include"):
         if not os.path.exists(os.path.join(real, name)):
             continue
@@ -585,13 +589,15 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # ---- new town icons: after every other icon, removable, the game's own not
     sprite = worldmod.icon_sprites(p, s, n)[0]["sprite"]
+    game_markers = worldmod.marker_rows(tmp)
+    markers_text = read(os.path.join(tmp, layout.first_existing(tmp, layout.AREA_MARKERS)))
     first = worldmod.add_icon(w, p, s, n, 4000, 4000, sprite, vale, 0)
     second = worldmod.add_icon(w, p, s, n, 4100, 4000, sprite, by_name["Vale"]["id"], 0)
     places = worldmod.world_places(World(tmp), p, s, n)
     mine = [i for i in places["icons"] if i["added"]]
     check("new icons come after the game's own", [i["actor"] for i in mine] == [first["actor"], second["actor"]], mine)
     check("and lead where they were sent", all(i["lead"] and i["lead"]["scene"] == vale for i in mine), mine)
-    check("past every pause-screen marker", first["actor"] >= worldmod.FIRST_MARKER_ACTOR + worldmod.marker_rows(tmp))
+    check("past every pause-screen marker of the game's own", first["actor"] >= worldmod.FIRST_MARKER_ACTOR + game_markers)
     worldmod.remove_icon(w, p, s, n, first["actor"])
     places = worldmod.world_places(World(tmp), p, s, n)
     mine = [i for i in places["icons"] if i["added"]]
@@ -604,6 +610,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check("the game's own icons can't be removed", True)
     worldmod.remove_icon(w, p, s, n, mine[0]["actor"])
     check("removing every new icon puts the tables back", read(os.path.join(tmp, "games/tbs/src/mod/overrides.json")) == before_ov)
+    check("and the pause-screen markers", read(os.path.join(tmp, layout.first_existing(tmp, layout.AREA_MARKERS))) == markers_text)
 
 # ---- the world map's battles: a zone rewritten as it was stays byte for byte
 from gsmap import encounters as enc  # noqa: E402

@@ -155,6 +155,28 @@ with tempfile.TemporaryDirectory() as tmp:
     two = worldmod.add_icon(tw, tp, tsc, tnames, 10400, 8400, sprites[1]["sprite"], 17, 0)
     check("a new icon goes after the ship's row, with trigger 100 + its row",
           one["actor"] == stock and one["trigger"] == 100 + stock and two["actor"] == stock + 1, (one, two))
+    # The map screen marks a new place once it's visited, as the game's own with its picture.
+    rows = worldmod.read_places(tmp)
+    by_scene = {sc["id"]: sc["name"] for sc in tsc.scenes}
+    ok, why = True, []
+    for made, scene in ((rows[stock], 16), (rows[stock + 1], 17)):
+        own = [r for r in rows[:stock] if r["sprite"] == made["sprite"]]
+        marked = any((r["marker"], r["map_marker"]) != ("0", "0") for r in own)
+        first = next((r for r in rows[:stock] if r["visit"] == by_scene[scene]), None)
+        if marked:
+            want_number = first["number"] if first and first["number"] != worldmod.NEW_PLACE else None
+            good = (made["visit"] == by_scene[scene] and made["visit_entrance"] == "-1"
+                    and (made["marker"], made["map_marker"]) != ("0", "0")
+                    and (made["number"] == want_number if want_number else
+                         made["number"] not in {r["number"] for r in rows[:stock]}))
+        else:
+            good = made["number"] == worldmod.NEW_PLACE and (made["marker"], made["map_marker"]) == ("0", "0")
+        ok &= good
+        why.append((made["number"], made["marker"], made["map_marker"], made["visit"], marked, first and first["number"]))
+    check("a new place is marked on the map screen once visited, as the game's own with its picture", ok, why)
+    check("and the two take different numbers unless they share a scene's",
+          rows[stock]["number"] != rows[stock + 1]["number"] or rows[stock]["number"] == worldmod.NEW_PLACE
+          or rows[stock]["visit"] == rows[stock + 1]["visit"])
     now = worldmod.world_places(tw, tp, tsc, tnames)["icons"]
     check("both are listed as added, leading where they were told",
           [(i["added"], i["lead"] and i["lead"]["scene"]) for i in now[-3:]] == [(False, None), (True, 16), (True, 17)],

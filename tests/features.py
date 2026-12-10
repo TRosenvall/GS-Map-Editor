@@ -77,6 +77,10 @@ def fixture(tmp):
     # src/gamepak before alchemy d9f01a96fb), copied into real folders.
     copied = {os.path.relpath(layout.hook_file(source), layout.GAME_DIR),
               os.path.relpath(layout.directory(source), layout.GAME_DIR)}
+    # A new town icon's pause-map marker is written to this one.
+    markers = layout.first_existing(source, layout.AREA_MARKERS)
+    if markers:
+        copied.add(os.path.relpath(markers, layout.GAME_DIR))
     for name in ("src/scene", "src/debug", "src/field", "src/game", "src/gamepak", "src/system", "include"):
         if not os.path.exists(os.path.join(real, name)):
             continue
@@ -269,9 +273,22 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # ---- town icons: removing the last added leaves the first
     sprite = worldmod.icon_sprites(p, s, n)[0]["sprite"]
+    markers_path = os.path.join(tmp, layout.first_existing(tmp, layout.AREA_MARKERS))
+    stock_markers = read(markers_path)
+    stock_rows = worldmod.marker_rows(tmp)
     first = worldmod.add_icon(w, p, s, n, 4000, 4000, sprite, vale, 0)
     second = worldmod.add_icon(w, p, s, n, 4100, 4000, sprite, vale, 0)
     check("icons take kinds no scene script asks for", not {first["kind"], second["kind"]} & script_kinds)
+    if markers_path.endswith(".c"):
+        vale_area = next(x["group"] for x in s.scenes if x["id"] == vale) & 0x7F
+        rows = worldmod.marker_rows(tmp)
+        check("a new icon gets a pause-map marker, shown once its place's area is visited",
+              first["marker"] and second["marker"] and rows == second["actor"] - worldmod.FIRST_MARKER_ACTOR + 1
+              and read(markers_path).count(f"AREA_MARKER({vale_area}, ") >= 2, (rows, first, second))
+        check("the game's own markers stay as they were",
+              read(markers_path).startswith(stock_markers[:stock_markers.index("    -1")]))
+        check("rows between the game's own and a new icon's are empty",
+              worldmod.marker_rows(tmp) - stock_rows == second["actor"] - worldmod.FIRST_MARKER_ACTOR + 1 - stock_rows)
     worldmod.remove_icon(w, p, s, n, second["actor"])
     places = worldmod.world_places(World(tmp), p, s, n)
     mine = [i for i in places["icons"] if i["added"]]
@@ -283,6 +300,7 @@ with tempfile.TemporaryDirectory() as tmp:
     worldmod.remove_icon(w, p, s, n, first["actor"])
     worldmod.remove_icon(w, p, s, n, first["actor"])
     check("removing them all puts the tables back", read(overrides) == stock_ov)
+    check("and the pause map's markers", read(markers_path) == stock_markers)
 
     # ---- the atlas layout follows where doors are
     key = atlasmod.layout_key(p, "en")

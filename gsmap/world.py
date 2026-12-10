@@ -515,6 +515,39 @@ PLACE_COUNT = 128  # MAP_SCREEN_PLACE_COUNT: gWorldMap_PlacedActors' slots
 NEW_PLACE = "120"  # the place number the game's own unvisitable icons share
 
 
+def _new_place_marking(rows, scenes, sprite_name, target_scene):
+    """(number, marker, map_marker, visit) for a new gWorldMapPlaces row leading
+    to target_scene, so the map screen marks it once it's visited: the
+    commonest marker of the game's own places with that picture that have one
+    (none if none has), visited on arriving in the target scene (any
+    entrance). The game marks only the first place naming a scene, so a scene
+    another place already names shares that place's number (and flag);
+    otherwise a number no place has, counting down from below the shared
+    unvisitable one. With no number free, or a scene without a name, it's
+    the unvisitable kind, unmarked."""
+    from collections import Counter
+    sc = next((s for s in scenes.scenes if s["id"] == target_scene), None)
+    name = sc and sc.get("name")
+    looks = Counter((r["marker"], r["map_marker"]) for r in rows if r["sprite"] == sprite_name
+                    and (r["marker"], r["map_marker"]) != ("0", "0") and r["marker"] != str(SHIP_MARKER))
+    if looks:
+        marker, map_marker = looks.most_common(1)[0][0]
+    elif any(r["sprite"] == sprite_name for r in rows):
+        marker, map_marker = "0", "0"  # none of the game's places with it is marked
+    else:
+        marker, map_marker = "1", "0"
+    if not name or (marker, map_marker) == ("0", "0"):
+        return NEW_PLACE, "0", "0", "never"
+    same = next((r for r in rows if r["visit"] == name), None)
+    if same is not None and same["number"] != NEW_PLACE:
+        return same["number"], marker, map_marker, name
+    used = {int(r["number"], 0) for r in rows if r["number"].lstrip("-").isdigit() or r["number"].startswith("0x")}
+    free = next((n for n in range(int(NEW_PLACE) - 1, 0, -1) if n not in used), None)
+    if free is None:
+        return NEW_PLACE, "0", "0", "never"
+    return str(free), marker, map_marker, name
+
+
 def stock_places(rows):
     """How many of gWorldMapPlaces' rows are the original game's: through the
     ship's row, after which the editor adds its own (so none renumbers)."""
@@ -930,6 +963,83 @@ def marker_rows(root):
     return rows
 
 
+def _marker_table(root):
+    """(path, text, [(start, end) of each row's line], where the -1 end's line
+    starts) of the pause map's area markers, for the C table (map_screen_markers.c)
+    only; None for an older layout, whose markers the editor leaves alone."""
+    import re
+    rel = layout.first_existing(root, layout.AREA_MARKERS)
+    if not rel or not rel.endswith(".c"):
+        return None
+    path = os.path.join(root, rel)
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    labels = "|".join(layout.AREA_MARKERS_LABELS)
+    m = re.search(rf"\b(?:{labels})\s*\[\s*\]\s*=\s*\{{[^\n]*\n", text)
+    if not m:
+        return None
+    rows, at = [], m.end()
+    for line in text[at:].splitlines(keepends=True):
+        body = line.split("//")[0].strip()
+        if body.startswith("-1"):
+            return path, text, rows, at
+        if body and not body.startswith("/*"):
+            rows.append((at, at + len(line)))
+        at += len(line)
+    return None
+
+
+def _scene_macro(root, scene_name):
+    """The C name of a scene (SCENE_VALE for the scene table's Vale), or None."""
+    import re
+    try:
+        with open(os.path.join(root, layout.INCLUDE, "scene_ids.h"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    # ((Sint32)&SceneIdVale), and ((s32)&SceneId_Vale) before alchemy d9f01a96fb.
+    m = re.search(rf"#define\s+(SCENE_\w+)\s+\(\((?:Sint32|s32)\)\s*&\s*SceneId_?{re.escape(scene_name or '')}\)", text)
+    return m.group(1) if m else None
+
+
+def _add_marker(project, scenes, actor, target_scene):
+    """Give a new icon (actor) its pause-map marker: shown once its place's
+    area is visited (the game marks a scene's area visited on entering it),
+    named after the place. Rows for added icons without one are left empty.
+    Returns whether it has one."""
+    table = _marker_table(project.root)
+    sc = next((s for s in scenes.scenes if s["id"] == target_scene), None)
+    macro = sc and _scene_macro(project.root, sc.get("name"))
+    if table is None or sc is None or macro is None or sc.get("group") is None:
+        return False
+    path, text, rows, end = table
+    row = actor - FIRST_MARKER_ACTOR
+    if row < len(rows):
+        return False  # a row of the game's own: never taken
+    lines = ["    0, 0,\n"] * (row - len(rows)) + [f"    AREA_MARKER({sc['group'] & 0x7F}, {macro}),\n"]
+    atomic_write(path, text[:end] + "".join(lines) + text[end:])
+    return True
+
+
+def _drop_marker(project, actor, stock_rows):
+    """Take an added icon's marker row away (the added icons after it move up
+    a row, as their actors do), and empty rows left at the end."""
+    import re
+    table = _marker_table(project.root)
+    if table is None:
+        return
+    path, text, rows, end = table
+    row = actor - FIRST_MARKER_ACTOR
+    if row < stock_rows or row >= len(rows):
+        return
+    keep = rows[:row] + rows[row + 1:]
+    while len(keep) > stock_rows and re.fullmatch(r"\s*0\s*,\s*0\s*,\s*", text[keep[-1][0]:keep[-1][1]]):
+        keep.pop()
+    first = rows[0][0] if rows else end
+    body = "".join(text[a:b] for a, b in keep)
+    atomic_write(path, text[:first] + body + text[end:])
+
+
 def icon_sprites(project, scenes, names):
     """The sprites the game's own town icons use, with their names, commonest first."""
     from collections import Counter
@@ -989,7 +1099,8 @@ def add_icon(world, project, scenes, names, x, z, sprite, target_scene, target_e
     de._set_exit(exits, WORLD_SCENE, kind, target_scene, target_entrance)
     main_table = next(t for t in placements if t[1] in layout.WORLD_PLACEMENTS)
     de._save(ov, [main_table] + events + exits)
-    return {"actor": actor, "trigger": trigger, "kind": kind, "label": names.scene_label(target_scene)}
+    marker = _add_marker(project, scenes, actor, target_scene)
+    return {"actor": actor, "trigger": trigger, "kind": kind, "label": names.scene_label(target_scene), "marker": marker}
 
 
 def stock_icons(scenes):
@@ -1015,6 +1126,7 @@ def remove_icon(world, project, scenes, names, actor):
         raise ValueError(f"no icon {actor}")
     row = numbers.index(int(actor))
     stock = stock_icons(scenes)
+    stock_markers = _stock_marker_rows(project, scenes, numbers, stock)
     if row < stock:
         raise ValueError(tr("This is one of the game's own places, so it can't be removed. You can move it, "
                             "or change where it leads."))
@@ -1037,7 +1149,24 @@ def remove_icon(world, project, scenes, names, actor):
     _drop_exit(de, o, events, exits, kind)
     main_table = next(t for t in placements if t[1] in layout.WORLD_PLACEMENTS)
     de._save(ov, [main_table] + events + exits)
+    _drop_marker(project, int(actor), stock_markers)
     return {"actor": int(actor)}
+
+
+def _stock_marker_rows(project, scenes, numbers, stock):
+    """How many marker rows are the game's own: through the last one with a
+    marker among the game's own icons' rows (the game has icons past its
+    table's end; rows past that belong to icons the mod added)."""
+    import re
+    table = _marker_table(project.root)
+    if table is None:
+        return 0
+    _, text, rows, _ = table
+    own = [a for a in numbers[:stock] if a >= FIRST_MARKER_ACTOR]
+    last = min(len(rows), (max(own) - FIRST_MARKER_ACTOR + 1) if own else 0)
+    while last and re.fullmatch(r"\s*0\s*,\s*0\s*,\s*", text[rows[last - 1][0]:rows[last - 1][1]]):
+        last -= 1
+    return last
 
 
 def extend_step(world, project, scenes, names, gx, gy, code):
@@ -1097,8 +1226,9 @@ def _add_place(world, project, scenes, names, x, z, sprite, target_scene, target
         raise ValueError(tr("The world map has no room for another icon."))
     text = _places_text(project.root)
     _, end = _place_line_span(text, rows[-1])
-    line = _place_line(project.root, [NEW_PLACE, "0", "0", by_number[int(sprite)], str(int(x)), str(int(z)),
-                                      "FACING_SOUTH", "-1", "never", "-2", "none", "-1"])
+    number, marker, map_marker, visit = _new_place_marking(rows, scenes, by_number[int(sprite)], target_scene)
+    line = _place_line(project.root, [number, marker, map_marker, by_number[int(sprite)], str(int(x)), str(int(z)),
+                                      "FACING_SOUTH", "-1", visit, "-1" if visit != "never" else "-2", "none", "-1"])
     for _, _, rs in events:
         e_end = next(i for i, r in enumerate(rs) if r["control"] == EVENTS_END)
         rs.insert(e_end, {"control": EVENT_EXIT, "trigger": trigger, "condition": -1, "value": kind})
@@ -1107,7 +1237,8 @@ def _add_place(world, project, scenes, names, x, z, sprite, target_scene, target
         line = "\n" + line
     atomic_write(_places_path(project.root), text[:end] + line + text[end:])
     de._save(ov, events + exits)
-    return {"actor": actor, "trigger": trigger, "kind": kind, "label": names.scene_label(target_scene)}
+    return {"actor": actor, "trigger": trigger, "kind": kind, "label": names.scene_label(target_scene),
+            "marker": marker != "0" or map_marker != "0"}
 
 
 def _remove_place(world, project, scenes, names, actor):
