@@ -213,6 +213,17 @@ def exclude_compiler_source(root):
         pass
 
 
+def fetch_if_missing(folder, url, sha):
+    """A command that fetches commit `sha` by name when the copy in `folder`
+    hasn't got it. A clone only brings commits its branches reach, and a pin
+    a rewritten history left behind (as alchemy's of 2026-12-02 did to
+    a87775874b) is reached by none, while GitHub still hands it out by name.
+    A plain command, so setup's jobs and update.py's runner both take it."""
+    return ["sh", "-c", 'git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null || '
+            'git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=120 -C "$1" fetch -q "$3" "$2"',
+            "fetch-if-missing", folder, sha, url]
+
+
 def compiler_source_steps(root):
     """Commands that put alchemy-gcc at ALCHEMY_GCC_PIN in the copy's
     alchemy-gcc folder, for a checkout without the submodule: a clone, or for
@@ -220,8 +231,10 @@ def compiler_source_steps(root):
     gcc = os.path.join(root, "alchemy-gcc")
     if has_compiler_source(root):
         return [GIT_PATIENT_ARGS(gcc) + ["fetch", "-q", ALCHEMY_GCC_URL, "main"],
+                fetch_if_missing(gcc, ALCHEMY_GCC_URL, ALCHEMY_GCC_PIN),
                 GIT_PATIENT_ARGS(gcc) + ["checkout", "-q", "--detach", ALCHEMY_GCC_PIN]]
     return [["rm", "-rf", gcc], GIT_LIMITS + ["clone", ALCHEMY_GCC_URL, gcc],
+            fetch_if_missing(gcc, ALCHEMY_GCC_URL, ALCHEMY_GCC_PIN),
             GIT_PATIENT_ARGS(gcc) + ["checkout", "-q", "--detach", ALCHEMY_GCC_PIN]]
 
 
@@ -467,6 +480,7 @@ def start(action, root, workspace=None):
         return Job(tr("Game source"), [
             ["rm", "-rf", partial],
             GIT_LIMITS + ["clone", ALCHEMY_URL, partial],
+            fetch_if_missing(partial, ALCHEMY_URL, ALCHEMY_PIN),
             GIT_PATIENT_ARGS(partial) + ["checkout", "-q", ALCHEMY_PIN],
             lambda: exclude_compiler_source(partial),
             *compiler_source_steps(partial),  # the pin takes its compilers from alchemy-gcc's own repository
