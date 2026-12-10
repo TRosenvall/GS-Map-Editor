@@ -445,7 +445,13 @@ class Names:
         if not s or not s.get("has_image") or not s.get("png"):
             return None
         f = s["frame"]
-        img = self._rgba(self._png(s["png"]).crop((f["x"], f["y"], f["x"] + f["w"], f["y"] + f["h"])))
+        pic = self._png(s["png"]).crop((f["x"], f["y"], f["x"] + f["w"], f["y"] + f["h"]))
+        from .sprites import game_palette
+        pal = game_palette(self.root) if pic.mode == "P" else None
+        if pal:  # the game's own sprite colours: a strip's palette is a copy the build ignores
+            flat = [v for c in pal for v in c]
+            pic.putpalette(flat + (pic.getpalette() or [])[len(flat):])
+        img = self._rgba(pic)
         if s.get("mirrored"):
             img = img.transpose(Image.FLIP_LEFT_RIGHT)
         buf = io.BytesIO()

@@ -3381,6 +3381,22 @@ async function pszCheck() {
     + (r.code ? ' ' + T('{n} number(s) in the scene code move with it, so its people and camera keep their spots.', { n: r.code }) : '');
   $('#pszGo').disabled = false;
 }
+// The Colours panel (static/paledit.js): the place's palette.
+$('#coloursBtn').onclick = async () => {
+  if (!S.map) return status(`<span class="warn">${T('Pick a place first.')}</span>`);
+  if (!await saveFirst()) return;
+  const n = S.map.number;
+  PaletteEditor.open({
+    target: `place:${n}`, title: placeLabel(n) || T('Place {n}', { n }),
+    preview: `/api/map/${n}/render.png?t=${Date.now()}`, placeName: placeLabel,
+    saved: async r => {
+      await openMap(n);
+      refreshUndoSave();
+      status(`<span class="ok">${esc(T('New colours saved. Undo takes them back.'))}</span>`);
+    },
+  });
+};
+
 $('#sizeBtn').onclick = () => {
   if (!S.map) return;
   $('#pszNow').textContent = T('Now {w}×{h} squares. Add squares on any side; new squares start empty, ready to paint.', { w: S.map.size[0], h: S.map.size[1] });

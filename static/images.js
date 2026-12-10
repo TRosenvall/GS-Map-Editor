@@ -84,6 +84,7 @@ function drawDetail() {
       <button id="drawBtn" class="primary" title="${esc(T('Draw on this picture here, in its own colours'))}">${esc(T('Draw on the picture…'))}</button>
       <button id="exportBtn" title="${esc(T('Save this picture as a PNG, with its colours, to draw on in any art program'))}">${esc(T('Save the picture…'))}</button>
       <button id="importBtn" title="${esc(T('Bring in a picture drawn for this one: the same size, or drawn 2, 3 or more times bigger'))}">${esc(T('Bring in a picture…'))}</button>
+      <button id="coloursBtn" title="${esc(T('Change the colours this picture is drawn with, or save them to recolour in any art program'))}">${esc(T('Colours…'))}</button>
     </div>
     <div id="work"></div>
     <div id="pictureBox"></div>
@@ -98,6 +99,18 @@ function drawDetail() {
   });
   $('#drawBtn').onclick = drawPicture;
   $('#exportBtn').onclick = exportPicture;
+  $('#coloursBtn').onclick = () => {
+    const path = I.sel;
+    PaletteEditor.open({
+      target: `image:${path}`, title: title({ name: path.split('/').pop().replace(/\.png$/, '') }), preview: src(path),
+      saved: async r => {
+        I.stamp = Date.now();
+        drawList();
+        if (I.sel === path) await select(path);
+        status(`<span class="ok">${esc(T('New colours saved. Undo in the place editor takes them back.'))}</span>`);
+      },
+    });
+  };
   $('#importBtn').onclick = () => { $('#file').value = ''; $('#file').click(); };
 }
 

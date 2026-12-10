@@ -137,6 +137,41 @@ def _value(expr, numbers):
         return None
 
 
+def scene_colour_writes(project, scenes, info):
+    """The colour rows the place's scene code changes while the game runs:
+    ({row: "file:line"}, None), row 0 (the backdrop) always among them; or
+    (what was found, why) when the code changes colours in a way the editor
+    can't work out."""
+    from .codeshift import _blank_comments
+    from .doors import _scene_files, _source_text
+    from .scene_cells import _numbers
+    written = {0: "backdrop"}
+    if scenes is None:
+        return written, None
+    rows = scenes.for_rows(info.gmaps_rows())
+    for ovl in sorted({r["overlay"] for r in rows}):
+        try:
+            o = scenes.overlay(ovl)
+        except FileNotFoundError:
+            continue
+        numbers = None
+        for path in _scene_files(project.tbs, o):
+            text = _blank_comments(_source_text(path))
+            for m in _ROW_WRITE.finditer(text):
+                where = f"{os.path.relpath(path, project.root)}:{text.count(chr(10), 0, m.start()) + 1}"
+                if m.group(3):
+                    return written, tr("This place's scene code changes its colours in a way the editor can't follow "
+                                       "({where}), so it can't tell which are free.", where=where)
+                if numbers is None:
+                    numbers = _numbers(project.tbs, o)
+                v = _value(m.group(1) if m.group(1) is not None else m.group(2), numbers)
+                if v is None:
+                    return written, tr("This place's scene code changes colours the editor can't work out ({where}), "
+                                       "so it can't tell which are free.", where=where)
+                written.setdefault(v if m.group(1) is not None else v // 16, where)
+    return written, None
+
+
 def colour_rows(project, scenes, info):
     """Which of the place's 14 colour rows a picture may take for colours of
     its own: {free: [rows], used: [rows its blocks use], written: {row:
@@ -144,9 +179,6 @@ def colour_rows(project, scenes, info):
     taken}. A row is free when no block of the place uses it and its scene
     code doesn't change it; none is when the palette is another place's too,
     or the code changes colours in a way the editor can't work out."""
-    from .codeshift import _blank_comments
-    from .doors import _scene_files, _source_text
-    from .scene_cells import _numbers
     out = {"free": [], "used": [], "written": {}, "why": None}
     try:
         mine = project.palette_path(info)
@@ -165,31 +197,10 @@ def colour_rows(project, scenes, info):
         return out
     used = {(e >> 12) & 15 for row in project.load_metatiles(info).rows for e in row}
     out["used"] = sorted(r for r in used if r < ROWS)
-    written = {0: "backdrop"}
-    if scenes is not None:
-        rows = scenes.for_rows(info.gmaps_rows())
-        for ovl in sorted({r["overlay"] for r in rows}):
-            try:
-                o = scenes.overlay(ovl)
-            except FileNotFoundError:
-                continue
-            numbers = None
-            for path in _scene_files(project.tbs, o):
-                text = _blank_comments(_source_text(path))
-                for m in _ROW_WRITE.finditer(text):
-                    where = f"{os.path.relpath(path, project.root)}:{text.count(chr(10), 0, m.start()) + 1}"
-                    if m.group(3):
-                        out["why"] = tr("This place's scene code changes its colours in a way the editor can't follow "
-                                        "({where}), so it can't tell which are free.", where=where)
-                        return out
-                    if numbers is None:
-                        numbers = _numbers(project.tbs, o)
-                    v = _value(m.group(1) if m.group(1) is not None else m.group(2), numbers)
-                    if v is None:
-                        out["why"] = tr("This place's scene code changes colours the editor can't work out ({where}), "
-                                        "so it can't tell which are free.", where=where)
-                        return out
-                    written.setdefault(v if m.group(1) is not None else v // 16, where)
+    written, why = scene_colour_writes(project, scenes, info)
+    if why:
+        out["why"] = why
+        return out
     out["written"] = {r: w for r, w in sorted(written.items()) if r < ROWS}
     out["free"] = [r for r in range(1, ROWS) if r not in used and r not in written]
     if not out["free"]:

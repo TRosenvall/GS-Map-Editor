@@ -117,12 +117,33 @@ class Sprites:
     def strip(self, sprite):
         return strip_name(self.root, sprite, self.drawn)
 
+    def _recoloured(self, img, fallback=None):
+        """A copy of an indexed picture in the sprites' colours as the game has
+        them (a strip's own palette is a copy the build ignores, and may be
+        older)."""
+        out = img.copy()
+        try:
+            pal = self.palette()
+        except ValueError:
+            pal = None
+        if pal:
+            flat = [v for c in pal for v in c[:3]]
+            old = out.getpalette() or fallback or []
+            out.putpalette(flat + old[len(flat):])
+        elif fallback:
+            out.putpalette(fallback)
+        return out
+
     def users(self, name):
         """The sprites drawn from strip `name`: changing it changes all of them."""
         return [s for s in self.rows if self.strip(s) == name]
 
     def palette(self):
-        """The shared 224 colours, [(r, g, b)], from the strips themselves."""
+        """The shared 224 colours, [(r, g, b)]: the game's own sprite palette
+        (graphics/palettes/basic.pal, which the Colours panel changes), or
+        where a checkout has none, the strips' copies."""
+        if self._palette is None:
+            self._palette = game_palette(self.root)
         if self._palette is None:
             for s in self.rows:
                 name = self.strip(s)
@@ -175,7 +196,8 @@ class Sprites:
             return None
         with Image.open(strip_path(self.root, name)) as img:
             img.load()
-            out = _shown(img) if transparent else img.copy()
+            img = self._recoloured(img)
+            out = _shown(img) if transparent else img
         buf = io.BytesIO()
         out.save(buf, "PNG")
         return buf.getvalue()
@@ -187,7 +209,7 @@ class Sprites:
         frame = max(0, min(frame, info["frames"] - 1))
         with Image.open(strip_path(self.root, info["strip"])) as img:
             img.load()
-            out = _shown(img.crop((0, frame * h, w, frame * h + h)))
+            out = _shown(self._recoloured(img.crop((0, frame * h, w, frame * h + h))))
         buf = io.BytesIO()
         out.save(buf, "PNG")
         return buf.getvalue()
@@ -409,7 +431,7 @@ class Sprites:
         """The whole strip as the game would show it with the picture in, and the report."""
         out, report = self.fit(sprite_id, png_bytes, frame, shape, dither)
         buf = io.BytesIO()
-        _shown(self._placed(sprite_id, out, frame)).save(buf, "PNG")
+        _shown(self._recoloured(self._placed(sprite_id, out, frame))).save(buf, "PNG")
         return buf.getvalue(), report
 
     def replace(self, sprite_id, png_bytes, frame=None, shape="fit", dither=False):
@@ -776,7 +798,7 @@ class Sprites:
                 if listed is not None:
                     n = int(listed[n]) if 0 <= n < len(listed) and listed[n] != "-" else -1
                 pic = Image.new("P", (w, fh), 0) if not 0 <= n < info["frames"] else img.crop((0, n * fh, w, n * fh + fh))
-                pic.putpalette(img.getpalette())
+                pic = self._recoloured(pic if pic.mode == "P" else pic.convert("P"), img.getpalette())
                 pictures.append((pic.resize((w * zoom, fh * zoom), Image.NEAREST), ticks))
         # GIF delays are in hundredths of a second; carry the rounding over so the total stays right.
         frames, durations, owed = [], [], 0.0
@@ -1139,6 +1161,27 @@ def _shrink(rgba, size, scale):
                     best = tuple(round(sum(q[k] * c for q, c in inked) / total) for k in range(3)) + (255,)
             dst[x, y] = best
     return out
+
+
+_game_palettes = {}
+
+
+def game_palette(root):
+    """The colours the game draws every field sprite with, [(r, g, b)], from
+    graphics/palettes/basic.pal (or basic.png in older checkouts); None where
+    a checkout has neither. Kept while the file stays the same."""
+    from . import palfile
+    path = palfile.source(os.path.join(root, layout.SRC, "graphics", "palettes"), "basic")
+    try:
+        key = (path, os.stat(path).st_mtime_ns)
+    except OSError:
+        return None
+    if _game_palettes.get(path, (None,))[0] != key:
+        try:
+            _game_palettes[path] = (key, [tuple(c[:3]) for c in palfile.colours(path)])
+        except (OSError, ValueError):
+            return None
+    return list(_game_palettes[path][1])
 
 
 def _shown(img):

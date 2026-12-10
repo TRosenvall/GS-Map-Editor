@@ -111,7 +111,7 @@ async function historyStep(redo, after) {
 }
 
 // Escape closes whatever dialog is open; a dialog being open also stops the tool keys.
-const DIALOGS = ['failDialog', 'evEdit', 'picker', 'checks', 'conn', 'exp', 'ptc', 'battles', 'pixelEdit', 'psz'];
+const DIALOGS = ['failDialog', 'evEdit', 'picker', 'checks', 'conn', 'exp', 'ptc', 'battles', 'pixelEdit', 'psz', 'palEdit'];
 function openDialog() {
   return DIALOGS.map(id => document.getElementById(id)).find(d => d && getComputedStyle(d).display !== 'none');
 }

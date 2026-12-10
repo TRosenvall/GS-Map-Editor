@@ -1,0 +1,288 @@
+"""Palettes: the colours a place, the world map, a picture or every sprite is
+drawn with, for the Colours panel. Change a colour, or save the palette as a
+picture to recolour in any art program and bring it back.
+
+A palette is one of four things, named by a target string:
+- "place:N"   the palette file map N draws its tiles with (graphics/tileset/
+              palette/NAME.pal), 14 rows of 16; other places may share it;
+- "world:S"   world map graphics set S's palette (graphics/world_map/
+              palette_S.pal);
+- "sprites"   the 224 colours every field sprite shares (graphics/palettes/
+              basic.pal); the strips' own PNG palettes are copies the build
+              ignores, left as they are (gsmap.sprites draws with basic.pal),
+              so a mod changes one file, not every strip;
+- "image:REL" a picture on the Images page (REL under graphics/), whose PNG
+              palette the build turns into the game's (NAME.gbapal from
+              NAME.png): only its palette chunk changes.
+
+Older checkouts keep palette files as pictures (NAME.png, a pixel a colour);
+gsmap.palfile reads and writes either.
+
+The game shows 32 levels of red, green and blue, so every colour is put to the
+nearest one it can show (a multiple of 8, as the game's own files have it)
+before it's written. Nothing else changes: the stock game stays the same
+unless a colour does.
+
+A palette saved as a picture is a grid of squares, 16 a row, a row of the
+palette each; one brought back may be that grid at any size, or a JASC-PAL
+file. Each square's middle pixel is its colour.
+"""
+
+import io
+import os
+import re
+
+from PIL import Image
+
+from . import images, layout, palfile
+from .fsio import atomic_write
+from .i18n import N_, tr, translate
+
+CELL = 16  # pixels a colour, in a saved palette picture
+KINDS = ("place", "world", "sprites", "image")
+
+
+# What each world map graphics set draws (layout.WORLD_SETS, WORLD_REGION_SETS).
+WORLD_SET_NAMES = {
+    "tbs": {"a": N_("ordinary land"), "b": N_("snowy land")},
+    "tla": {"a": N_("ordinary land"), "b": N_("tropical land"), "c": N_("snowfields"), "d": N_("blizzard land")},
+}
+
+
+def world_sets():
+    """The world map's palettes: [{key, name}], in the editor's language."""
+    names = WORLD_SET_NAMES.get(layout.GAME, {})
+    return [{"key": s, "name": translate(names[s]) if s in names else s} for s in sorted(layout.WORLD_SETS or {})]
+
+
+def snap(rgb):
+    """The nearest colour the game can show: each of red, green and blue a
+    multiple of 8, up to 248."""
+    return tuple(min(31, (max(0, min(255, int(v))) + 4) // 8) * 8 for v in rgb[:3])
+
+
+def parse(target):
+    """(kind, key) of a target string, or ValueError."""
+    kind, _, key = (target or "").partition(":")
+    if kind not in KINDS or (kind == "sprites") != (key == ""):
+        raise ValueError(tr("There's no palette {name}.", name=target))
+    return kind, key
+
+
+class Palettes:
+    """Reading and writing palettes in one checkout (layout already selected).
+    `project` is the place editor's Project (for place palettes), `scenes`
+    its scene index (for colours a place's code changes), both optional for
+    the other kinds."""
+
+    def __init__(self, root, project=None, scenes=None):
+        self.root, self.project, self.scenes = root, project, scenes
+
+    # -- where each palette lives --------------------------------------------------
+
+    def _place(self, key):
+        info = self.project and self.project.maps.get(key)
+        if info is None:
+            raise ValueError(tr("There's no place {name}.", name=key))
+        try:
+            return info, self.project.palette_path(info)
+        except FileNotFoundError:
+            raise ValueError(tr("This place has no colours of its own to change.")) from None
+
+    def _world(self, key):
+        sets = layout.WORLD_SETS or {}
+        if key not in sets:
+            raise ValueError(tr("There's no palette {name}.", name="world:" + key))
+        path = palfile.source(os.path.join(self.root, layout.WORLD_GRAPHICS), sets[key][2])
+        if not os.path.exists(path):
+            raise ValueError(tr("There's no palette {name}.", name="world:" + key))
+        return path
+
+    def _sprites(self):
+        path = palfile.source(os.path.join(self.root, layout.SRC, "graphics", "palettes"), "basic")
+        if not os.path.exists(path):
+            raise ValueError(tr("Couldn't find the sprites' colours."))
+        return path
+
+    def file(self, target):
+        """The file a target's colours are written to."""
+        kind, key = parse(target)
+        if kind == "place":
+            return self._place(key)[1]
+        if kind == "world":
+            return self._world(key)
+        if kind == "sprites":
+            return self._sprites()
+        return images.Images(self.root).path(key)
+
+    # -- reading ------------------------------------------------------------------
+
+    def colours(self, target):
+        """Every colour of the palette, [(r, g, b)]."""
+        kind, key = parse(target)
+        path = self.file(target)
+        if kind == "image":
+            with Image.open(path) as img:
+                pal = img.getpalette() or []
+            return [tuple(pal[i:i + 3]) for i in range(0, len(pal) // 3 * 3, 3)]
+        return [tuple(c) for c in palfile.colours(path)]
+
+    def describe(self, target):
+        """What the Colours panel shows: {target, kind, key, file, colours,
+        shared (place numbers drawn with the same palette, for a place), used
+        (rows a place's blocks use), ui (rows the game's menus own), written
+        ({row: "file:line"} the scene code changes), notes [words],
+        transparent (whether each row's colour 0 is see-through)}."""
+        kind, key = parse(target)
+        path = self.file(target)
+        cols = self.colours(target)
+        out = {"target": target, "kind": kind, "key": key, "file": os.path.relpath(path, self.root),
+               "colours": [list(c) for c in cols], "shared": [], "used": [], "ui": [], "written": {},
+               "notes": [], "transparent": kind in ("sprites", "image")}
+        if kind == "place":
+            from .tileset import ROWS, scene_colour_writes
+            info, mine = self._place(key)
+            p = self.project
+            out["shared"] = sorted({m.number for m in p.maps.values() if m is not info
+                                    for row in [m.resources] + list(m.alternates) if row and row.get("palette")
+                                    and p.label_path(row["palette"]) == mine}, key=_number_order)
+            try:
+                out["used"] = sorted({(e >> 12) & 15 for row in p.load_metatiles(info).rows for e in row} - {14, 15})
+            except (OSError, ValueError):
+                pass
+            out["ui"] = [r for r in range(ROWS, (len(cols) + 15) // 16)]
+            written, why = scene_colour_writes(p, self.scenes, info)
+            out["written"] = {r: w for r, w in written.items() if r and w != "backdrop"}
+            if why:
+                out["notes"].append(why)
+            if out["written"]:
+                out["notes"].append(tr("This place's scene code sets some of its colours while the game runs "
+                                       "(rows {rows}): those rows may not show your colours at times.",
+                                       rows=", ".join(str(r) for r in sorted(out["written"]))))
+            if any(row and row.get("palette") and p.label_path(row["palette"]) != mine for row in info.alternates):
+                out["notes"].append(tr("This place switches to other colours at times; those aren't changed here."))
+            out["notes"].append(tr("Row 0's first colour is the backdrop, shown wherever no tile is drawn."))
+        elif kind == "world":
+            others = sorted(s for s in (layout.WORLD_SETS or {}) if s != key)
+            if others:
+                out["notes"].append(tr("The world map draws each kind of land with its own colours; this is one "
+                                       "of {n}.", n=len(others) + 1))
+        elif kind == "sprites":
+            out["notes"].append(tr("Every person, creature and object in the field is drawn with these colours, "
+                                   "so a change here shows on all of them."))
+            out["notes"].append(tr("Each row's first colour is see-through."))
+        else:
+            out["notes"].append(tr("Each row's first colour is see-through where the picture is drawn over "
+                                   "others."))
+        return out
+
+    # -- writing ------------------------------------------------------------------
+
+    def set_colours(self, target, new):
+        """Write the palette as `new` [[r, g, b]] (as many colours as it
+        holds), each put to the nearest the game can show. Through the
+        editor's transaction, so Undo puts the old file back. Returns
+        {changed: number of colours that differ, colours: as written}."""
+        kind, key = parse(target)
+        old = self.colours(target)
+        if not isinstance(new, list) or len(new) != len(old) or not all(
+                isinstance(c, (list, tuple)) and len(c) >= 3 and all(isinstance(v, int) for v in c[:3]) for c in new):
+            raise ValueError(tr("Those colours don't fit this palette: it has {n}.", n=len(old)))
+        new = [snap(c) for c in new]
+        changed = sum(1 for a, b in zip(old, new) if tuple(a) != b)
+        if changed:
+            path = self.file(target)
+            if kind == "image":
+                _write_png_palette(path, new)
+            else:
+                palfile.write_colours(path, new)
+        return {"changed": changed, "colours": [list(c) for c in new]}
+
+    # -- as a picture ---------------------------------------------------------------
+
+    def picture(self, target, cell=CELL):
+        """The palette as a PNG grid: 16 squares a row, a palette row each."""
+        cols = self.colours(target)
+        rows = (len(cols) + 15) // 16
+        img = Image.new("RGB", (16 * cell, rows * cell), (0, 0, 0))
+        for n, rgb in enumerate(cols):
+            img.paste(tuple(rgb), ((n % 16) * cell, (n // 16) * cell, (n % 16 + 1) * cell, (n // 16 + 1) * cell))
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        return buf.getvalue()
+
+    def export(self, target, folder):
+        """The palette's picture saved in folder; its path."""
+        os.makedirs(folder, exist_ok=True)
+        kind, key = parse(target)
+        name = {"place": f"place-{key}", "world": f"world-map-{key}", "sprites": "sprites",
+                "image": key[:-4].replace("/", "-") if key.endswith(".png") else key.replace("/", "-")}[kind]
+        out = os.path.join(folder, re.sub(r"[^\w.-]", "_", name) + "-colours.png")
+        with open(out, "wb") as f:
+            f.write(self.picture(target))
+        return out
+
+    def read_picture(self, target, data):
+        """The colours of a palette picture or JASC-PAL file brought in, as
+        many as the palette holds, each put to the nearest the game can show:
+        ([[r, g, b]], {changed, rounded: how many weren't colours the game can
+        show})."""
+        old = self.colours(target)
+        n = len(old)
+        text = data[:16].decode("ascii", "replace") if data else ""
+        if text.startswith(palfile.JASC):
+            lines = data.decode("ascii", "replace").splitlines()
+            try:
+                count = int(lines[2])
+                got = [tuple(int(v) for v in line.split()[:3]) for line in lines[3:3 + count]]
+            except (ValueError, IndexError):
+                raise ValueError(tr("That palette file can't be read.")) from None
+        else:
+            try:
+                img = Image.open(io.BytesIO(data), formats=["PNG", "GIF", "BMP"])
+                if img.width * img.height > 4096 * 4096:
+                    raise ValueError(tr("That picture is too big."))
+                img.load()
+            except (OSError, SyntaxError, Image.DecompressionBombError):
+                raise ValueError(tr("That doesn't look like a PNG, GIF or BMP picture, or a palette file.")) from None
+            rows = (n + 15) // 16
+            cell = img.width // 16 if img.width % 16 == 0 else 0
+            if not cell or img.height != rows * cell:
+                raise ValueError(tr("The picture must be a grid of 16 squares a row and {rows} rows, as Save "
+                                    "colours… makes it (any size of square). This one is {w}×{h} pixels.",
+                                    rows=rows, w=img.width, h=img.height))
+            rgb = img.convert("RGB")
+            got = [rgb.getpixel(((i % 16) * cell + cell // 2, (i // 16) * cell + cell // 2)) for i in range(n)]
+        if len(got) < n:
+            raise ValueError(tr("That palette has {got} colours; this one needs {n}.", got=len(got), n=n))
+        got = got[:n]
+        new = [snap(c) for c in got]
+        return [list(c) for c in new], {"changed": sum(1 for a, b in zip(old, new) if tuple(a) != b),
+                                        "rounded": sum(1 for a, b in zip(got, new) if tuple(a[:3]) != b)}
+
+
+def _number_order(n):
+    return (0, int(n)) if str(n).isdigit() else (1, str(n))
+
+
+def _write_png_palette(path, colours):
+    """The PNG at path with its palette chunk's colours replaced; every other
+    chunk, the pixels and the number of palette entries kept exactly."""
+    import struct
+    import zlib
+    with open(path, "rb") as f:
+        data = f.read()
+    chunks = images._chunks(data)
+    plte = dict(chunks).get(b"PLTE")
+    if plte is None:
+        raise ValueError(tr("That picture has no colours to change."))
+    n = len(plte) // 3
+    body = bytearray(plte)
+    for i, rgb in enumerate(colours[:n]):
+        body[3 * i:3 * i + 3] = bytes(int(v) for v in rgb[:3])
+    parts = [data[:8]]
+    for kind, b in chunks:
+        if kind == b"PLTE":
+            b = bytes(body)
+        parts.append(struct.pack(">I", len(b)) + kind + b + struct.pack(">I", zlib.crc32(kind + b)))
+    atomic_write(path, b"".join(parts))

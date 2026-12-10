@@ -45,6 +45,7 @@ from gsmap.encounters import Encounters
 from gsmap import atlas as atlasmod
 from gsmap import sprites as spritesmod
 from gsmap import images as imagesmod
+from gsmap import palettes as palettesmod
 from gsmap.events import EventEditor, flag_label, search_targets
 from gsmap.connections import Connections
 from gsmap import world as worldmod
@@ -670,6 +671,18 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         if path == "/api/image/pixels":
                             return self.send_json(im.pixels(rel))
                         return self.send_json(im.info(rel))
+                    except (ValueError, OSError) as e:
+                        return self.send_json({"error": str(e)}, 404)
+                # The Colours panel (static/paledit.js, gsmap/palettes.py).
+                if path == "/api/palettes/world":
+                    return self.send_json({"sets": palettesmod.world_sets()})
+                if path in ("/api/palette", "/api/palette.png"):
+                    target = parse_qs(urlsplit(self.path).query).get("target", [""])[0]
+                    pal = palettesmod.Palettes(project.root, project, scenes())
+                    try:
+                        if path == "/api/palette.png":
+                            return self.send_bytes(pal.picture(target), "image/png")
+                        return self.send_json(pal.describe(target))
                     except (ValueError, OSError) as e:
                         return self.send_json({"error": str(e)}, 404)
                 # The pixel editor (static/pixeledit.js): a sprite's picture, a block's tiles.
@@ -1313,6 +1326,31 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     except (ValueError, OSError) as e:
                         return self.send_json({"error": str(e)}, 409)
                     return self.send_json({"path": saved})
+                m = re.fullmatch(r"/api/palette/(save|export|read)", path)
+                if m:
+                    target = body.get("target") or ""
+                    pal = palettesmod.Palettes(project.root, project, scenes())
+                    try:
+                        if m.group(1) == "export":
+                            return self.send_json({"path": pal.export(target, os.path.join(EXPORTS, "Colours"))})
+                        if m.group(1) == "read":
+                            data = base64.b64decode((body.get("data") or "").split(",", 1)[-1])
+                            colours, report = pal.read_picture(target, data)
+                            return self.send_json({"colours": colours, **report})
+                        kind, key = palettesmod.parse(target)
+                        where = key if kind == "place" else "world" if kind == "world" else None
+                        with writing(N_("colours"), where):
+                            try:
+                                report = pal.set_colours(target, body.get("colours"))
+                            except (ValueError, OSError):
+                                fsio.abort()
+                                raise
+                    except (ValueError, OSError) as e:
+                        return self.send_json({"error": str(e)}, 409)
+                    project._sheet_cache.clear()
+                    state["world"] = None
+                    cache.drop(lambda k: True)  # whatever was drawn in the old colours, on any page
+                    return self.send_json({"ok": True, **report})
                 m = re.fullmatch(r"/api/image/(preview|replace|export)", path)
                 if m:
                     action, rel = m.group(1), body.get("path") or ""

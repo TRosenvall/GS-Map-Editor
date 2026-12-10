@@ -87,3 +87,42 @@ def write_row(path, row, new):
         from .sprites import _palette_entries
         data = _palette_entries(data, n)
     atomic_write(path, data)
+
+
+
+def write_colours(path, new):
+    """Every colour of the palette file set to `new` [(r, g, b)], as many as
+    it holds, the file's format kept."""
+    count = len(colours(path))
+    if len(new) != count:
+        raise ValueError(f"{path} holds {count} colours, not {len(new)}")
+    if is_jasc(path):
+        text, lines = _jasc_lines(path)
+        newline = "\r\n" if "\r\n" in text else "\n"
+        for n, rgb in enumerate(new):
+            lines[3 + n] = " ".join(str(int(v)) for v in rgb[:3])
+        atomic_write(path, (newline.join(lines) + (newline if text.endswith(("\n", "\r")) else "")).encode("ascii"))
+        return
+    with Image.open(path) as img:
+        img.load()
+        w = img.width
+        n_pal = len(img.getpalette() or []) // 3
+        if img.mode == "P":
+            pal = img.getpalette()[:3 * n_pal]
+            for n, rgb in enumerate(new):
+                i = img.getpixel((n % w, n // w))
+                pal[3 * i:3 * i + 3] = [int(v) for v in rgb[:3]]
+            img.putpalette(pal)
+            out = img
+        else:
+            out = img.convert("RGB")
+            for n, rgb in enumerate(new):
+                out.putpixel((n % w, n // w), tuple(int(v) for v in rgb[:3]))
+        buf = io.BytesIO()
+        out.save(buf, "PNG")
+        mode = img.mode
+    data = buf.getvalue()
+    if mode == "P":
+        from .sprites import _palette_entries
+        data = _palette_entries(data, n_pal)
+    atomic_write(path, data)

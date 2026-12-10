@@ -790,6 +790,19 @@ function renameRow(btn) {
 
 $('#find').oninput = drawList;
 $('#cmpBtn').onclick = () => toggleCompare();
+// The Colours panel (static/paledit.js): the colours every sprite shares.
+$('#palBtn').onclick = () => PaletteEditor.open({
+  target: 'sprites', title: T('every sprite'),
+  preview: P.sel != null ? `/api/sprite/${P.sel}/frame/${P.frame || 0}.png?t=${Date.now()}` : null,
+  saved: async r => {
+    const s = await api('/api/sprites');
+    if (!s.error) P.palette = s.palette;
+    P.stamp = Date.now();
+    drawList();
+    if (P.sel != null) await select(P.sel);
+    status(`<span class="ok">${esc(T('New colours saved. Undo in the place editor takes them back.'))}</span>`);
+  },
+});
 (async () => {
   document.body.classList.add('busy');
   const r = await api('/api/sprites');

@@ -395,6 +395,29 @@ async function reloadWorld() {
   reloadChunks(new Set([...document.querySelectorAll('#world img')].map(img => img.dataset.k)));
 }
 function placeLabel(n) { const m = W.maps?.find(x => x.number === n); return m ? (m.label || m.folder) : null; }
+// The Colours panel (static/paledit.js): one palette for each kind of land.
+$('#coloursBtn').onclick = async () => {
+  const r = await api('/api/palettes/world');
+  if (r.error || !r.sets?.length) return failDialog(T('Colours'), r.error || T('The world map has no colours to change.'));
+  const go = set => PaletteEditor.open({
+    target: `world:${set.key}`, title: T("the world map's {land}", { land: set.name }),
+    saved: async x => { await reloadWorld(); refreshUndoSave(); status(`<span class="ok">${esc(T('New colours saved. Undo takes them back.'))}</span>`); },
+  });
+  if (r.sets.length === 1) return go(r.sets[0]);
+  // More than one: which kind of land, as a small menu under the button.
+  document.getElementById('wcMenu')?.remove();
+  const b = $('#coloursBtn').getBoundingClientRect(), m = document.createElement('div');
+  m.id = 'wcMenu';
+  m.style.cssText = `position:fixed;left:${b.left}px;top:${b.bottom + 4}px;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px;display:flex;flex-direction:column;gap:2px`;
+  for (const set of r.sets) {
+    const x = document.createElement('button');
+    x.textContent = set.name.charAt(0).toUpperCase() + set.name.slice(1);
+    x.onclick = () => { m.remove(); go(set); };
+    m.appendChild(x);
+  }
+  document.body.appendChild(m);
+  setTimeout(() => document.addEventListener('click', function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('click', off); } }), 0);
+};
 $('#undo').onclick = () => historyStep(false, reloadWorld);
 $('#redo').onclick = () => historyStep(true, reloadWorld);
 $('#build').onclick = async () => {
