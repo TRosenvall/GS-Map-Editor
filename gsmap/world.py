@@ -515,36 +515,78 @@ PLACE_COUNT = 128  # MAP_SCREEN_PLACE_COUNT: gWorldMap_PlacedActors' slots
 NEW_PLACE = "120"  # the place number the game's own unvisitable icons share
 
 
-def _new_place_marking(rows, scenes, sprite_name, target_scene):
-    """(number, marker, map_marker, visit) for a new gWorldMapPlaces row leading
-    to target_scene, so the map screen marks it once it's visited: the
-    commonest marker of the game's own places with that picture that have one
-    (none if none has), visited on arriving in the target scene (any
-    entrance). The game marks only the first place naming a scene, so a scene
-    another place already names shares that place's number (and flag);
-    otherwise a number no place has, counting down from below the shared
-    unvisitable one. With no number free, or a scene without a name, it's
-    the unvisitable kind, unmarked."""
+def _entrance_any(row):
+    """Whether a place row is visited on arriving by any entrance (visit_entrance -1)."""
+    try:
+        return int(row["visit_entrance"], 0) == -1
+    except ValueError:
+        return False
+
+
+def _number(text):
+    try:
+        return int(text, 0)
+    except ValueError:
+        return None
+
+
+def _new_place_marking(rows, scenes, sprite_name, target_scene, at=None):
+    """(number, marker, map_marker, visit) for a gWorldMapPlaces row at index
+    `at` (a new one after the last when None) leading to target_scene, so the
+    map screen marks it once it's visited: the commonest marker of the other
+    places with that picture that have one (none if none has), visited on
+    arriving in the target scene (any entrance).
+
+    On arriving, the game (fdWorldMapMarkPlaceVisited) sets the visited flag
+    of the first row naming that scene (and that entrance, or any) and stops.
+    So the row shares the number (and flag) of the rows that catch that
+    scene before it, and of those after it that it would now catch first;
+    when they have different numbers, or the shared unvisitable one (120),
+    its flag would never be set, so it's the unvisitable kind, unmarked. A
+    scene no other row names gets a number no other row has (the row's own,
+    if it has one of those), counting down from below 120. With no number
+    free, or a scene without a name, it's unmarked too."""
     from collections import Counter
+    at = len(rows) if at is None else at
+    others = rows[:at] + rows[at + 1:]
+    unmarked = (NEW_PLACE, "0", "0", "never")
     sc = next((s for s in scenes.scenes if s["id"] == target_scene), None)
     name = sc and sc.get("name")
-    looks = Counter((r["marker"], r["map_marker"]) for r in rows if r["sprite"] == sprite_name
+    looks = Counter((r["marker"], r["map_marker"]) for r in others if r["sprite"] == sprite_name
                     and (r["marker"], r["map_marker"]) != ("0", "0") and r["marker"] != str(SHIP_MARKER))
     if looks:
         marker, map_marker = looks.most_common(1)[0][0]
-    elif any(r["sprite"] == sprite_name for r in rows):
+    elif any(r["sprite"] == sprite_name for r in others):
         marker, map_marker = "0", "0"  # none of the game's places with it is marked
     else:
         marker, map_marker = "1", "0"
     if not name or (marker, map_marker) == ("0", "0"):
-        return NEW_PLACE, "0", "0", "never"
-    same = next((r for r in rows if r["visit"] == name), None)
-    if same is not None and same["number"] != NEW_PLACE:
-        return same["number"], marker, map_marker, name
-    used = {int(r["number"], 0) for r in rows if r["number"].lstrip("-").isdigit() or r["number"].startswith("0x")}
+        return unmarked
+    shared, caught = [], False
+    for r in rows[:at]:  # the rows that catch the scene before it
+        if r["visit"] == name:
+            shared.append(_number(r["number"]))
+            if _entrance_any(r):
+                caught = True
+                break
+    if not caught:
+        for r in rows[at + 1:]:  # the rows it would now catch the scene ahead of
+            if r["visit"] == name:
+                shared.append(_number(r["number"]))
+                if _entrance_any(r):
+                    break
+    if shared:
+        numbers = set(shared)
+        if len(numbers) == 1 and None not in numbers and numbers != {int(NEW_PLACE)}:
+            return str(shared[0]), marker, map_marker, name
+        return unmarked
+    used = {_number(r["number"]) for r in others}
+    own = _number(rows[at]["number"]) if at < len(rows) else None
+    if own is not None and 0 < own < int(NEW_PLACE) and own not in used:
+        return rows[at]["number"], marker, map_marker, name
     free = next((n for n in range(int(NEW_PLACE) - 1, 0, -1) if n not in used), None)
     if free is None:
-        return NEW_PLACE, "0", "0", "never"
+        return unmarked
     return str(free), marker, map_marker, name
 
 
@@ -936,62 +978,170 @@ def world_placements(overlay):
 FIRST_MARKER_ACTOR = 11  # the pause map's area markers' row i is actor 11 + i (layout.AREA_MARKERS)
 
 
+def _marker_values(text, at, asm):
+    """[(start, end, value)] of the table's values from `at`, each up to and
+    including its comma (in .s, its line's end ends one too), until the C
+    table's `}` or an .s line that isn't a value. Comments (// and /* */, @
+    in .s), blank lines and preprocessor lines (#if, #define...) are skipped,
+    and a comma inside a macro's parentheses doesn't end a value."""
+    out, i, n = [], at, len(text)
+    start, buf, depth = None, [], 0
+
+    def flush(end):
+        nonlocal start, buf
+        if start is not None:
+            value = "".join(buf).strip()
+            if asm and value.startswith(".4byte"):
+                value = value[len(".4byte"):].strip()
+            if value:
+                out.append((start, end, value))
+        start, buf = None, []
+
+    while i < n:
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        c = text[i]
+        if text.startswith("//", i) or (asm and c == "@"):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c == "#" and start is None and not text[text.rfind("\n", 0, i) + 1:i].strip():
+            while True:  # a preprocessor line, with its continuations
+                j = text.find("\n", i)
+                if j < 0:
+                    i = n
+                    break
+                cont = text[i:j].rstrip().endswith("\\")
+                i = j
+                if not cont:
+                    break
+                i += 1
+            continue
+        if c == "\n" and asm:
+            if depth == 0:
+                flush(i)
+            line_end = text.find("\n", i + 1)
+            nxt = text[i + 1:n if line_end < 0 else line_end].split("@")[0].strip()
+            # The next label or another directive than .4byte: the table's end.
+            if re.match(r"[\w.]+:", nxt) or (nxt.startswith(".") and not nxt.startswith(".4byte")):
+                break
+            i += 1
+            continue
+        if depth == 0 and not asm and c == "}":
+            break
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif c == "," and depth == 0:
+            if start is None:
+                start = i
+            flush(i + 1)
+            i += 1
+            continue
+        if start is None and not c.isspace():
+            start = i
+        if start is not None:
+            buf.append(c)
+        i += 1
+    return out
+
+
+MARKER_MACRO = re.compile(r"[A-Z_]*MARKER\s*\(")  # AREA_MARKER(group, scene): a whole row
+
+
+def _line_span(text, a, b):
+    """(a, b) widened to its whole line(s), newline included, when nothing but
+    blanks shares them; else as it is."""
+    s = text.rfind("\n", 0, a) + 1
+    e = text.find("\n", b)
+    e = len(text) if e < 0 else e + 1
+    if text[s:a].strip() or text[b:e].strip():
+        return a, b
+    return s, e
+
+
+def parse_marker_rows(text, at, asm=False):
+    """The pause map's marker rows after `at` (just past the table's `{`, or
+    its label in .s): ([{span, values}], where the -1 end starts (its line's
+    start when it has the line to itself), or (rows, None) with no -1 end).
+    A row is a marker macro (AREA_MARKER(...)) or two values (`0, 0`); its
+    span is its whole line when it has the line to itself."""
+    values = _marker_values(text, at, asm)
+    rows, k = [], 0
+    while k < len(values):
+        a, b, v = values[k]
+        if v == "-1":
+            s = text.rfind("\n", 0, a) + 1
+            return rows, s if not text[s:a].strip() else a
+        if MARKER_MACRO.match(v):
+            take = [values[k]]
+        else:
+            take = values[k:k + 2]
+        k += len(take)
+        rows.append({"span": _line_span(text, take[0][0], take[-1][1]), "values": [t[2] for t in take]})
+    return rows, None
+
+
+def _marker_start(text, rel):
+    """Where the table's rows start in its file's text (past `... Markers[] = {`,
+    or the .s label), or None."""
+    labels = "|".join(layout.AREA_MARKERS_LABELS)
+    if rel.endswith(".c"):
+        m = re.search(rf"\b(?:{labels})\s*\[\s*\]\s*=\s*\{{", text)
+    else:
+        m = re.search(rf"^\s*(?:{labels}):", text, re.M)
+    return m.end() if m else None
+
+
+def _is_empty_marker(row):
+    try:
+        return len(row["values"]) == 2 and all(int(v, 0) == 0 for v in row["values"])
+    except ValueError:
+        return False
+
+
 def marker_rows(root):
     """How many actors the pause-screen map has a marker row for, from actor 11
     up: the rows of gMapScreen_AreaMarkers (gWorldPicture_AreaMarkers before
     2026-11-25) before its -1 end. Rows are `AREA_MARKER(...)` or `0, 0` in C, or
     `.4byte a, b` in field/scripts.s before 2026-11-17."""
-    import re
     rel = layout.first_existing(root, layout.AREA_MARKERS)
     with open(os.path.join(root, rel), encoding="utf-8") as f:
         text = f.read()
-    labels = "|".join(layout.AREA_MARKERS_LABELS)
-    m = re.search(rf"\b(?:{labels})(?::|\s*\[\s*\]\s*=\s*\{{)", text)
-    if not m:
+    at = _marker_start(text, rel)
+    if at is None:
         raise ValueError(tr("Can't find the pause-screen map's markers ({path}).", path=rel))
-    rows = 0
-    for line in text[m.end():].splitlines()[1:]:
-        line = line.split("//")[0].split("@")[0].strip()
-        if not line or line.startswith("/*"):
-            continue
-        row = re.match(r"(?:\.4byte\s+)?(AREA_MARKER\(.*\)|[^,]+),", line)
-        if not row:
-            break
-        if row.group(1).strip() == "-1":
-            break
-        rows += 1
-    return rows
+    return len(parse_marker_rows(text, at, not rel.endswith(".c"))[0])
 
 
 def _marker_table(root):
-    """(path, text, [(start, end) of each row's line], where the -1 end's line
-    starts) of the pause map's area markers, for the C table (map_screen_markers.c)
-    only; None for an older layout, whose markers the editor leaves alone."""
-    import re
+    """(path, text, rows as parse_marker_rows gives them, where the -1 end
+    starts) of the pause map's area markers, for the C table
+    (map_screen_markers.c) only; None for an older layout, whose markers the
+    editor leaves alone."""
     rel = layout.first_existing(root, layout.AREA_MARKERS)
     if not rel or not rel.endswith(".c"):
         return None
     path = os.path.join(root, rel)
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
-    labels = "|".join(layout.AREA_MARKERS_LABELS)
-    m = re.search(rf"\b(?:{labels})\s*\[\s*\]\s*=\s*\{{[^\n]*\n", text)
-    if not m:
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
         return None
-    rows, at = [], m.end()
-    for line in text[at:].splitlines(keepends=True):
-        body = line.split("//")[0].strip()
-        if body.startswith("-1"):
-            return path, text, rows, at
-        if body and not body.startswith("/*"):
-            rows.append((at, at + len(line)))
-        at += len(line)
-    return None
+    at = _marker_start(text, rel)
+    if at is None:
+        return None
+    rows, end = parse_marker_rows(text, at)
+    if end is None:
+        return None
+    return path, text, rows, end
 
 
 def _scene_macro(root, scene_name):
     """The C name of a scene (SCENE_VALE for the scene table's Vale), or None."""
-    import re
     try:
         with open(os.path.join(root, layout.INCLUDE, "scene_ids.h"), encoding="utf-8") as f:
             text = f.read()
@@ -1002,42 +1152,106 @@ def _scene_macro(root, scene_name):
     return m.group(1) if m else None
 
 
-def _add_marker(project, scenes, actor, target_scene):
-    """Give a new icon (actor) its pause-map marker: shown once its place's
-    area is visited (the game marks a scene's area visited on entering it),
-    named after the place. Rows for added icons without one are left empty.
-    Returns whether it has one."""
-    table = _marker_table(project.root)
+def _marker_for(project, scenes, target_scene):
+    """The marker row (`AREA_MARKER(group, SCENE_X)`) for an icon leading to
+    target_scene: shown once that scene's area is visited (the game marks a
+    scene's area visited on entering it), named after it. None when the scene
+    has no C name or area group to mark it by."""
     sc = next((s for s in scenes.scenes if s["id"] == target_scene), None)
     macro = sc and _scene_macro(project.root, sc.get("name"))
-    if table is None or sc is None or macro is None or sc.get("group") is None:
+    if sc is None or macro is None or sc.get("group") is None:
+        return None
+    return f"AREA_MARKER({sc['group'] & 0x7F}, {macro})"
+
+
+def _add_marker(project, scenes, actor, target_scene):
+    """Give a new icon (actor) its pause-map marker: shown once its place's
+    area is visited, named after the place. Rows for added icons without one
+    are left empty. Returns whether it has one."""
+    table = _marker_table(project.root)
+    marker = _marker_for(project, scenes, target_scene)
+    if table is None or marker is None:
         return False
     path, text, rows, end = table
     row = actor - FIRST_MARKER_ACTOR
     if row < len(rows):
         return False  # a row of the game's own: never taken
-    lines = ["    0, 0,\n"] * (row - len(rows)) + [f"    AREA_MARKER({sc['group'] & 0x7F}, {macro}),\n"]
+    lines = ["    0, 0,\n"] * (row - len(rows)) + [f"    {marker},\n"]
     atomic_write(path, text[:end] + "".join(lines) + text[end:])
     return True
+
+
+def _splice_markers(text, rows, row, replace, stock_rows):
+    """text with marker row `row` replaced by `replace` (a row's text, None to
+    take it out), and the empty rows the added icons' rows then end with taken
+    out too, down to the game's own (stock_rows). Only those rows' spans
+    change: comments and blank lines in the table stay as they were."""
+    cut = {}  # row index: its new text ("" to take it out)
+    if replace is None:
+        cut[row] = ""
+        left = [i for i in range(len(rows)) if i != row]
+    else:
+        a, b = rows[row]["span"]
+        whole = text[a:b]
+        lead = whole[:len(whole) - len(whole.lstrip())] if whole.endswith("\n") else ""
+        cut[row] = f"{lead}{replace},\n" if whole.endswith("\n") else f"{replace},"
+        left = list(range(len(rows)))
+    blank = {row} if replace is not None and re.fullmatch(r"0\s*,\s*0", replace) else set()
+    while left and left[-1] >= stock_rows and (left[-1] in blank or (left[-1] != row and _is_empty_marker(rows[left[-1]]))):
+        cut[left.pop()] = ""
+    for i in sorted(cut, reverse=True):
+        a, b = rows[i]["span"]
+        text = text[:a] + cut[i] + text[b:]
+    return text
 
 
 def _drop_marker(project, actor, stock_rows):
     """Take an added icon's marker row away (the added icons after it move up
     a row, as their actors do), and empty rows left at the end."""
-    import re
     table = _marker_table(project.root)
     if table is None:
         return
-    path, text, rows, end = table
+    path, text, rows, _ = table
     row = actor - FIRST_MARKER_ACTOR
     if row < stock_rows or row >= len(rows):
         return
-    keep = rows[:row] + rows[row + 1:]
-    while len(keep) > stock_rows and re.fullmatch(r"\s*0\s*,\s*0\s*,\s*", text[keep[-1][0]:keep[-1][1]]):
-        keep.pop()
-    first = rows[0][0] if rows else end
-    body = "".join(text[a:b] for a, b in keep)
-    atomic_write(path, text[:first] + body + text[end:])
+    atomic_write(path, _splice_markers(text, rows, row, None, stock_rows))
+
+
+def relink_marker(project, scenes, names, actor, target_scene):
+    """An icon the mod added now leads to target_scene: its pause-map marker
+    follows (The Broken Seal: its AREA_MARKER row names the new place's area,
+    or is emptied when that can't be marked; The Lost Age: its place row is
+    visited, numbered and marked as a new one leading there would be).
+    Returns whether it's marked now, or None for one of the game's own icons:
+    their markers are drawn for where the game put them, so changing where one
+    leads leaves its marker (and the place it's named after) as it was."""
+    if layout.WORLD_PLACES is not None:
+        return _relink_place(project, scenes, int(actor), target_scene)
+    de, o, ov = _step_tables(project, scenes, names)
+    placements = de._tables([o], ov, "placements")
+    main = next((r for _, name, r in placements if name in layout.WORLD_PLACEMENTS), None)
+    if main is None:
+        return None
+    numbers = actor_numbers(main)
+    stock = stock_icons(scenes)
+    if int(actor) not in numbers[stock:]:
+        return None
+    table = _marker_table(project.root)
+    if table is None:
+        return None
+    path, text, rows, _ = table
+    stock_rows = _stock_marker_rows(project, scenes, numbers, stock)
+    row = int(actor) - FIRST_MARKER_ACTOR
+    marker = _marker_for(project, scenes, target_scene)
+    if row < stock_rows:
+        return None
+    if row >= len(rows):
+        return _add_marker(project, scenes, int(actor), target_scene)
+    new = _splice_markers(text, rows, row, marker or "0, 0", stock_rows)
+    if new != text:
+        atomic_write(path, new)
+    return marker is not None
 
 
 def icon_sprites(project, scenes, names):
@@ -1154,17 +1368,34 @@ def remove_icon(world, project, scenes, names, actor):
 
 
 def _stock_marker_rows(project, scenes, numbers, stock):
-    """How many marker rows are the game's own: through the last one with a
-    marker among the game's own icons' rows (the game has icons past its
-    table's end; rows past that belong to icons the mod added)."""
-    import re
+    """How many marker rows are the game's own: the rows the table has in the
+    commit the mod started from (patch.base_commit), when git can show it;
+    else through the last one with a marker among the game's own icons' rows
+    (the game has icons past its table's end; rows past that belong to icons
+    the mod added)."""
+    import subprocess
+    from . import patch
     table = _marker_table(project.root)
     if table is None:
         return 0
     _, text, rows, _ = table
+    rel = layout.first_existing(project.root, layout.AREA_MARKERS)
+    base = patch.base_commit(project.root)
+    if base:
+        shown = subprocess.run(["git", "-C", project.root, "show", f"{base}:{rel}"], capture_output=True)
+        if shown.returncode == 0:
+            try:
+                original = shown.stdout.decode("utf-8")
+                at = _marker_start(original, rel)
+                if at is not None:
+                    have, end = parse_marker_rows(original, at)
+                    if end is not None:
+                        return min(len(rows), len(have))
+            except UnicodeDecodeError:
+                pass
     own = [a for a in numbers[:stock] if a >= FIRST_MARKER_ACTOR]
     last = min(len(rows), (max(own) - FIRST_MARKER_ACTOR + 1) if own else 0)
-    while last and re.fullmatch(r"\s*0\s*,\s*0\s*,\s*", text[rows[last - 1][0]:rows[last - 1][1]]):
+    while last and _is_empty_marker(rows[last - 1]):
         last -= 1
     return last
 
@@ -1277,3 +1508,23 @@ def _remove_place(world, project, scenes, names, actor):
     atomic_write(_places_path(project.root), text[:a] + text[b:])
     de._save(ov, events + exits)
     return {"actor": actor}
+
+
+def _relink_place(project, scenes, actor, target_scene):
+    """relink_marker for The Lost Age: an added gWorldMapPlaces row's number,
+    markers and visit follow its new place, as _add_place would give them;
+    the rest of its line as it was."""
+    rows = read_places(project.root)
+    if not 0 <= actor < len(rows) or actor < stock_places(rows):
+        return None
+    number, marker, map_marker, visit = _new_place_marking(rows, scenes, rows[actor]["sprite"], target_scene, actor)
+    text = _places_text(project.root)
+    a, b = rows[actor]["span"]
+    args = _place_args(project.root, text[a:b])
+    for field, value in (("number", number), ("marker", marker), ("map_marker", map_marker), ("visit", visit),
+                         ("visit_entrance", "-1" if visit != "never" else "-2")):
+        args[PLACE_FIELDS.index(field)] = value
+    line = _place_join(project.root, args)
+    if line != text[a:b]:
+        atomic_write(_places_path(project.root), text[:a] + line + text[b:])
+    return marker != "0" or map_marker != "0"

@@ -39,6 +39,7 @@
   #animEdit th { color: var(--muted, #8b93a3); font-weight: normal; }
   #animEdit .an-copy { background: #0b0c0f; border: 1px solid var(--line, #2c313b); border-radius: 3px; padding: 2px;
     cursor: pointer; margin-right: 4px; }
+  #animEdit .an-copy.on { border-color: var(--accent, #e0b84a); box-shadow: 0 0 0 1px var(--accent, #e0b84a); }
   #animEdit .an-copy img { height: 24px; image-rendering: pixelated; display: block; }
   #animEdit input[type=number] { width: 64px; background: var(--bg, #15171c); color: var(--text, #e3e6ec);
     border: 1px solid var(--line, #2c313b); border-radius: 4px; padding: 2px 4px; font: inherit; }
@@ -53,6 +54,7 @@
 
   const SHEET_D = 1536, TICKS = 60, MOST = 16;
   let E = null;  // the open panel
+  let opening = 0;  // which open() is the latest: an earlier one still loading gives way
 
   function el(html) { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
   async function call(path, body) {
@@ -61,21 +63,29 @@
     catch (e) { return { error: T('The editor stopped answering. Is it still running?') }; }
   }
   const copyOf = v => JSON.parse(JSON.stringify(v));
-  const seconds = t => (t / TICKS).toFixed(t % TICKS ? 2 : 0).replace(/\.?0+$/, '') || '0';
+  const seconds = t => String(+(t / TICKS).toFixed(2));
   const length = a => a.frames.reduce((s, f) => s + f.ticks, 0);
+  const clampTicks = v => Math.max(1, Math.min(65535, v));  // a frame waits at least a tick (tileanim.py)
   // Where a tile number points: sheet D, or char block 1-3.
   const sheetOf = v => v >= SHEET_D ? ['d', v - SHEET_D] : [String(Math.floor(v / 512) + 1), v % 512];
   const tileOf = (sheet, t) => sheet === 'd' ? SHEET_D + t : (+sheet - 1) * 512 + t;
 
   async function open(o) {
     if (E) close();
+    const mine = ++opening;
     if (!document.getElementById('animEditStyle')) {
       const s = document.createElement('style'); s.id = 'animEditStyle'; s.textContent = STYLE; document.head.appendChild(s);
     }
     const d = await call(`/api/map/${encodeURIComponent(o.map)}/animations`);
+    if (mine !== opening) return;  // opened again (or closed) meanwhile
     if (d.error) { failDialog(T('Animations'), d.error); return; }
     if (!d.editable) { failDialog(T('Animations'), d.why); return; }
-    E = { o, d, saved: copyOf(d.animations), anims: copyOf(d.animations), sel: 0, pick: null, gifs: {}, timer: null };
+    if (E) close();
+    const old = document.getElementById('animEdit');
+    if (old) old.remove();
+    // gifs, seq, timers: by animation (the object), so they follow it when others are removed.
+    E = { o, d, saved: copyOf(d.animations), anims: copyOf(d.animations), sel: 0, pick: null,
+      gifs: new Map(), seq: new Map(), timers: new Map(), busy: false };
     const notes = [];
     if (d.shared.length) notes.push(T('These animations are also {places}\'s: a change here shows there too.', {
       places: d.shared.slice(0, 8).map(n => (o.placeName && o.placeName(n)) || n).join(', ') + (d.shared.length > 8 ? '…' : '') }));
@@ -93,14 +103,17 @@
     root.addEventListener('change', onChange);
     window.addEventListener('keydown', onKey, true);
     drawList(); drawMain();
-    E.anims.forEach((a, i) => preview(i));
+    const first = root.querySelector('.an-item');
+    if (first) first.focus();
+    E.anims.forEach(preview);
     say(T('Pick an animation to change its frames.'));
   }
 
   function close() {
+    opening++;  // an open() still loading gives way too
     if (!E) return;
     window.removeEventListener('keydown', onKey, true);
-    clearTimeout(E.timer);
+    E.timers.forEach(t => clearTimeout(t));
     E.root.remove();
     E = null;
   }
@@ -112,47 +125,76 @@
     m.textContent = text;
   }
 
+  // Redraw `box` with `draw`, keeping focus on the same control (by its data- attributes),
+  // and the pictures already shown (an <img data-src> takes the old one with that address).
+  function redraw(box, draw) {
+    const was = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null;
+    const sel = was && ['data-a', 'data-f', 'data-k', 'data-t', 'data-i'].filter(k => was.hasAttribute(k))
+      .map(k => `[${k}="${CSS.escape(was.getAttribute(k))}"]`).join('');
+    const imgs = new Map();
+    box.querySelectorAll('img[src]').forEach(img => imgs.set(img.getAttribute('src'), img));
+    const top = box.scrollTop;
+    draw();
+    box.querySelectorAll('img[data-src]').forEach(img => {
+      const src = img.getAttribute('data-src'), old = imgs.get(src);
+      if (old) { imgs.delete(src); img.replaceWith(old); } else { img.removeAttribute('data-src'); img.src = src; }
+    });
+    if (sel) {
+      const now = box.querySelector(was.tagName.toLowerCase() + sel);
+      if (now && !now.disabled) now.focus({ preventScroll: true });
+    }
+    box.scrollTop = top;  // a new preview's picture has no height yet: the list would jump to the top
+  }
+
   // -- the list ------------------------------------------------------------------
 
   function drawList() {
     const list = E.root.querySelector('.an-list');
-    list.innerHTML = E.anims.map((a, i) => {
-      const kept = a.rows !== null;
-      const meta = kept ? T('Kept as it is written') : T('{n} frame(s), {s} s', { n: a.frames.length, s: seconds(length(a)) })
-        + (a.loop === null ? ' · ' + T('plays once') : '');
-      return `<button class="an-item${i === E.sel ? ' on' : ''}" data-i="${i}">
-        <span>${esc(T('Animation {id}', { id: a.id ?? '?' }))}${a.paused ? ` <span class="an-badge">${esc(T('waits for the story'))}</span>` : ''}</span>
-        <span class="an-meta">${esc(meta)}</span>
-        ${E.gifs[i] ? `<img src="${E.gifs[i]}" alt="">` : kept ? '' : `<span class="an-meta">${esc(T('No block of this place shows it.'))}</span>`}
-      </button>`;
-    }).join('') + (E.anims.filter(a => a.rows === null).length && E.anims.length < MOST
-      ? `<button data-a="add" title="${esc(T('A new animation, a copy of this one, to change'))}">${esc(T('Copy this animation'))}</button>` : '');
-  }
-
-  function preview(i) {
-    const a = E.anims[i];
-    if (!a || a.rows !== null) return;
-    call(`/api/map/${encodeURIComponent(E.o.map)}/animations/preview`, { animation: { frames: a.frames, loop: a.loop } }).then(r => {
-      if (!E || E.anims[i] !== a) return;
-      E.gifs[i] = r.gif || null;
-      const item = E.root.querySelector(`.an-item[data-i="${i}"]`);
-      if (item) {
-        const img = item.querySelector('img');
-        if (r.gif && img) img.src = r.gif;
-        else drawList();
-      }
-      if (i === E.sel) drawPreview();
+    redraw(list, () => {
+      list.innerHTML = E.anims.map((a, i) => {
+        const kept = a.rows !== null;
+        const meta = kept ? T('Kept as it is written') : T('{n} frame(s), {s} s', { n: a.frames.length, s: seconds(length(a)) })
+          + (a.loop === null ? ' · ' + T('plays once') : '');
+        const g = E.gifs.get(a);
+        return `<button class="an-item${i === E.sel ? ' on' : ''}" data-i="${i}">
+          <span>${esc(T('Animation {id}', { id: a.id ?? '?' }))}${a.paused ? ` <span class="an-badge">${esc(T('waits for the story'))}</span>` : ''}</span>
+          <span class="an-meta">${esc(meta)}</span>
+          ${g && g.gif ? `<img data-src="${g.gif}" alt="">` : kept || !g ? '' : `<span class="an-meta">${esc(g.error || T('No block of this place shows it.'))}</span>`}
+        </button>`;
+      }).join('') + (E.anims.filter(a => a.rows === null).length && E.anims.length < MOST
+        ? `<button data-a="add" title="${esc(T('A new animation, a copy of this one, to change'))}">${esc(T('Copy this animation'))}</button>` : '');
     });
   }
-  function previewSoon() { clearTimeout(E.timer); const i = E.sel; E.timer = setTimeout(() => preview(i), 250); }
+
+  // An animation's preview; answers to an earlier ask for the same one are dropped.
+  function preview(a) {
+    if (!a || a.rows !== null) return;
+    const n = (E.seq.get(a) || 0) + 1, mine = E;
+    E.seq.set(a, n);
+    call(`/api/map/${encodeURIComponent(E.o.map)}/animations/preview`, { animation: { id: a.id, frames: a.frames, loop: a.loop } }).then(r => {
+      if (E !== mine || E.seq.get(a) !== n || !E.anims.includes(a)) return;
+      E.gifs.set(a, { gif: r.gif || null, error: r.error || null });
+      const img = E.root.querySelector(`.an-item[data-i="${E.anims.indexOf(a)}"] img`);
+      if (r.gif && img) img.src = r.gif; else drawList();
+      if (E.anims[E.sel] === a) drawPreview();
+    });
+  }
+  function previewSoon() {
+    const a = E.anims[E.sel];
+    if (!a) return;
+    clearTimeout(E.timers.get(a));
+    E.timers.set(a, setTimeout(() => { if (E) { E.timers.delete(a); preview(a); } }, 250));
+  }
 
   // -- the chosen animation ------------------------------------------------------
 
   function drawPreview() {
     const box = E.root.querySelector('.an-prev');
     if (!box) return;
-    const g = E.gifs[E.sel];
-    box.innerHTML = g ? `<img src="${g}" alt="">` : `<span class="an-meta">${esc(T('No block of this place shows it.'))}</span>`;
+    const g = E.gifs.get(E.anims[E.sel]);
+    if (!g) { box.innerHTML = ''; return; }
+    box.innerHTML = g.gif ? `<img src="${g.gif}" alt="">`
+      : `<span class="an-meta${g.error ? ' err' : ''}">${esc(g.error || T('No block of this place shows it.'))}</span>`;
     const img = box.querySelector('img');
     if (img) img.onload = () => img.style.setProperty('--w', img.naturalWidth);
   }
@@ -166,7 +208,12 @@
       return;
     }
     const map = encodeURIComponent(E.o.map);
-    main.innerHTML = `
+    // The tile picker is kept as it is (where its sheet is scrolled to), and drawn again in place.
+    const keep = main.querySelector('.an-pickbox'), sheet = keep && keep.querySelector('.an-sheet');
+    const scroll = [main.scrollTop, sheet ? sheet.scrollTop : 0, sheet ? sheet.scrollLeft : 0];
+    if (keep) keep.remove();
+    redraw(main, () => {
+      main.innerHTML = `
       <div class="an-prev"></div>
       <div class="an-bar">
         <span>${esc(T('Speed'))}</span>
@@ -185,8 +232,8 @@
         <td>${i + 1}</td>
         <td>${f.copies.map((c, k) => `<button class="an-copy${E.pick && E.pick.f === i && E.pick.k === k ? ' on' : ''}" data-a="pick" data-f="${i}" data-k="${k}"
             title="${esc(T('{n} tile(s) from tile {from} to tile {to}', { n: c[1], from: c[0], to: c[2] }))}">
-            <img src="/api/map/${map}/animation-copy.png?value=${c[0]}&count=${c[1]}&dest=${c[2]}" alt=""></button>`).join('')}</td>
-        <td><input type="number" min="0" max="65535" data-t="${i}" value="${f.ticks}"> <span class="an-meta">${esc(T('60ths of a second ({s} s)', { s: seconds(f.ticks) }))}</span></td>
+            <img data-src="/api/map/${map}/animation-copy.png?value=${c[0]}&count=${c[1]}&dest=${c[2]}" alt=""></button>`).join('')}</td>
+        <td><input type="number" min="1" max="65535" data-t="${i}" value="${f.ticks}"> <span class="an-meta">${esc(T('60ths of a second ({s} s)', { s: seconds(f.ticks) }))}</span></td>
         <td style="white-space:nowrap">
           <button data-a="up" data-f="${i}" title="${esc(T('Earlier'))}"${i ? '' : ' disabled'}>↑</button>
           <button data-a="down" data-f="${i}" title="${esc(T('Later'))}"${i < a.frames.length - 1 ? '' : ' disabled'}>↓</button>
@@ -195,6 +242,10 @@
         </td></tr>`).join('')}
       </table>
       <div class="an-pickbox"></div>`;
+      if (keep) main.querySelector('.an-pickbox').replaceWith(keep);
+    });
+    if (sheet) { sheet.scrollTop = scroll[1]; sheet.scrollLeft = scroll[2]; }
+    main.scrollTop = scroll[0];
     drawPreview();
     drawPick();
   }
@@ -213,20 +264,30 @@
     const names = { d: T('Animation tiles (sheet D)'), 1: T('Tile sheet 1'), 2: T('Tile sheet 2'), 3: T('Tile sheet 3') };
     const sheets = E.d.sheets.filter(s => !p.to || s !== 'd');
     if (!sheets.includes(p.sheet)) p.sheet = sheets[0];
-    box.innerHTML = `<div class="an-pick">
-      <div class="an-bar">
+    const src = `/api/map/${encodeURIComponent(E.o.map)}/animation-sheet.png?which=${p.sheet}&dest=${c[2]}`;
+    const bar = `<div class="an-bar">
         <span>${esc(p.to ? T('Frame {f}: pick the first tile it copies to', { f: p.f + 1 }) : T('Frame {f}: pick the first tile it copies from', { f: p.f + 1 }))}</span>
         <select data-f="pickTo"><option value="">${esc(T('The tiles it copies'))}</option><option value="1"${p.to ? ' selected' : ''}>${esc(T('Where they go'))}</option></select>
         <select data-f="sheet">${sheets.map(s => `<option value="${s}"${s === p.sheet ? ' selected' : ''}>${esc(names[s])}</option>`).join('')}</select>
         <span class="an-meta">${esc(T('{n} tile(s), left to right', { n: c[1] }))}</span>
         <button data-a="unpick" style="margin-left:auto">${esc(T('Done'))}</button>
-      </div>
-      <div class="an-sheet"><img src="/api/map/${encodeURIComponent(E.o.map)}/animation-sheet.png?which=${p.sheet}&dest=${c[2]}" alt=""></div>
-    </div>`;
-    const img = box.querySelector('img');
-    img.onload = () => {
+      </div>`;
+    // The same sheet: keep its picture (and where it's scrolled to), redraw the rest.
+    let img = box.querySelector('.an-sheet img'), back = null;
+    if (img && img.getAttribute('src') === src) {
+      redraw(box.querySelector('.an-pick'), () => { box.querySelector('.an-pick > .an-bar').outerHTML = bar; });
+    } else {
+      // Another sheet's colours (the copy goes elsewhere) on the same sheet: scrolled where it was.
+      if (img && img.dataset.which === p.sheet) back = [img.parentNode.scrollTop, img.parentNode.scrollLeft];
+      box.innerHTML = `<div class="an-pick">${bar}<div class="an-sheet"><img src="${src}" data-which="${p.sheet}" alt=""></div></div>`;
+      img = box.querySelector('img');
+    }
+    const marks = () => {
+      if (!img.naturalWidth) return;
       const scale = 512 / img.naturalWidth;
       img.style.height = img.naturalHeight * scale + 'px';
+      if (back) { [img.parentNode.scrollTop, img.parentNode.scrollLeft] = back; back = null; }
+      img.parentNode.querySelectorAll('.mark').forEach(m => m.remove());
       if (sheet === p.sheet) {
         for (let k = 0; k < c[1]; k++) {
           const tt = t + k, m = document.createElement('div');
@@ -237,6 +298,7 @@
         }
       }
       img.onclick = e => {
+        if (!E || E.busy) return;
         const r = img.getBoundingClientRect();
         const tx = Math.floor((e.clientX - r.left) / (8 * scale)), ty = Math.floor((e.clientY - r.top) / (8 * scale));
         const tile = ty * 32 + tx;
@@ -247,58 +309,67 @@
         changed();
       };
     };
+    if (img.complete && img.naturalWidth) marks(); else img.onload = marks;
   }
 
-  function changed() {
-    drawList(); drawMain(); previewSoon();
+  function changed(table = true) {
+    drawList(); if (table) drawMain(); previewSoon();
     say(dirty() ? T('Save the animations to use them.') : T('No changes yet.'));
   }
 
   // -- actions ---------------------------------------------------------------------
 
   async function onClick(e) {
-    const item = e.target.closest('.an-item');
-    if (item) { E.sel = +item.dataset.i; E.pick = null; drawList(); drawMain(); return; }
+    if (!E) return;
     const b = e.target.closest('button[data-a]');
-    if (!b || !E) return;
-    const act = b.dataset.a, a = E.anims[E.sel], f = +b.dataset.f;
-    if (act === 'cancel') {
+    if (b && b.dataset.a === 'cancel') {
       if (dirty() && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = T('Leave without saving?'); return; }
       return close();
     }
+    if (E.busy) return;  // saving
+    const item = e.target.closest('.an-item');
+    if (item) { E.sel = +item.dataset.i; E.pick = null; drawList(); drawMain(); return; }
+    if (!b) return;
+    const act = b.dataset.a, a = E.anims[E.sel], f = +b.dataset.f, p = E.pick;
     if (act === 'save') return save();
     if (act === 'add') {
       const used = new Set(E.anims.map(x => x.id));
       const id = [...Array(MOST).keys()].find(n => !used.has(n));
       if (id === undefined) return say(T('The game runs at most 16 animations in a place.'), 'err');
       const src = a.rows === null ? a : E.anims.find(x => x.rows === null);
+      // A new animation doesn't wait for the story, whatever the one it copies does.
       E.anims.push({ id, paused: false, frames: copyOf(src.frames), loop: src.loop, rows: null });
       E.sel = E.anims.length - 1; E.pick = null;
-      changed(); preview(E.sel);
+      changed();  // its preview comes with it
       return say(T('Animation {id} is a copy: pick the tiles it copies to, or it draws over the same ones.', { id }));
     }
-    if (act === 'remove') { E.anims.splice(E.sel, 1); E.gifs = {}; E.sel = 0; E.pick = null; changed(); E.anims.forEach((x, i) => preview(i)); return; }
+    if (act === 'remove') { E.anims.splice(E.sel, 1); E.sel = 0; E.pick = null; return changed(); }
     if (act === 'slower' || act === 'faster') {
-      const k = act === 'slower' ? 1.25 : 0.8;
-      a.frames.forEach(fr => { if (fr.ticks) fr.ticks = Math.max(1, Math.min(65535, Math.round(fr.ticks * k) || 1)); });
+      // At least a tick longer or shorter each time, and never under one.
+      a.frames.forEach(fr => {
+        fr.ticks = act === 'slower' ? clampTicks(Math.max(fr.ticks + 1, Math.round(fr.ticks * 1.25)))
+          : clampTicks(Math.min(fr.ticks - 1, Math.round(fr.ticks * 0.8)));
+      });
       return changed();
     }
+    // Frames moved, copied or removed: the frame it starts over from and the copy being picked follow.
     if (act === 'up' || act === 'down') {
       const to = f + (act === 'up' ? -1 : 1);
       [a.frames[f], a.frames[to]] = [a.frames[to], a.frames[f]];
       if (a.loop === f) a.loop = to; else if (a.loop === to) a.loop = f;
-      E.pick = null;
+      if (p && p.f === f) p.f = to; else if (p && p.f === to) p.f = f;
       return changed();
     }
     if (act === 'dup') {
       a.frames.splice(f + 1, 0, copyOf(a.frames[f]));
       if (a.loop !== null && a.loop > f) a.loop++;
+      if (p && p.f > f) p.f++;
       return changed();
     }
     if (act === 'del') {
       a.frames.splice(f, 1);
       if (a.loop !== null) a.loop = a.loop > f ? a.loop - 1 : Math.min(a.loop, a.frames.length - 1);
-      E.pick = null;
+      if (p && p.f === f) E.pick = null; else if (p && p.f > f) p.f--;
       return changed();
     }
     if (act === 'pick') { E.pick = { f, k: +b.dataset.k, to: false }; drawMain(); return; }
@@ -306,11 +377,16 @@
   }
 
   function onChange(e) {
+    if (!E || E.busy) return;
     const t = e.target, a = E.anims[E.sel];
     if (t.dataset.t !== undefined) {
-      const v = Math.max(0, Math.min(65535, Math.round(+t.value) || 0));
+      // Only this row's length changes: the table stays as it is (and where Enter or Tab left focus).
+      const v = clampTicks(Math.round(+t.value) || 1);
       a.frames[+t.dataset.t].ticks = v;
-      return changed();
+      t.value = v;
+      const note = t.parentNode.querySelector('.an-meta');
+      if (note) note.textContent = T('60ths of a second ({s} s)', { s: seconds(v) });
+      return changed(false);
     }
     if (t.dataset.f === 'loop') { a.loop = t.value === '' ? null : +t.value; return changed(); }
     if (t.dataset.f === 'sheet') { E.pick.sheet = t.value; return drawPick(); }
@@ -318,13 +394,16 @@
   }
 
   async function save() {
+    if (E.busy) return;
     if (!dirty()) return close();
+    const mine = E, o = E.o, button = E.root.querySelector('[data-a=save]');
+    E.busy = true; button.disabled = true;
     say(T('Saving…'));
-    const r = await call(`/api/map/${encodeURIComponent(E.o.map)}/animations/save`, { animations: E.anims });
-    if (r.error) return say(r.error, 'err');
-    const o = E.o;
-    close();
-    if (o.saved) o.saved(r);
+    const r = await call(`/api/map/${encodeURIComponent(o.map)}/animations/save`, { animations: E.anims });
+    if (E === mine) { E.busy = false; button.disabled = false; }
+    if (r.error) { if (E === mine) say(r.error, 'err'); return; }
+    if (E === mine) close();
+    if (o.saved) o.saved(r);  // saved even when the panel was closed meanwhile
   }
 
   function onKey(e) {

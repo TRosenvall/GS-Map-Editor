@@ -185,9 +185,7 @@ def colour_rows(project, scenes, info):
     except FileNotFoundError:
         out["why"] = tr("This place has no colours of its own to change.")
         return out
-    others = sorted({m.number for m in project.maps.values() if m is not info
-                     for row in [m.resources] + list(m.alternates) if row and row.get("palette")
-                     and project.label_path(row["palette"]) == mine})
+    others = sorted({m.number for m in project.palette_users(mine) if m.number != info.number})
     if others:
         out["why"] = tr("This place's colours are also {places}'s, so new colours here would change them too.",
                         places=", ".join(others[:3]))

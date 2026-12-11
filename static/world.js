@@ -486,7 +486,8 @@ $('#pkOk').onclick = async () => {
   const body = { target_scene: PK.scene, target_entrance: PK.entrance };
   const r = W.sel.newStep ? await api('/api/world/step', { action: 'add', ...W.sel.newStep, ...body })
     : W.sel.newIcon ? await api('/api/world/icon', { action: 'add', ...W.sel.newIcon, ...body })
-    : await api('/api/world/icon', { action: 'relink', trigger: W.sel.trigger, ...body });
+    : await api('/api/world/icon', { action: 'relink', trigger: W.sel.trigger,
+      ...(W.sel.step ? {} : { actor: W.sel.actor }), ...body });
   if (r.error) return status(`<span class="err">${esc(r.error)}</span>`);
   // Show what was just made, selected (loadPlaces finds it in the new data).
   if (W.sel.newStep) { W.cells = {}; W.sel = { step: W.sel.newStep }; }

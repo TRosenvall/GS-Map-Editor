@@ -28,6 +28,8 @@ palette each; one brought back may be that grid at any size, or a JASC-PAL
 file. Each square's middle pixel is its colour.
 """
 
+import collections
+import copy
 import io
 import os
 import re
@@ -153,21 +155,27 @@ class Palettes:
         shared (place numbers drawn with the same palette, for a place), used
         (rows a place's blocks use), ui (rows the game's menus own), written
         ({row: "file:line"} the scene code changes), notes [words],
-        transparent (whether each row's colour 0 is see-through)}."""
+        transparent (whether each row's colour 0 is see-through), backdrop
+        (whether colour 0 is the backdrop instead)}.
+
+        A place's tiles are 16-colour: each row's colour 0 is see-through,
+        and row 0's, the backdrop, shows wherever no tile is drawn. The world
+        map's are 256-colour (gsmap.world): only colour 0 is special, and it's
+        the backdrop."""
         kind, key = parse(target)
         path = self.file(target)
         cols = self.colours(target)
         out = {"target": target, "kind": kind, "key": key, "file": os.path.relpath(path, self.root),
                "colours": [list(c) for c in cols], "shared": [], "used": [], "ui": [], "written": {},
-               "notes": [], "transparent": kind in ("sprites", "image"), "sets": []}
+               "notes": [], "transparent": kind != "world", "backdrop": kind in ("place", "world"),
+               "sets": []}
         if kind == "place":
             from .tileset import ROWS, scene_colour_writes
             info, mine = self._place(key)
             p = self.project
             out["sets"] = self.place_sets(info.number)
-            out["shared"] = sorted({m.number for m in p.maps.values() if m.number != info.number
-                                    for row in [m.resources] + list(m.alternates) if row and row.get("palette")
-                                    and p.label_path(row["palette"]) == mine}, key=_number_order)
+            out["shared"] = sorted({m.number for m in p.palette_users(mine) if m.number != info.number},
+                                   key=_number_order)
             try:
                 out["used"] = sorted({(e >> 12) & 15 for row in p.load_metatiles(info).rows for e in row} - {14, 15})
             except (OSError, ValueError):
@@ -185,6 +193,7 @@ class Palettes:
                 out["notes"].append(tr("This place switches to other colours at times (for the story): "
                                        "pick which colours to change above."))
             out["notes"].append(tr("Row 0's first colour is the backdrop, shown wherever no tile is drawn."))
+            out["notes"].append(tr("Each other row's first colour is see-through."))
         elif kind == "world":
             others = sorted(s for s in (layout.WORLD_SETS or {}) if s != key)
             if others:
@@ -211,7 +220,9 @@ class Palettes:
         if not isinstance(new, list) or len(new) != len(old) or not all(
                 isinstance(c, (list, tuple)) and len(c) >= 3 and all(isinstance(v, int) for v in c[:3]) for c in new):
             raise ValueError(tr("Those colours don't fit this palette: it has {n}.", n=len(old)))
-        new = [snap(c) for c in new]
+        # Only the colours that change are put to ones the game can show: the
+        # others are written back exactly as they were.
+        new = [tuple(a) if tuple(c[:3]) == tuple(a) else snap(c) for a, c in zip(old, new)]
         changed = sum(1 for a, b in zip(old, new) if tuple(a) != b)
         if changed:
             path = self.file(target)
@@ -234,15 +245,54 @@ class Palettes:
         img.save(buf, "PNG")
         return buf.getvalue()
 
+    # -- which colour each pixel of a preview is ------------------------------------
+
+    def slots(self, target, sprite=None, frame=0):
+        """The Colours panel's preview of target (a place as drawn, a
+        sprite's picture `frame`, the picture itself) as a PNG of the same
+        size whose pixels say which colour of the palette each is: red its
+        number, blue 255 where it shows none of them (nothing drawn, or
+        see-through). The panel recolours by number then, so two colours
+        alike stay apart. ValueError where there's no such preview."""
+        kind, key = parse(target)
+        n = len(self.colours(target))
+        if kind == "place":
+            number, mask = _place_slots(self.project, self._place(key)[0])
+        elif kind == "image" or (kind == "sprites" and sprite is not None):
+            if kind == "image":
+                path = self.file(target)
+                box = None
+            else:
+                from . import sprites as spritesmod
+                info = spritesmod.Sprites(self.root).info(int(sprite))
+                w, h = info["width"], info["height"]
+                f = max(0, min(int(frame), info["frames"] - 1))
+                path, box = spritesmod.strip_path(self.root, info["strip"]), (0, f * h, w, f * h + h)
+            with Image.open(path) as img:
+                if img.mode != "P":
+                    raise ValueError(tr("There's no palette {name}.", name=target))
+                img.load()
+                pic = img.crop(box) if box else img
+                number = Image.frombytes("L", pic.size, pic.tobytes())  # the colour numbers, not the colours
+            # A sprite's colour 0 is see-through; a picture's is shown.
+            mask = number.point([0 if kind == "sprites" and v == 0 else 255 for v in range(256)])
+        else:
+            raise ValueError(tr("There's no palette {name}.", name=target))
+        mask = Image.composite(mask, Image.new("L", mask.size, 0), number.point([255 if v < n else 0 for v in range(256)]))
+        out = Image.merge("RGB", (number, Image.new("L", number.size, 0), mask.point([255] + [0] * 255)))
+        buf = io.BytesIO()
+        out.save(buf, "PNG")
+        return buf.getvalue()
+
     def export(self, target, folder):
         """The palette's picture saved in folder; its path."""
-        os.makedirs(folder, exist_ok=True)
         kind, key = parse(target)
         name = {"place": "place-" + key.replace("@", "-other-"), "world": f"world-map-{key}", "sprites": "sprites",
                 "image": key[:-4].replace("/", "-") if key.endswith(".png") else key.replace("/", "-")}[kind]
+        data = self.picture(target)  # first: a palette that can't be read leaves no empty file
+        os.makedirs(folder, exist_ok=True)
         out = os.path.join(folder, re.sub(r"[^\w.-]", "_", name) + "-colours.png")
-        with open(out, "wb") as f:
-            f.write(self.picture(target))
+        atomic_write(out, data)
         return out
 
     def read_picture(self, target, data):
@@ -258,6 +308,8 @@ class Palettes:
             try:
                 count = int(lines[2])
                 got = [tuple(int(v) for v in line.split()[:3]) for line in lines[3:3 + count]]
+                if any(len(c) < 3 for c in got):
+                    raise ValueError
             except (ValueError, IndexError):
                 raise ValueError(tr("That palette file can't be read.")) from None
         else:
@@ -288,11 +340,23 @@ def _number_order(n):
     return (0, int(n)) if str(n).isdigit() else (1, str(n))
 
 
+def _place_slots(project, info):
+    """The place as drawn (Project.render), as (each pixel's colour number,
+    255 where one is drawn): drawn the same way with a palette whose colour
+    n is (n, 255, 0), so the numbers come out where the colours would. A
+    copy of the project for that, its own sheets kept apart: nothing of the
+    project's changes."""
+    view = copy.copy(project)
+    coded = [[(r * 16 + c, 255, 0) for c in range(16)] for r in range(len(project.palette_rows(info)))]
+    view.palette_rows = lambda _info: coded
+    view._sheet_cache = collections.OrderedDict()
+    number, drawn, _b, _a = view.render(info).split()
+    return number, drawn.point([255 if v == 255 else 0 for v in range(256)])
+
+
 def _write_png_palette(path, colours):
     """The PNG at path with its palette chunk's colours replaced; every other
     chunk, the pixels and the number of palette entries kept exactly."""
-    import struct
-    import zlib
     with open(path, "rb") as f:
         data = f.read()
     chunks = images._chunks(data)
@@ -303,11 +367,7 @@ def _write_png_palette(path, colours):
     body = bytearray(plte)
     for i, rgb in enumerate(colours[:n]):
         body[3 * i:3 * i + 3] = bytes(int(v) for v in rgb[:3])
-    parts = [data[:8]]
-    for kind, b in chunks:
-        if kind == b"PLTE":
-            b = bytes(body)
-        parts.append(struct.pack(">I", len(b)) + kind + b + struct.pack(">I", zlib.crc32(kind + b)))
+    parts = [data[:8]] + [images._chunk(kind, bytes(body) if kind == b"PLTE" else b) for kind, b in chunks]
     atomic_write(path, b"".join(parts))
 
 

@@ -387,12 +387,20 @@ class Names:
     # ---- images from the player's checkout -----------------------------------
 
     def _png(self, rel):
+        """The picture at rel, kept while the file's time stays the same (the
+        Sprites page can change a strip). Shared between the server's
+        threads, so it's read whole and its file closed before it's kept, and
+        a newer one takes the older's place: treat it as read-only."""
         path = os.path.join(self.root, rel)
-        # Keyed by the file's time too: the Sprites page can change a strip.
-        key = (path, os.stat(path).st_mtime_ns)
-        if key not in self._png_cache:
-            self._png_cache[key] = Image.open(path)
-        return self._png_cache[key]
+        stamp = os.stat(path).st_mtime_ns
+        hit = self._png_cache.get(path)
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        with Image.open(path) as f:
+            f.load()
+            img = f.copy()
+        self._png_cache[path] = (stamp, img)
+        return img
 
     @staticmethod
     def _rgba(img):

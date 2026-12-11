@@ -702,6 +702,13 @@ class Project:
             raise FileNotFoundError(f"no palette for map {info.number}")
         return p
 
+    def palette_users(self, path):
+        """The places that draw with the palette file at `path` in any of
+        their gMaps rows (their own or one they switch to), in map order."""
+        return [m for m in self.maps.values()
+                if any(row and row.get("palette") and self.label_path(row["palette"]) == path
+                       for row in [m.resources] + list(m.alternates))]
+
     def palette_rows(self, info):
         return palfile.rows(self.palette_path(info))
 

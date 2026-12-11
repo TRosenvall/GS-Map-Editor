@@ -10,7 +10,8 @@ one) has a row a command, under the header
 The game runs up to 16 animations at once (numbered 0-15). Each one's rows
 are its commands, run in order:
 - picture: copy `count` tiles from tile `value` to tile `destination`, then
-  wait `ticks` (60ths of a second; 0 goes straight on). Tiles are numbered
+  wait `ticks` (60ths of a second; 0 goes straight on, to the next copy of
+  the same frame). Tiles are numbered
   from char block 1's first; a value from 1536 on is sheet D's tile
   value - 1536;
 - jump N: carry on from the animation's N-th command;
@@ -19,13 +20,29 @@ are its commands, run in order:
 The panel shows an animation as frames: the pictures up to one that waits,
 that one included, and where it starts over. An animation whose jump goes
 into the middle of a frame is kept as its rows and can't be changed here
-(none of the games' do). An animation tileset_anims.paused.tsv names waits
-for the story to start it; that's shown and kept.
+(none of the games' do), and so is one the panel couldn't write back the same
+(an animation whose rows aren't together, a frame that never waits, one the
+build would refuse). An animation tileset_anims.paused.tsv names waits for the
+story to start it; that's shown and kept, and an animation that's gone (or
+that the panel says no longer waits) is taken off that list when saving.
 
 The build (tools/ags-graphics, `script`) refuses an animation number past
 15, more than 256 commands in one, a jump past 254 pairs of halfwords from
-the animation's start or to a command not before it, and a picture value
-past 0xfcff; these are checked before anything is written.
+the animation's start (a picture is 2 pairs: the frame started over from must
+start at command 127 or earlier) or to a command not before it, and a picture
+value past 0xfcff; these are checked before anything is written. The panel
+also wants every frame to wait at least a tick: a frame that doesn't is shown
+merged with the next, and an animation that starts over without waiting would
+stop the game.
+
+A preview GIF plays an animation that stops once, holding its last frame
+(no loop extension). One that starts over from frame 1 loops whole (as it
+looks once going: its second time round, when the tiles its last frame
+copied are there). One that
+starts over from a later frame can't be said exactly in a GIF (it loops all
+of itself or nothing): it's the opening once, then the repeating part
+repeated for about PREVIEW_SECONDS, and that whole GIF loops, so the opening
+shows again only every so often.
 """
 
 import io
@@ -42,13 +59,20 @@ COMMANDS = 256  # an animation's most
 SHEET_D = 1536  # a value from here on is sheet D's tile value - SHEET_D
 TILES = 1536  # char blocks 1-3, the destinations
 TICKS_A_SECOND = 60
-MOST_FRAMES = 128  # a jump reaches at most 254 pairs of halfwords: 127 pictures in
+JUMP_REACH = 127  # a jump reaches at most 254 pairs of halfwords: command 127, a picture being 2
 PREVIEW_BLOCKS = 24  # blocks shown moving in an animation's preview
+PREVIEW_SECONDS = 20  # how long a preview's repeating part runs before its opening shows again
+PREVIEW_PICTURES = 240  # at most this many pictures in one preview
 
 
 def _int(v):
     v = (v or "").strip()
     return int(v) if v.isdigit() else None
+
+
+def _isint(v):
+    """An int from JSON, not a boolean (True is an int to Python)."""
+    return isinstance(v, int) and not isinstance(v, bool)
 
 
 class TileAnimations:
@@ -73,9 +97,12 @@ class TileAnimations:
 
     # -- reading ---------------------------------------------------------------------
 
-    def _lines(self, path):
-        with open(path, encoding="utf-8", newline="") as f:
-            text = f.read()
+    def _lines(self, path, text=None):
+        """(lines, newline, whether the last line ends with one); `text`
+        when already read."""
+        if text is None:
+            with open(path, encoding="utf-8", newline="") as f:
+                text = f.read()
         nl = "\r\n" if "\r\n" in text else "\n"
         lines = text.split(nl)
         end = lines[-1] == ""
@@ -83,8 +110,12 @@ class TileAnimations:
             lines.pop()
         return lines, nl, end
 
+    @staticmethod
+    def _paused_path(path):
+        return path[:-len(".tsv")] + ".paused.tsv"
+
     def _paused(self, path):
-        p = path[:-len(".tsv")] + ".paused.tsv"
+        p = self._paused_path(path)
         if not os.path.exists(p):
             return set()
         lines, _, _ = self._lines(p)
@@ -94,7 +125,8 @@ class TileAnimations:
         """What the panel shows: {file, shared, editable, why, animations:
         [{id, paused, frames: [{copies: [[value, count, destination]], ticks}],
         loop: frame it starts over from or None (it stops), rows: [[cells]]
-        for one kept as it is, else None}]}."""
+        for one kept as it is, else None; part: true on the later rows of an
+        animation whose rows are in more than one place}]}."""
         path = self.path(info)
         out = {"file": None, "shared": [], "editable": False, "why": None, "animations": []}
         if path is None:
@@ -116,51 +148,65 @@ class TileAnimations:
             if not runs or runs[-1][0] != cells[0]:
                 runs.append((cells[0], []))
             runs[-1][1].append(cells)
+        # An animation whose rows are in more than one place is kept as its rows,
+        # every place of it: the later ones are marked `part` (more of one above).
+        split = {name for k, (name, _) in enumerate(runs) if any(o == name for o, _ in runs[:k])}
+        seen = set()
         for name, rows in runs:
             anim = {"id": _int(name), "paused": name in paused, "frames": [], "loop": None, "rows": None}
-            frames, starts, cur, ok = [], [], None, True
-            ended = False
-            for i, r in enumerate(rows):
-                cmd = r[1] if len(r) > 1 else ""
-                if ended:
-                    ok = False  # rows after the end: kept as they are
-                    break
-                if cmd == "picture" and len(r) >= 6 and all(_int(v) is not None for v in r[2:6]):
-                    if cur is None:
-                        cur = {"copies": [], "ticks": 0}
-                        starts.append(i)
-                    v, n, d, t = (int(x) for x in r[2:6])
-                    cur["copies"].append([v, n, d])
-                    if t:
-                        cur["ticks"] = t
-                        frames.append(cur)
-                        cur = None
-                elif cmd == "jump" and len(r) >= 3 and _int(r[2]) is not None:
-                    if cur is not None:
-                        frames.append(cur)
-                        cur = None
-                    to = int(r[2])
-                    if to not in starts:
-                        ok = False
-                        break
-                    anim["loop"] = starts.index(to)
-                    ended = True
-                elif cmd == "stop":
-                    if cur is not None:
-                        frames.append(cur)
-                        cur = None
-                    ended = True
-                else:
-                    ok = False
-                    break
-            if cur is not None:
-                frames.append(cur)
-            if ok and anim["id"] is not None and frames:
-                anim["frames"] = frames
-            else:
+            if name in seen:
+                anim["part"] = True
+            seen.add(name)
+            frames, loop = (None, None) if name in split else self._frames(rows)
+            if frames:
+                anim["frames"], anim["loop"] = frames, loop
+                try:
+                    same = self._rows(anim, 1) == rows  # written back the same, and the build takes it
+                except ValueError:
+                    same = False
+                if not same:
+                    anim["frames"], anim["loop"] = [], None
+            if not anim["frames"]:
                 anim["rows"] = rows
             out["animations"].append(anim)
         return out
+
+    @staticmethod
+    def _frames(rows):
+        """An animation's rows as (frames, loop), or (None, None) when they
+        aren't frames the panel can show."""
+        frames, starts, cur, loop, ended = [], [], None, None, False
+        for i, r in enumerate(rows):
+            cmd = r[1] if len(r) > 1 else ""
+            if ended:
+                return None, None  # rows after the end: kept as they are
+            if cmd == "picture" and len(r) >= 6 and all(_int(v) is not None for v in r[2:6]):
+                if cur is None:
+                    cur = {"copies": [], "ticks": 0}
+                    starts.append(i)
+                v, n, d, t = (int(x) for x in r[2:6])
+                cur["copies"].append([v, n, d])
+                if t:
+                    cur["ticks"] = t
+                    frames.append(cur)
+                    cur = None
+            elif cmd == "jump" and len(r) >= 3 and _int(r[2]) is not None:
+                if cur is not None:
+                    return None, None  # a frame that never waits
+                to = int(r[2])
+                if to not in starts:
+                    return None, None
+                loop = starts.index(to)
+                ended = True
+            elif cmd == "stop":
+                if cur is not None:
+                    return None, None
+                ended = True
+            else:
+                return None, None
+        if cur is not None:
+            return None, None
+        return frames, loop
 
     # -- writing ---------------------------------------------------------------------
 
@@ -176,80 +222,122 @@ class TileAnimations:
                 raise ValueError(tr("Those aren't animations."))
             if a.get("rows") is not None:  # one kept as it was read
                 kept = a["rows"]
-                if not isinstance(kept, list) or not all(isinstance(r, list) and all(isinstance(c, str) for c in r)
-                                                         for r in kept):
+                if not (isinstance(kept, list) and kept
+                        and all(isinstance(r, list) and r and all(isinstance(c, str) for c in r) for r in kept)
+                        and not any(ch in c for r in kept for c in r for ch in "\t\n\r")
+                        and len({r[0] for r in kept}) == 1):
                     raise ValueError(tr("Those aren't animations."))
+                name = kept[0][0].strip()
+                aid = _int(name) if _int(name) is not None else name
+                if not a.get("part"):  # `part`: more rows of an animation above, as read
+                    if aid in ids:
+                        raise ValueError(tr("Two animations are numbered {id}: each needs its own number.", id=aid))
+                    ids.add(aid)
                 rows += kept
                 continue
-            aid = a.get("id")
-            if not isinstance(aid, int) or not 0 <= aid < ANIMATIONS:
-                raise ValueError(tr("Animation {n}: the game numbers its animations 0 to 15.", n=n))
+            mine = self._rows(a, n)
+            aid = a["id"]
             if aid in ids:
                 raise ValueError(tr("Two animations are numbered {id}: each needs its own number.", id=aid))
             ids.add(aid)
-            frames = a.get("frames")
-            if not isinstance(frames, list) or not frames:
-                raise ValueError(tr("Animation {id} has no frames.", id=aid))
-            if len(frames) > MOST_FRAMES:
-                raise ValueError(tr("Animation {id} has {n} frames; the game takes at most {most}.",
-                                    id=aid, n=len(frames), most=MOST_FRAMES))
-            starts, mine = [], []
-            for f, fr in enumerate(frames, 1):
-                copies = fr.get("copies") if isinstance(fr, dict) else None
-                ticks = fr.get("ticks") if isinstance(fr, dict) else None
-                if not isinstance(copies, list) or not copies:
-                    raise ValueError(tr("Animation {id}, frame {f}: it copies no tiles.", id=aid, f=f))
-                if not isinstance(ticks, int) or not 0 <= ticks <= 0xFFFF:
-                    raise ValueError(tr("Animation {id}, frame {f}: its length isn't one the game can wait.",
-                                        id=aid, f=f))
-                starts.append(len(mine))
-                for k, c in enumerate(copies):
-                    if not (isinstance(c, list) and len(c) == 3 and all(isinstance(v, int) for v in c)):
-                        raise ValueError(tr("Animation {id}, frame {f}: it copies no tiles.", id=aid, f=f))
-                    value, count, dest = c
-                    if not 1 <= count <= TILES:
-                        raise ValueError(tr("Animation {id}, frame {f}: a copy takes at least one tile.", id=aid, f=f))
-                    if not 0 <= value <= 0xFCFF or (value < SHEET_D and value + count > TILES):
-                        raise ValueError(tr("Animation {id}, frame {f}: tile {t} isn't one the game can copy from.",
-                                            id=aid, f=f, t=value))
-                    if not 0 <= dest or dest + count > TILES:
-                        raise ValueError(tr("Animation {id}, frame {f}: tile {t} isn't one the game can copy to.",
-                                            id=aid, f=f, t=dest))
-                    last = k == len(copies) - 1
-                    mine.append([str(aid), "picture", str(value), str(count), str(dest), str(ticks if last else 0)])
-            loop = a.get("loop")
-            if loop is None:
-                mine.append([str(aid), "stop"])
-            elif isinstance(loop, int) and 0 <= loop < len(frames):
-                mine.append([str(aid), "jump", str(starts[loop])])
-            else:
-                raise ValueError(tr("Animation {id} starts over from a frame it doesn't have.", id=aid))
-            if len(mine) > COMMANDS:
-                raise ValueError(tr("Animation {id} copies too many tiles: the game takes {most} copies "
-                                    "in one animation.", id=aid, most=COMMANDS - 1))
-            if starts[loop or 0] * 2 > 254:  # a picture is 4 halfwords, 2 pairs
-                raise ValueError(tr("Animation {id} starts over from too far in.", id=aid))
             rows += mine
         return rows
 
+    def _rows(self, a, n):
+        """One animation shown as frames ({id, frames, loop}; the `n`-th) as
+        its rows, or ValueError."""
+        aid = a.get("id")
+        if not _isint(aid) or not 0 <= aid < ANIMATIONS:
+            raise ValueError(tr("Animation {n}: the game numbers its animations 0 to 15.", n=n))
+        frames = a.get("frames")
+        if not isinstance(frames, list) or not frames:
+            raise ValueError(tr("Animation {id} has no frames.", id=aid))
+        starts, mine = [], []
+        for f, fr in enumerate(frames, 1):
+            copies = fr.get("copies") if isinstance(fr, dict) else None
+            ticks = fr.get("ticks") if isinstance(fr, dict) else None
+            if not isinstance(copies, list) or not copies:
+                raise ValueError(tr("Animation {id}, frame {f}: it copies no tiles.", id=aid, f=f))
+            # At least a tick: a frame that doesn't wait would read back merged with the next.
+            if not _isint(ticks) or not 1 <= ticks <= 0xFFFF:
+                raise ValueError(tr("Animation {id}, frame {f}: its length isn't one the game can wait.",
+                                    id=aid, f=f))
+            starts.append(len(mine))
+            for k, c in enumerate(copies):
+                if not (isinstance(c, list) and len(c) == 3 and all(_isint(v) for v in c)):
+                    raise ValueError(tr("Animation {id}, frame {f}: it copies no tiles.", id=aid, f=f))
+                value, count, dest = c
+                if not 1 <= count <= TILES:
+                    raise ValueError(tr("Animation {id}, frame {f}: a copy takes at least one tile.", id=aid, f=f))
+                if not 0 <= value <= 0xFCFF or (value < SHEET_D and value + count > TILES):
+                    raise ValueError(tr("Animation {id}, frame {f}: tile {t} isn't one the game can copy from.",
+                                        id=aid, f=f, t=value))
+                if not 0 <= dest or dest + count > TILES:
+                    raise ValueError(tr("Animation {id}, frame {f}: tile {t} isn't one the game can copy to.",
+                                        id=aid, f=f, t=dest))
+                last = k == len(copies) - 1
+                mine.append([str(aid), "picture", str(value), str(count), str(dest), str(ticks if last else 0)])
+                if len(mine) >= COMMANDS:  # with its stop or jump, one too many; stop counting a huge one
+                    raise ValueError(tr("Animation {id} copies too many tiles: the game takes {most} copies "
+                                        "in one animation.", id=aid, most=COMMANDS - 1))
+        loop = a.get("loop")
+        if loop is None:
+            mine.append([str(aid), "stop"])
+        elif _isint(loop) and 0 <= loop < len(frames):
+            if starts[loop] > JUMP_REACH:
+                raise ValueError(tr("Animation {id} starts over from too far in.", id=aid))
+            mine.append([str(aid), "jump", str(starts[loop])])
+        else:
+            raise ValueError(tr("Animation {id} starts over from a frame it doesn't have.", id=aid))
+        return mine
+
     def write(self, info, animations):
         """Write the place's animations (as read, changed), through the
-        editor's transaction. The paused list is left as it is. Returns
-        {changed: whether the file changed}."""
+        editor's transaction. An animation that's gone, or that no longer
+        waits for the story (`paused` false), is taken off the paused list;
+        the list is otherwise left as it is. Returns {changed: whether the
+        file changed}."""
         path = self.path(info)
         if path is None:
             raise ValueError(tr("This place has no tile animations."))
-        lines, nl, end = self._lines(path)
+        with open(path, encoding="utf-8", newline="") as f:
+            old = f.read()
+        lines, nl, end = self._lines(path, old)
         if not lines or lines[0].split("\t")[:6] != COLUMNS:
             raise ValueError(tr("This place's animations are kept in a form the editor can't change."))
         rows = self.check(animations)
         text = nl.join([lines[0]] + ["\t".join(r) for r in rows]) + (nl if end else "")
-        with open(path, encoding="utf-8", newline="") as f:
-            if f.read() == text:
-                return {"changed": False}
-        atomic_write(path, text)
-        self.project._parse_cache.pop(path, None)
+        paused = self._paused_kept(path, rows, animations)
+        if text == old and paused is None:
+            return {"changed": False}
+        if text != old:
+            atomic_write(path, text)
+        if paused is not None:
+            atomic_write(self._paused_path(path), paused)
+        self.project._parse_cache.pop(path, None)  # the first frame drawn depends on both
         return {"changed": True}
+
+    def _paused_kept(self, path, rows, animations):
+        """The paused list's text without the animations that are gone or
+        no longer wait, or None when it's unchanged (or there's none)."""
+        p = self._paused_path(path)
+        if not os.path.exists(p):
+            return None
+        with open(p, encoding="utf-8", newline="") as f:
+            old = f.read()
+        written = {r[0].strip() for r in rows}
+        waits = {}  # id -> whether any animation with it still waits (as the panel says)
+        for a in animations:
+            name = str(a["id"]) if a.get("rows") is None else a["rows"][0][0].strip()
+            if "paused" in a:
+                waits[name] = waits.get(name, False) or a["paused"] is not False
+        lines, nl, end = self._lines(p, old)
+        keep = lines[:1] + [line for line in lines[1:]
+                            if not line.strip() or (line.split("\t")[0].strip() in written
+                                                    and waits.get(line.split("\t")[0].strip(), True))]
+        if keep == lines:
+            return None
+        return nl.join(keep) + (nl if end or len(keep) == 1 else "")
 
     # -- pictures ------------------------------------------------------------------
 
@@ -317,13 +405,18 @@ class TileAnimations:
         return state.get(a) or ((own[b - 1], a % 512) if 1 <= b <= 3 else None)
 
     def preview_gif(self, info, animation):
-        """The blocks one animation (as the panel has it: {frames, loop}) moves,
-        moving at the game's speed, as a GIF; None when no block of the place
-        uses its tiles."""
-        frames = animation.get("frames") or []
+        """The blocks one animation (as the panel has it: {id, frames, loop})
+        moves, moving at the game's speed, as a GIF; None when no block of the
+        place uses its tiles. ValueError when the animation isn't one the
+        build takes (checked first: a huge copy would take long to draw).
+        How it plays: the module's notes."""
+        if not isinstance(animation, dict):
+            raise ValueError(tr("Those aren't animations."))
+        aid = animation.get("id")
+        self._rows({"id": aid if _isint(aid) and 0 <= aid < ANIMATIONS else 0,
+                    "frames": animation.get("frames"), "loop": animation.get("loop")}, 1)
+        frames, loop = animation["frames"], animation.get("loop")
         dests = {512 + d + k for fr in frames for _, n, d in fr["copies"] for k in range(n)}
-        if not dests:
-            return None
         try:
             mt = self.project.load_metatiles(info).rows
         except (OSError, ValueError):
@@ -344,15 +437,8 @@ class TileAnimations:
         palette = self._palette(info)
         per_row = min(8, len(blocks))
         size = (per_row * 18 - 2, ((len(blocks) + per_row - 1) // per_row) * 18 - 2)
-        pictures, times = [], []
-        for fr in frames:
-            for value, n, dest in fr["copies"]:
-                got = [self._source(value + k, own, state, sheet_d) for k in range(n)]
-                for k, g in enumerate(got):
-                    if g and g[0]:
-                        state[512 + dest + k] = g
-            if not fr["ticks"]:
-                continue  # shown together with the next frame
+
+        def draw():
             img = Image.new("RGBA", size, (0, 0, 0, 0))
             for j, (i, cb) in enumerate(blocks):
                 ox, oy = (j % per_row) * 18, (j // per_row) * 18
@@ -370,15 +456,47 @@ class TileAnimations:
                     if e & 0x800:
                         tile = tile.transpose(Image.FLIP_TOP_BOTTOM)
                     img.alpha_composite(tile, (ox + (k % 2) * 8, oy + (k // 2) * 8))
-            pictures.append(img)
-            times.append(min(10000, max(20, round(fr["ticks"] * 1000 / TICKS_A_SECOND))))  # a long wait is a hold
-        if not pictures:
-            return None
-        buf = io.BytesIO()
+            return img
+
+        def play(part):
+            """Run frames `part`, each copy then its picture: [(picture, ms)]."""
+            out = []
+            for fr in part:
+                for value, n, dest in fr["copies"]:
+                    got = [self._source(value + k, own, state, sheet_d) for k in range(n)]
+                    for k, g in enumerate(got):
+                        if g and g[0]:
+                            state[512 + dest + k] = g
+                # a long wait is a hold
+                out.append((draw(), min(10000, max(20, round(fr["ticks"] * 1000 / TICKS_A_SECOND)))))
+            return out
+
+        start = len(frames) if loop is None else loop
+        shown = play(frames[:start])  # the opening, shown once (all of one that stops)
+        if loop is not None:
+            body = play(frames[start:])
+            again = play(frames[start:])  # from here on it repeats the same (tiles left over from before are gone)
+            if not start:
+                shown = again  # starting over from frame 1: how it looks once it's going, looped
+            else:
+                # A GIF loops all of itself: the opening once, the repeating part repeated a while, then
+                # all again.
+                shown += body
+                lasts = sum(t for _, t in again)
+                total = sum(t for _, t in shown)
+                while total < PREVIEW_SECONDS * 1000 and len(shown) + len(again) <= PREVIEW_PICTURES:
+                    shown += again
+                    total += lasts
         # Transparent where no tile is drawn: the GIF keeps one see-through colour.
-        frames_p = [_gif_frame(p) for p in pictures]
-        frames_p[0].save(buf, "GIF", save_all=True, append_images=frames_p[1:], duration=times, loop=0,
-                         disposal=2, transparency=255)
+        made = {}  # a picture used again is made into a GIF frame once
+        for p, _ in shown:
+            if id(p) not in made:
+                made[id(p)] = _gif_frame(p)
+        frames_p = [made[id(p)] for p, _ in shown]
+        extra = {} if loop is None else {"loop": 0}  # no loop: it plays once, holding its last frame
+        buf = io.BytesIO()
+        frames_p[0].save(buf, "GIF", save_all=True, append_images=frames_p[1:], duration=[t for _, t in shown],
+                         disposal=2, transparency=255, **extra)
         return buf.getvalue()
 
 

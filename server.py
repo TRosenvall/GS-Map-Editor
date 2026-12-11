@@ -677,12 +677,18 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 # The Colours panel (static/paledit.js, gsmap/palettes.py).
                 if path == "/api/palettes/world":
                     return self.send_json({"sets": palettesmod.world_sets()})
-                if path in ("/api/palette", "/api/palette.png"):
-                    target = parse_qs(urlsplit(self.path).query).get("target", [""])[0]
+                if path in ("/api/palette", "/api/palette.png", "/api/palette/slots.png"):
+                    q = parse_qs(urlsplit(self.path).query)
+                    target = q.get("target", [""])[0]
                     pal = palettesmod.Palettes(project.root, project, scenes())
                     try:
                         if path == "/api/palette.png":
                             return self.send_bytes(pal.picture(target), "image/png")
+                        if path == "/api/palette/slots.png":
+                            # Which colour each pixel of the panel's preview is (Palettes.slots).
+                            sprite, frame = q.get("sprite", [""])[0], q.get("frame", ["0"])[0]
+                            return self.send_bytes(pal.slots(target, int(sprite) if sprite.isdigit() else None,
+                                                             int(frame) if frame.isdigit() else 0), "image/png")
                         return self.send_json(pal.describe(target))
                     except (ValueError, OSError) as e:
                         return self.send_json({"error": str(e)}, 404)
@@ -890,6 +896,8 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         info = project.variant(project.maps[n], int(row) if row else None)
                     except (KeyError, ValueError):
                         return self.send_json({"error": "no such row"}, 404)
+                    if info is project.maps[n]:
+                        row = ""  # its own row: the same picture, kept once
                     body = cache.get(("render", n) + ((int(row),) if row else ()), lambda: png(project.render(info)))
                     return self.send_bytes(body, "image/png")
                 if path == "/api/atlas":
@@ -1244,6 +1252,12 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                             trigger = int(body["trigger"]) if "trigger" in body else worldmod.ICON_TRIGGER + actor
                             r = de.relink_scene(worldmod.WORLD_SCENE, trigger,
                                                 int(body["target_scene"]), int(body["target_entrance"]))
+                            if "actor" in body or "trigger" not in body:  # an icon, not a step spot
+                                # An added icon's pause-map marker follows it (None: the game's own, left alone).
+                                marker = worldmod.relink_marker(project, scenes(), names, actor,
+                                                                int(body["target_scene"]))
+                                if marker is not None:
+                                    r["marker"] = marker
                         except (ValueError, KeyError) as e:
                             fsio.abort()
                             return self.send_json({"error": str(e)}, 409)
@@ -1391,7 +1405,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                                 raise
                     except (ValueError, OSError) as e:
                         return self.send_json({"error": str(e)}, 409)
-                    project._sheet_cache.clear()
+                    # Project._sheet_rgba's sheets are kept by their colours too: no need to drop them.
                     state["world"] = None
                     cache.drop(lambda k: True)  # whatever was drawn in the old colours, on any page
                     return self.send_json({"ok": True, **report})
@@ -1400,9 +1414,14 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     n, action = m.groups()
                     anims = tileanimmod.TileAnimations(project)
                     if action == "preview":
+                        # Checked as the build would first (tileanim.preview_gif): a huge copy takes long to draw.
                         try:
-                            gif = anims.preview_gif(project.maps[n], body.get("animation") or {})
-                        except (KeyError, TypeError, ValueError, OSError):
+                            gif = anims.preview_gif(project.maps[n], body.get("animation"))
+                        except ValueError as e:
+                            return self.send_json({"error": str(e)}, 400)
+                        except (AttributeError, KeyError, TypeError):
+                            return self.send_json({"error": tr("Those aren't animations.")}, 400)
+                        except OSError:
                             gif = None
                         return self.send_json({"gif": gif and "data:image/gif;base64," + base64.b64encode(gif).decode()})
                     with writing(N_("tile animations"), n):
@@ -1411,6 +1430,9 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         except (ValueError, OSError) as e:
                             fsio.abort()
                             return self.send_json({"error": str(e)}, 409)
+                        except (AttributeError, KeyError, TypeError):
+                            fsio.abort()
+                            return self.send_json({"error": tr("Those aren't animations.")}, 400)
                     here = project.maps[n].sources.get("ANIMATION")
                     same = {o.number for o in project.maps.values() if o.sources.get("ANIMATION") == here}
                     cache.drop(lambda k: len(k) > 1 and k[1] in same)  # drawn with the old first frame

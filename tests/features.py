@@ -274,6 +274,9 @@ with tempfile.TemporaryDirectory() as tmp:
     # ---- town icons: removing the last added leaves the first
     sprite = worldmod.icon_sprites(p, s, n)[0]["sprite"]
     markers_path = os.path.join(tmp, layout.first_existing(tmp, layout.AREA_MARKERS))
+    # Everything below writes the markers file: it must be the fixture's own copy.
+    if os.path.islink(markers_path) or not os.path.realpath(markers_path).startswith(os.path.realpath(tmp) + os.sep):
+        sys.exit(f"the fixture's {markers_path} is linked to the checkout: stopping before writing it")
     stock_markers = read(markers_path)
     stock_rows = worldmod.marker_rows(tmp)
     first = worldmod.add_icon(w, p, s, n, 4000, 4000, sprite, vale, 0)
@@ -287,8 +290,43 @@ with tempfile.TemporaryDirectory() as tmp:
               and read(markers_path).count(f"AREA_MARKER({vale_area}, ") >= 2, (rows, first, second))
         check("the game's own markers stay as they were",
               read(markers_path).startswith(stock_markers[:stock_markers.index("    -1")]))
-        check("rows between the game's own and a new icon's are empty",
-              worldmod.marker_rows(tmp) - stock_rows == second["actor"] - worldmod.FIRST_MARKER_ACTOR + 1 - stock_rows)
+        _, mtext, mrows, _ = worldmod._marker_table(tmp)
+        pad = mrows[stock_rows:first["actor"] - worldmod.FIRST_MARKER_ACTOR]
+        check("rows between the game's own and a new icon's are empty (`0, 0`)",
+              all(r["values"] == ["0", "0"] for r in pad)
+              and [r["values"][0].startswith("AREA_MARKER(") for r in mrows[len(mrows) - 2:]] == [True, True],
+              [mtext[a:b] for a, b in (r["span"] for r in pad)])
+
+        # Changing where an added icon leads moves its marker to the new place;
+        # one the game's own icons have stays.
+        def marked(scene):
+            return worldmod._marker_for(p, s, scene)
+        other = next((x["id"] for x in s.scenes if x["id"] != vale and marked(x["id"])
+                      and marked(x["id"]) != marked(vale)), None)
+        unmarkable = next((x["id"] for x in s.scenes if not marked(x["id"])), None)
+        if other is not None:
+            got = worldmod.relink_marker(p, s, n, second["actor"], other)
+            _, _, mrows, _ = worldmod._marker_table(tmp)
+            check("changing where an added icon leads moves its pause-map marker to the new place",
+                  got is True and mrows[second["actor"] - worldmod.FIRST_MARKER_ACTOR]["values"] == [marked(other)]
+                  and mrows[first["actor"] - worldmod.FIRST_MARKER_ACTOR]["values"] == [marked(vale)],
+                  (got, mrows[-2:]))
+            if unmarkable is not None:
+                got = worldmod.relink_marker(p, s, n, second["actor"], unmarkable)
+                check("a place that can't be marked leaves the icon without a marker (its row trimmed off the end)",
+                      got is False and worldmod.marker_rows(tmp) == first["actor"] - worldmod.FIRST_MARKER_ACTOR + 1,
+                      (got, worldmod.marker_rows(tmp)))
+                got = worldmod.relink_marker(p, s, n, second["actor"], vale)
+                check("and leading somewhere markable again gives it one",
+                      got is True and worldmod.marker_rows(tmp) == second["actor"] - worldmod.FIRST_MARKER_ACTOR + 1)
+            else:
+                worldmod.relink_marker(p, s, n, second["actor"], vale)
+            game_own = next(a for a in worldmod.actor_numbers(next(
+                r for _, nm, r in de._tables([o], Overrides(tmp), "placements") if nm in layout.WORLD_PLACEMENTS))
+                if a >= worldmod.FIRST_MARKER_ACTOR)
+            before_own = read(markers_path)
+            check("the game's own icons keep their markers when relinked",
+                  worldmod.relink_marker(p, s, n, game_own, other) is None and read(markers_path) == before_own)
     worldmod.remove_icon(w, p, s, n, second["actor"])
     places = worldmod.world_places(World(tmp), p, s, n)
     mine = [i for i in places["icons"] if i["added"]]
@@ -301,6 +339,44 @@ with tempfile.TemporaryDirectory() as tmp:
     worldmod.remove_icon(w, p, s, n, first["actor"])
     check("removing them all puts the tables back", read(overrides) == stock_ov)
     check("and the pause map's markers", read(markers_path) == stock_markers)
+
+    if markers_path.endswith(".c"):
+        # Comments and blank lines inside the table, a multi-line comment among
+        # them, stay byte for byte through adding and removing icons.
+        end = stock_markers.index("    -1")
+        noted = (stock_markers[:end] + "    // the editor's rows follow\n\n    /* two\n       lines, with, commas */\n"
+                 + stock_markers[end:])
+        write(markers_path, noted)
+        check("comment lines inside the table aren't rows", worldmod.marker_rows(tmp) == stock_rows)
+        one = worldmod.add_icon(w, p, s, n, 4000, 4000, sprite, vale, 0)
+        two = worldmod.add_icon(w, p, s, n, 4100, 4000, sprite, vale, 0)
+        check("a new icon's marker goes after them", one["marker"] and read(markers_path).startswith(noted[:noted.index("    -1")]))
+        worldmod.remove_icon(w, p, s, n, one["actor"])
+        worldmod.remove_icon(w, p, s, n, one["actor"])
+        check("removing the icons leaves the table's comments as they were", read(markers_path) == noted,
+              read(markers_path)[end - 200:])
+        write(markers_path, stock_markers)
+        check("and the scene tables", read(overrides) == stock_ov)
+
+        # Reset world map puts the markers file back with the world's files, so
+        # the rows of icons it takes away don't stay behind. On a scratch git
+        # copy of just that file: the world's other files aren't in it.
+        rel = os.path.relpath(markers_path, tmp)
+        check("Reset world map puts the pause-screen markers back", rel in resetmod.world_files(tmp))
+        with tempfile.TemporaryDirectory() as rtmp:
+            os.makedirs(os.path.dirname(os.path.join(rtmp, rel)))
+            write(os.path.join(rtmp, rel), stock_markers)
+
+            def rgit(*args):
+                return subprocess.run(["git", "-C", rtmp, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                      capture_output=True, text=True)
+            rgit("init", "-q")
+            rgit("add", ".")
+            rgit("commit", "-qm", "base")
+            rbase = rgit("rev-parse", "HEAD").stdout.strip()
+            write(os.path.join(rtmp, rel), noted)
+            changed = sum(resetmod._restore(rtmp, rbase, f) for f in resetmod.world_files(rtmp))
+            check("and gives it back as the game has it", changed == 1 and read(os.path.join(rtmp, rel)) == stock_markers)
 
     # ---- the atlas layout follows where doors are
     key = atlasmod.layout_key(p, "en")

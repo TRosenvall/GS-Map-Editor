@@ -87,10 +87,15 @@ for game in layout.games(source):
     keep = [pal_dir, layout.WORLD_GRAPHICS, f"{gfx}/palettes", layout.SPRITE_PICTURE_DIR, layout.MOD,
             os.path.relpath(real.maps[place].folder, source)] + list(layout.MAP_TABLES)
     # A place the game switches to other colours at times (its further gMaps rows).
-    alt = next((n for n, m in real.maps.items() if len(real.colour_sets(m)) > 1), None)
+    # One whose colours no other place draws with, where there is one, for Reset place.
+    switching = [n for n, m in real.maps.items() if len(real.colour_sets(m)) > 1]
+    alt = next((n for n in switching if all(users.get(real.label_path(label)) == {n}
+                                            for _row, label in real.colour_sets(real.maps[n]))),
+               switching[0] if switching else None)
     if alt:
         for _row, label in real.colour_sets(real.maps[alt]):
             keep.append(os.path.relpath(os.path.dirname(real.label_path(label)), source))
+        keep.append(os.path.relpath(real.maps[alt].folder, source))
     battle = next((f"{gfx}/{d}" for d in ("battle_backgrounds", "battle_bg") if os.path.isdir(os.path.join(source, gfx, d))), None)
     if battle:
         keep.append(battle)
@@ -168,6 +173,62 @@ for game in layout.games(source):
                 with fsio.transaction(tmp):
                     P.set_colours(t, [list(c) for c in cols])
 
+        # Only the colours that change are put to ones the game can show: the others stay exactly.
+        t = f"place:{place}"
+        pal_path = P.file(t)
+        cols = [tuple(c) for c in P.colours(t)]
+        odd = list(cols)
+        odd[5] = (3, 5, 7)
+        palfile.write_colours(pal_path, odd)
+        new = [list(c) for c in odd]
+        new[1] = [17, 33, 250]
+        with fsio.transaction(tmp):
+            P.set_colours(t, new)
+        got = [tuple(c) for c in P.colours(t)]
+        check(f"{game}: colours left alone aren't rounded", got[5] == (3, 5, 7) and got[1] == palettes.snap((17, 33, 250))
+              and got[2:5] == odd[2:5], got[:6])
+        palfile.write_colours(pal_path, cols)
+        check(f"{game}: and the file is as it was once they're put back", [tuple(c) for c in P.colours(t)] == cols)
+
+        # A palette that can't be saved leaves no file; a JASC-PAL line short of a colour is refused.
+        out_dir = os.path.join(tmp, "exported")
+        refused(f"{game}: exporting a palette that isn't there is refused", lambda: P.export("place:nowhere", out_dir))
+        check(f"{game}: and leaves no empty file", not os.path.exists(out_dir) or not os.listdir(out_dir))
+        refused(f"{game}: a JASC-PAL file with a short line is refused",
+                lambda: P.read_picture(t, b"JASC-PAL\n0100\n%d\n1 2\n" % len(cols) + b"0 0 0\n" * len(cols)))
+
+        # Colour 0: a place's rows 1 up see-through, row 0's the backdrop; the world map's 256 colours have one.
+        d = P.describe(t)
+        check(f"{game}: a place's rows' first colours are see-through, its first the backdrop",
+              d["transparent"] and d["backdrop"])
+        for s in sorted(layout.WORLD_SETS or {}):
+            d = P.describe(f"world:{s}")
+            check(f"{game} world:{s}: only colour 0 is special, the backdrop", not d["transparent"] and d["backdrop"])
+
+        # Which colour each pixel of the panel's preview is: where one is, the preview shows that colour.
+        def slots_match(what, target, shown, **kw):
+            sl = Image.open(io.BytesIO(P.slots(target, **kw))).convert("RGB")
+            pal = [tuple(c) for c in P.colours(target)]
+            shown = shown.convert("RGBA")
+            if sl.size != shown.size:
+                return check(f"{game}: {what}: the colour numbers are the preview's size", False, (sl.size, shown.size))
+            pairs = list(zip(sl.getdata(), shown.getdata()))
+            numbered = [(n, px) for (n, _g, none), px in pairs if not none]
+            check(f"{game}: {what}: each pixel's colour number is the colour it shows", numbered and all(
+                px[3] == 255 and px[:3] == pal[n] for n, px in numbered), len(numbered))
+            check(f"{game}: {what}: see-through pixels have none",
+                  all(none for (_n, _g, none), px in pairs if px[3] == 0))
+        slots_match("a place", t, project.render(project.maps[place]))
+        sp = sprites.Sprites(tmp)
+        sid = sp.summary()[0]["id"]
+        slots_match("a sprite", "sprites", Image.open(io.BytesIO(sp.frame_png(sid, 1))), sprite=sid, frame=1)
+        image_target = next((x for x in targets if x.startswith("image:")), None)
+        if image_target:
+            slots_match("a picture", image_target,
+                        Image.open(io.BytesIO(images.Images(tmp).png(image_target.split(":", 1)[1]))))
+        for s in sorted(layout.WORLD_SETS or {})[:1]:
+            refused(f"{game}: the world map has no preview to number", lambda: P.slots(f"world:{s}"))
+
         if alt:
             d = P.describe(f"place:{alt}")
             sets = d["sets"]
@@ -229,6 +290,27 @@ for game in layout.games(source):
                 check(f"{game}: Reset place puts its colours back", open(path, "rb").read() == before)
             except ValueError as e:
                 check(f"{game}: Reset place puts its colours back", False, e)
+            # A place's other colours go back too, where no other place draws with them;
+            # changed ones other places share stay, and Reset says so.
+            if alt:
+                other = P.describe(f"place:{alt}")["sets"][1]["target"]
+                od = P.describe(other)
+                alt_path = os.path.join(tmp, od["file"])
+                alt_before = open(alt_path, "rb").read()
+                new = [list(c) for c in od["colours"]]
+                new[1] = [0, 248, 0] if new[1] != [0, 248, 0] else [248, 0, 0]
+                with fsio.transaction(tmp):
+                    P.set_colours(other, new)
+                with fsio.transaction(tmp):
+                    r = resetmod.reset_map(project, P.scenes, Names(tmp), project.maps[alt], settings={"base_commit": base})
+                if od["shared"]:
+                    check(f"{game}: Reset place leaves another set of colours other places share, and says so",
+                          open(alt_path, "rb").read() != alt_before and r["shared_palettes"] >= 1, r)
+                    with fsio.transaction(tmp):
+                        P.set_colours(other, od["colours"])
+                else:
+                    check(f"{game}: Reset place puts its other colours back", open(alt_path, "rb").read() == alt_before
+                          and not r["shared_palettes"], r)
             shutil.rmtree(os.path.join(tmp, ".git"), ignore_errors=True)
         else:
             check(f"{game}: a place with colours of its own to reset", False, place)

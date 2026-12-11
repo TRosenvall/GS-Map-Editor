@@ -54,40 +54,12 @@ def rows(path):
 
 def write_row(path, row, new):
     """Colours 1-15 of row `row` set to `new`, the rest of the file as it was."""
-    if is_jasc(path):
-        text, lines = _jasc_lines(path)
-        newline = "\r\n" if "\r\n" in text else "\n"
-        for c, rgb in enumerate(new[:15], start=1):
-            at = 3 + row * 16 + c
-            if at >= 3 + int(lines[2]):
-                raise ValueError(f"{path} has no colour {row * 16 + c}")
-            lines[at] = " ".join(str(int(v)) for v in rgb[:3])
-        atomic_write(path, (newline.join(lines) + (newline if text.endswith(("\n", "\r")) else "")).encode("ascii"))
-        return
-    # A picture: an indexed PNG whose pixels number its colours, its format kept.
-    with Image.open(path) as img:
-        img.load()
-        n = len(img.getpalette() or []) // 3
-        if img.mode == "P":
-            pal = img.getpalette()[:3 * n]
-            for c, rgb in enumerate(new[:15], start=1):
-                i = img.getpixel((c, row))
-                pal[3 * i:3 * i + 3] = list(rgb)
-            img.putpalette(pal)
-            out = img
-        else:
-            out = img.convert("RGB")
-            for c, rgb in enumerate(new[:15], start=1):
-                out.putpixel((c, row), tuple(rgb))
-        buf = io.BytesIO()
-        out.save(buf, "PNG")
-        mode = img.mode
-    data = buf.getvalue()
-    if mode == "P":
-        from .sprites import _palette_entries
-        data = _palette_entries(data, n)
-    atomic_write(path, data)
-
+    cols = list(colours(path))
+    for c, rgb in enumerate(new[:15], start=1):
+        if row * 16 + c >= len(cols):
+            raise ValueError(f"{path} has no colour {row * 16 + c}")
+        cols[row * 16 + c] = tuple(int(v) for v in rgb[:3])
+    write_colours(path, cols)
 
 
 def write_colours(path, new):
@@ -100,7 +72,9 @@ def write_colours(path, new):
         text, lines = _jasc_lines(path)
         newline = "\r\n" if "\r\n" in text else "\n"
         for n, rgb in enumerate(new):
-            lines[3 + n] = " ".join(str(int(v)) for v in rgb[:3])
+            rgb = [int(v) for v in rgb[:3]]
+            if [int(v) for v in lines[3 + n].split()[:3]] != rgb:  # the others' lines kept exactly
+                lines[3 + n] = " ".join(map(str, rgb))
         atomic_write(path, (newline.join(lines) + (newline if text.endswith(("\n", "\r")) else "")).encode("ascii"))
         return
     with Image.open(path) as img:
@@ -109,9 +83,12 @@ def write_colours(path, new):
         n_pal = len(img.getpalette() or []) // 3
         if img.mode == "P":
             pal = img.getpalette()[:3 * n_pal]
+            was = list(pal)
             for n, rgb in enumerate(new):
                 i = img.getpixel((n % w, n // w))
-                pal[3 * i:3 * i + 3] = [int(v) for v in rgb[:3]]
+                rgb = [int(v) for v in rgb[:3]]
+                if was[3 * i:3 * i + 3] != rgb:  # only those that change: pixels may share an entry
+                    pal[3 * i:3 * i + 3] = rgb
             img.putpalette(pal)
             out = img
         else:

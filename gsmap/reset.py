@@ -202,13 +202,21 @@ def reset_map(project, scenes, names, info, settings=None, shared_too=False):
         tileset.save_meta(root, meta)
         changed += 1
     # Its colours (the Colours panel), every set it switches between, where
-    # no other place draws with them.
+    # no other place draws with them. Ones other places share stay as they
+    # are; those that differ from the original are counted for the message.
+    shared_palettes = 0
     for _row, label in project.colour_sets(info):
         palette = project.label_path(label)
-        if palette and not any(o is not info and row and row.get("palette")
-                               and project.label_path(row["palette"]) == palette
-                               for o in project.maps.values() for row in [o.resources] + list(o.alternates)):
-            changed += _restore(root, base, os.path.relpath(palette, root))
+        if not palette:
+            continue
+        rel = os.path.relpath(palette, root)
+        if not any(o.number != info.number for o in project.palette_users(palette)):
+            changed += _restore(root, base, rel)
+        else:
+            shown = _git(root, "show", f"{base}:{rel}")
+            if shown.returncode == 0:
+                with open(palette, "rb") as f:
+                    shared_palettes += f.read() != shown.stdout
     if layout.SCENE_ITEMS:
         # The Lost Age's chests of this place's scenes, in the one table every scene's are in.
         from .treasure import TreasureEditor, restore_scenes
@@ -226,7 +234,8 @@ def reset_map(project, scenes, names, info, settings=None, shared_too=False):
     changed += _restore_scene_code(project, scenes, mine, info)
     project.reload()
     return {"files": changed, "tables": dropped, "shared_tables": shared, "text": text,
-            "zones": restored_zones, "shared_zones": len(shared_zones) if restored_zones else 0}
+            "zones": restored_zones, "shared_zones": len(shared_zones) if restored_zones else 0,
+            "shared_palettes": shared_palettes}
 
 
 def _restore_scene_code(project, scenes, mine, info=None):
@@ -262,15 +271,28 @@ def _restore_scene_code(project, scenes, mine, info=None):
     return changed
 
 
+def world_files(root):
+    """The files reset_world puts back whole: the world's blocks, cells and
+    walkability, and its town icons' table (The Lost Age's places, moved and
+    added in the main program's table) or the pause-screen map's markers the
+    editor gives added icons (The Broken Seal's map_screen_markers.c; the
+    older scripts.s, which the editor never writes, is left alone)."""
+    files = [layout.WORLD_BLOCKS, layout.first_existing(root, layout.WORLD_CELLS), layout.first_existing(root, layout.WORLD_COLLISION)]
+    if layout.WORLD_PLACES:
+        files.append(layout.places_table(root))
+    else:
+        markers = layout.first_existing(root, layout.AREA_MARKERS)
+        if markers and markers.endswith(".c"):
+            files.append(markers)
+    return files
+
+
 def reset_world(project, scenes, names, settings=None):
     """The world map: its painted blocks, its towns' places and links, and its battles."""
     root = project.root
     base = _base(root, settings)
     from .encounters import Encounters
-    files = [layout.WORLD_BLOCKS, layout.first_existing(root, layout.WORLD_CELLS), layout.first_existing(root, layout.WORLD_COLLISION)]
-    if layout.WORLD_PLACES:  # The Lost Age's town icons, moved in the main program's table
-        files.append(layout.places_table(project.root))
-    changed = sum(_restore(root, base, rel) for rel in files)
+    changed = sum(_restore(root, base, rel) for rel in world_files(root))
     # Only the world map's zones: places' battles are theirs to reset.
     try:
         changed += _restore_zones(root, base, Encounters(root).world_zones())

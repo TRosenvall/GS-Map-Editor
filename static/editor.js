@@ -3314,7 +3314,8 @@ async function resetPlace() {
   await reopenPlace();
   refreshUndoSave();
   const nothing = !r.files && !r.tables && !r.text;
-  status((nothing ? T('This place already matches the original.') : `<span class="ok">${T('Back to the original.')}</span>`) + (r.shared_tables ? ` <span class="warn">${T('Some people and events here are shared with other places, so those stay as they are.')}</span>` : ''));
+  status((nothing ? T('This place already matches the original.') : `<span class="ok">${T('Back to the original.')}</span>`) + (r.shared_tables ? ` <span class="warn">${T('Some people and events here are shared with other places, so those stay as they are.')}</span>` : '')
+    + (r.shared_palettes ? ` <span class="warn">${T("This place's changed colours are shared with other places, so they stay as they are.")}</span>` : ''));
 }
 
 // The arrival points Play can start at, for the scene being edited.

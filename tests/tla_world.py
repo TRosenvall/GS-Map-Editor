@@ -163,8 +163,11 @@ with tempfile.TemporaryDirectory() as tmp:
         own = [r for r in rows[:stock] if r["sprite"] == made["sprite"]]
         marked = any((r["marker"], r["map_marker"]) != ("0", "0") for r in own)
         first = next((r for r in rows[:stock] if r["visit"] == by_scene[scene]), None)
-        if marked:
-            want_number = first["number"] if first and first["number"] != worldmod.NEW_PLACE else None
+        if marked and first and first["number"] == worldmod.NEW_PLACE:
+            # The game sets only the first such row's flag, 120's, which nothing reads.
+            good = made["number"] == worldmod.NEW_PLACE and made["visit"] == "never"
+        elif marked:
+            want_number = first["number"] if first else None
             good = (made["visit"] == by_scene[scene] and made["visit_entrance"] == "-1"
                     and (made["marker"], made["map_marker"]) != ("0", "0")
                     and (made["number"] == want_number if want_number else
@@ -193,6 +196,70 @@ with tempfile.TemporaryDirectory() as tmp:
     check("removing both gives the places table back byte for byte", read(tmp, layout.places_table(tmp)) == places_text)
     check("and the world map's triggers and exits as they were",
           not worldmod.world_places(tw, tp, tsc, tnames)["icons"][stock:])
+
+    # A scene whose first place row has the shared unvisitable number (120):
+    # the game sets that row's flag and stops, so a new place there is unmarked.
+    by_name = {sc["name"]: sc["id"] for sc in tsc.scenes}
+    venus = by_name.get("VenusLighthouseEntrance")
+    enum_of = {v: k for k, v in worldmod._sprite_numbers(tmp).items()}
+    marked_sprite = next((sp["sprite"] for sp in sprites if any(
+        r["sprite"] == enum_of.get(sp["sprite"]) and (r["marker"], r["map_marker"]) != ("0", "0")
+        and r["marker"] != str(worldmod.SHIP_MARKER) for r in rows[:stock])), sprites[0]["sprite"])
+    if venus is not None and any(r["visit"] == "VenusLighthouseEntrance" and r["number"] == worldmod.NEW_PLACE
+                                 for r in rows[:stock]):
+        made = worldmod.add_icon(tw, tp, tsc, tnames, 10300, 8400, marked_sprite, venus, 0)
+        row = worldmod.read_places(tmp)[made["actor"]]
+        check("a new place where the first row visiting its scene is number 120 is reported unmarked",
+              made["marker"] is False and row["number"] == worldmod.NEW_PLACE and row["visit"] == "never"
+              and (row["marker"], row["map_marker"]) == ("0", "0"), (made, row))
+        worldmod.remove_icon(tw, tp, tsc, tnames, made["actor"])
+        check("and removing it gives the table back", read(tmp, layout.places_table(tmp)) == places_text)
+
+    # Changing where an added place leads: its number, markers and visit follow,
+    # as a new one leading there would have them; the game's own rows stay.
+    made = worldmod.add_icon(tw, tp, tsc, tnames, 10300, 8400, marked_sprite, 16, 0)
+    as_added = worldmod.read_places(tmp)[made["actor"]]
+    daila_scene = by_name.get("DailaFlooded")
+    daila_row = next((r for r in rows[:stock] if r["visit"] == "DailaFlooded"), None)
+    if venus is not None:
+        got = worldmod.relink_marker(tp, tsc, tnames, made["actor"], venus)
+        row = worldmod.read_places(tmp)[made["actor"]]
+        check("relinked to a scene number 120 catches, an added place is unmarked",
+              got is False and row["number"] == worldmod.NEW_PLACE and row["visit"] == "never"
+              and row["visit_entrance"] == "-2", row)
+    if daila_scene is not None and daila_row is not None and daila_row["visit_entrance"] == "-1":
+        got = worldmod.relink_marker(tp, tsc, tnames, made["actor"], daila_scene)
+        row = worldmod.read_places(tmp)[made["actor"]]
+        check("relinked to a scene a game's place catches, it shares that place's number",
+              got is True and row["number"] == daila_row["number"] and row["visit"] == "DailaFlooded"
+              and row["visit_entrance"] == "-1", (got, row))
+    worldmod.relink_marker(tp, tsc, tnames, made["actor"], 16)
+    row = worldmod.read_places(tmp)[made["actor"]]
+    check("relinked back, its row is as adding it there made it",
+          {k: row[k] for k in worldmod.PLACE_FIELDS} == {k: as_added[k] for k in worldmod.PLACE_FIELDS}, (row, as_added))
+    before_own = read(tmp, layout.places_table(tmp))
+    check("the game's own places keep their markers when relinked",
+          worldmod.relink_marker(tp, tsc, tnames, 0, 17) is None and read(tmp, layout.places_table(tmp)) == before_own)
+    worldmod.remove_icon(tw, tp, tsc, tnames, made["actor"])
+    check("removing it gives the places table back byte for byte", read(tmp, layout.places_table(tmp)) == places_text)
+
+    # The rule itself, on rows in memory: a row after the new one's position
+    # that visits the scene shares its number, or the new one would catch it first.
+    def place(number, visit, entrance="-1", sprite="SPRITE_X", marker="1"):
+        return {"number": number, "marker": marker, "map_marker": "0", "sprite": sprite, "visit": visit,
+                "visit_entrance": entrance}
+    scene_name = by_scene[16]
+    mark = worldmod._new_place_marking
+    check("no other row visits the scene: a number of its own",
+          mark([place("5", "Elsewhere")], tsc, "SPRITE_X", 16)[0] == "119")
+    check("an earlier catch-all row with a real number: shared",
+          mark([place("7", scene_name)], tsc, "SPRITE_X", 16)[0] == "7")
+    check("an earlier catch-all row numbered 120: unmarked",
+          mark([place("120", scene_name)], tsc, "SPRITE_X", 16) == (worldmod.NEW_PLACE, "0", "0", "never"))
+    check("a later row it would catch first: shares that row's number",
+          mark([place("5", "Elsewhere"), place("119", "Elsewhere"), place("9", scene_name)], tsc, "SPRITE_X", 16, at=1)[0] == "9")
+    check("earlier rows by different entrances with different numbers: unmarked",
+          mark([place("7", scene_name, "0"), place("8", scene_name, "1")], tsc, "SPRITE_X", 16)[3] == "never")
 
     # ---- battles ---------------------------------------------------------------------
     e = Encounters(tmp)
