@@ -100,6 +100,13 @@ def strip_path(root, name):
     return os.path.join(_dir(root), name.lower() + ".png")
 
 
+def _label(name):
+    """The build's label for a sprite's things (ags-graphics spriteLabel):
+    BATTLE_ISAAC -> SpriteBattleIsaac, a word in capitals written with one."""
+    return "Sprite" + "".join(w[:1].upper() + (w[1:].lower() if w.upper() == w else w[1:])
+                              for w in name.split("_") if w)
+
+
 class Sprites:
     """The sprite table and its strips, read once."""
 
@@ -229,12 +236,55 @@ class Sprites:
     def free_slots(self):
         """Rows the game leaves empty (SPR_004: no size, no pictures, no
         animations), which a new sprite can take without moving any other.
-        The Lost Age's table has none, and its code counts its rows up to the
-        last sprite it has, so it gets no new ones."""
+        The Lost Age's table has none: its new sprites are rows after the last
+        (appends)."""
         if not os.path.exists(os.path.join(_dir(self.root), "layout.tsv")):
             return []
         return [s for s in self.rows if not s["width"] and not s["height"] and not s["pictures"]
                 and not s["animations"] and re.fullmatch(r"SPR_\d+", s["name"])]
+
+    def appends(self):
+        """Whether new sprites are rows after the table's last (The Lost Age):
+        its sprite lookup stops at its last sprite id, and the mod's hook
+        there (modgen.ensure_sprite_hook) lets it read on into them."""
+        from .modgen import sprite_hook
+        return bool(sprite_hook(self.root)) and len(self.rows) < layout.SPRITE_ID_LIMIT
+
+    def can_add(self):
+        return bool(self.free_slots()) or self.appends()
+
+    def bank_room(self, template):
+        """(bytes a copy of the template takes in the sprite bank, bytes the
+        last build left free after the bank), from the build's files; None
+        where they can't say. The Lost Age's bank ends where the next starts,
+        at a fixed address, so a sprite that doesn't fit stops the build."""
+        try:
+            with open(os.path.join(self.root, "out", layout.EDITION, layout.EDITION + ".map"),
+                      encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            obj = re.escape(f"{layout.SPRITE_PICTURE_DIR}/sprites.o")
+            m = re.search(r"^ \.rodata\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+\S*" + obj + r"\n", text, re.M)
+            after = re.compile(r"^ \.rodata\s+0x([0-9a-f]+)\s", re.M).search(text, m.end()) if m else None
+            if not after:
+                return None
+            end, start = int(m.group(1), 16) + int(m.group(2), 16), int(after.group(1), 16)
+            if start - end < 4:  # banks packed one after another: no fixed end
+                return None
+            # Its row, and the labelled pictures and animations of the sprites it draws with.
+            labels = {_label(owner) + item for owner, item in ((template["pictures"], "Picture"),
+                                                               (template["animations"], "Animation"))
+                      if owner and owner != "-"}
+            need, counting = 20, False
+            with open(os.path.join(_dir(self.root), "sprites.sprites"), encoding="utf-8") as f:
+                for line in f:
+                    if line.endswith(":\n"):
+                        counting = re.sub(r"s?\d*:\n$", "", line) in labels
+                    elif counting:
+                        directive, _, args = line.strip().partition(" ")
+                        need += {".byte": 1, ".2byte": 2, ".4byte": 4}.get(directive, 0) * (args.count(",") + 1)
+        except (OSError, ValueError):
+            return None
+        return need, start - end
 
     def labels(self):
         """{sprite id: the name the mod gives it} (mod/names.json's sprites)."""
@@ -245,26 +295,46 @@ class Sprites:
             return {}
 
     def new_sprite(self, template_id, label):
-        """A new sprite in the first free row: the template's size, a copy of
-        its pictures and its animations, all its own. Returns its id."""
+        """A new sprite in the first free row, or in The Lost Age a row after
+        the last (the mod's sprite hook then reads it: modgen.generate): the
+        template's size, a copy of its pictures and its animations, all its
+        own. Returns its id."""
         label = (label or "").strip()
         if not label:
             raise ValueError(tr("Give the new sprite a name."))
         slots = self.free_slots()
-        if not slots:
+        appended = not slots and self.appends()
+        if not slots and not appended:
             raise ValueError(tr("This game has no free sprite slots, so new sprites can't be added. You can still "
                                 "change the pictures, colours and animations of the game's own."))
         template = self.get(template_id)
         strip = self.strip(template)
         if not strip:
             raise ValueError(tr("Sprite {n} has no pictures.", n=template_id))
-        slot = slots[0]
+        if appended:
+            room = self.bank_room(template)
+            if room and room[0] > room[1]:
+                raise ValueError(tr("There's no room left in the game for a copy of this sprite: it needs {need} KB "
+                                    "and {free} KB are free. Start from a sprite with fewer pictures.",
+                                    need=-(-room[0] // 1024), free=room[1] // 1024))
+            n = len(self.rows)
+            taken = {s["name"].upper() for s in self.rows}
+            while f"SPR_{n:03d}" in taken:
+                n += 1
+            slot = {"id": len(self.rows), "name": f"SPR_{n:03d}"}
+        else:
+            slot = slots[0]
         name = slot["name"]
         # The row: the template's size and drawing, this row's own pictures and animations.
         cells = [name] + template["row"][1:10] + [name, name if template["animations"] else "", ""]
-        lines = open(_table_path(self.root), encoding="utf-8").read().split("\n")
-        lines[slot["id"] + 1] = "\t".join(cells).rstrip("\t")
-        atomic_write(_table_path(self.root), "\n".join(lines))
+        text = open(_table_path(self.root), encoding="utf-8").read()
+        if appended:  # after the last row, which The Lost Age's code reads with the mod's hook
+            text = text.rstrip("\n") + "\n" + "\t".join(cells).rstrip("\t") + "\n"
+        else:
+            lines = text.split("\n")
+            lines[slot["id"] + 1] = "\t".join(cells).rstrip("\t")
+            text = "\n".join(lines)
+        atomic_write(_table_path(self.root), text)
         with open(strip_path(self.root, strip), "rb") as f:
             atomic_write(strip_path(self.root, name), f.read())
         if template["animations"]:
@@ -275,12 +345,18 @@ class Sprites:
             if os.path.exists(listed) and owner == strip:
                 with open(listed, encoding="utf-8") as f:
                     atomic_write(os.path.join(_dir(self.root), name.lower() + ".pictures.tsv"), f.read())
+            # Which animation each game number plays, where the owner lists it.
+            numbers = os.path.join(_dir(self.root), owner.lower() + ".animations.tsv")
+            if os.path.exists(numbers):
+                with open(numbers, encoding="utf-8") as f:
+                    atomic_write(os.path.join(_dir(self.root), name.lower() + ".animations.tsv"), f.read())
         # The Broken Seal's bank places only the sprites its layout lists: last, in its last section.
         layout_path = os.path.join(_dir(self.root), "layout.tsv")
-        text = open(layout_path, encoding="utf-8").read()
-        rows = [l for l in text.split("\n") if l.strip()]
-        section = rows[-1].split("\t")[1] if len(rows) > 1 and "\t" in rows[-1] else ""
-        atomic_write(layout_path, text.rstrip("\n") + "\n" + (f"{name}\t{section}" if section else name) + "\n")
+        if not appended:
+            text = open(layout_path, encoding="utf-8").read()
+            rows = [l for l in text.split("\n") if l.strip()]
+            section = rows[-1].split("\t")[1] if len(rows) > 1 and "\t" in rows[-1] else ""
+            atomic_write(layout_path, text.rstrip("\n") + "\n" + (f"{name}\t{section}" if section else name) + "\n")
         names = {}
         if os.path.exists(_names_path(self.root)):
             try:

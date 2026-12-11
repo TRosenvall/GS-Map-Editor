@@ -21,7 +21,7 @@ The editor reads and writes only alchemy's source files: TSV, PNG, and narrow re
 - **Windows:** each layer's window starts at the layer origin plus the header bounds and wraps at 128.
 - **Still to do:**
   - blend compositing over time (`blend.tsv`: BLDCNT/BLDALPHA/BLDY). Today a layer the script alpha-blends is drawn at the script's average strength (light glows); brightness fades and the flicker aren't drawn;
-  - tile animation (`tileset_anims.tsv`, sheet D);
+  - tile animation on the map (`tileset_anims.tsv`, sheet D). The Animations panel previews each one on its own;
   - parallax anchoring for maps 047, 103, 104, 147 and 148;
   - optional camera bounds from scene entrances.
 
@@ -36,7 +36,9 @@ The editor reads and writes only alchemy's source files: TSV, PNG, and narrow re
 | Collision codes | `grid_behavior.tsv` (`map.txt`), each cell's behavior | paint | Per layer window. Codes 1–239 can carry events (exits, chests). |
 | Height / shape | `grid_shape.tsv` (`map.txt`), each cell's shape, + `shapes.tsv` | paint | Per layer window. A bridge is a second layer's window holding its own behavior and shape, reached through layer markers. |
 | Chests / Psynergy stones | `spots.tsv` rows `column row subject` (`treasure_spot x, z, id` lines in `map.inc`) | add/move/remove | **id must equal the collision code at (x, z)**: verified 418/418. The game places at most 10 per scene, counting only markers whose code is a chest or a not-yet-taken Psynergy Stone in that scene's events (`field_sequence_treasure_spots.c`). The game's list ends with a row `ff ff ff`. Contents need a `SEARCH(SEARCH_CHEST)` event in the scene with a fresh flag. |
-| Tile animation | `tileset_anims.tsv` | later | 16 channels max. |
+| Tile animation | `tileset_anims.tsv` (the table `contents.tsv` names), `tileset_anims.paused.tsv` | edit frames; start one, or copy another place's | 16 animations, 256 commands each; a jump only backwards, to command 127 or earlier; tile values up to 0xfcff; every frame waits at least a tick. All checked before saving. A shared table is copied into the place's own folder first; a place with none gets its own by changing its `none` row. Never the map list's first place (title screen, world map). |
+| Colours | `graphics/tileset/palette/NAME.pal` (JASC-PAL; a picture in older checkouts), plus other gMaps rows' palettes | change colours | Snapped to multiples of 8. Unchanged colours are written back exactly. Shared by every place drawn with the file. |
+| Moving colours | `mod/overrides.json` `"cycles"` → `mod.c` | add/change/remove | One row, colours 1–15, a step every 1–255 frames, at most 8 per place, no colour in two. Started through the scene hook (below). |
 
 Shared files: a map's `contents.tsv` can name another map's tables, and `default/` cells and collision are shared too. The editor shows when a file is shared and warns before editing it.
 
@@ -47,6 +49,7 @@ Shared files: a map's `contents.tsv` can name another map's tables, and `default
 - The editor adds **one line** there, `MOD_SCENE_LOADED(gMainRoutineWork.next, &gOverlayArea);`. It's a macro that expands to nothing unless the build defines `GSMOD`, so the stock build keeps matching retail.
 - With `GSMOD`, the macro calls editor-generated code in `games/tbs/src/mod/`. That code swaps the entry table's function pointers (entrances, exits, placements, events, regions) for functions returning the editor's override tables for that scene, and leaves the rest alone.
 - The world map is also a scene overlay, so the same hook covers overworld icons, exits and events.
+- A place's moving colours go through it too: the place's scenes get an `initialize` wrapper that starts the mod's frame function, then runs the scene's own.
 - Scene `.c` files are never rewritten. Override tables live in the mod folder, in ROM. Pure data files (map tables, chest rows) are still edited directly.
 
 The underlying tables, for reference:
@@ -89,12 +92,12 @@ The checklist is in `local-connections.md` §6:
 | Blocks | `map/default/cell_tiles.tsv` | 4,386 × 4 tile bytes. **Shared with local maps.** Prefer appending. |
 | Walkability | `map/default/collision.tsv` | Per 8×8 tile, 4×4 nibbles. Overlay wins, then ground, else 7. Values 5–12 are walkable. Also shared. |
 | Graphics | `graphics/world_map/*.png` | 8bpp, 256 tiles per layer, 224 colours. Set B is the snowy north. Preserve PNG mode and indices. |
-| Town icons / entering | `scene/world_map.c` `gWorldMapActorPlacements`, `gWorldTriggers`, `gWorldMapExits` | Icon = actor 8 + row. Touching raises trigger 100 + actor → `EVENT_EXIT` → exit → (scene, entrance). Some entries are step codes instead. Must stay aligned with the pause map's `gMapScreen_AreaMarkers` (actor 11 + i). |
+| Town icons / entering | `scene/world_map.c` `gWorldMapActorPlacements`, `gWorldTriggers`, `gWorldMapExits` | Icon = actor 8 + row. Touching raises trigger 100 + actor → `EVENT_EXIT` → exit → (scene, entrance). Some entries are step codes instead. Must stay aligned with the pause map's `gMapScreen_AreaMarkers` (actor 11 + i): the editor writes an `AREA_MARKER(group, SCENE_X)` row for each icon it adds. |
 | Leaving to the world | `gWorldSceneEntrances` | A town's `SCENE_EXIT(n, 2, e)` places the party at row e. |
 | Encounters | `field/world_map_encounter_rules.c` rules → `field/encounter_zones.c` zones | Terrain kind + behaviour → rule → zone (104 fixed rows). |
 
 Caveats:
-- The pause-screen map (`picture.png`) is separate art, so it needs repainting by hand after coastline edits.
+- The pause-screen map (`picture.png`) is separate art, so it needs repainting by hand after coastline edits. Its markers for new icons are written by the editor.
 - There are no per-language overworld variants in TBS.
 - The Lost Age's overworld differs (2048 chunks, 32×32, four graphics sets, town icons in one table, `gWorldMapPlaces`); new icons are rows after the ship's, so the game's own never renumber.
 
@@ -103,7 +106,7 @@ Caveats:
 | Stage | Delivers | Verification |
 |---|---|---|
 | **1. Viewer** ✅ | All 182 local maps rendered correctly; overlays; hover info | round trip 895 files; render-all; visual checks |
-| **1b. Render fidelity** | Blend compositing (light glows drawn at their average strength ✅), animated tiles (play/frame), parallax anchoring, camera-bounds crop | Compare against `rendering.md` validated renders; ideally mGBA screenshots |
+| **1b. Render fidelity** | Blend compositing (light glows drawn at their average strength ✅), animated tiles (play/frame; each animation previewed and edited in its panel ✅), parallax anchoring, camera-bounds crop | Compare against `rendering.md` validated renders; ideally mGBA screenshots |
 | **2. Local painting** ✅ except the new-block composer | Block palette from atlas; paint per layer; collision/height brushes; new block composer (pick 4 tiles); undo/redo; save with the placeholder encoder | Unedited save byte-identical; edited save builds (`make tbs-en`); boots in mGBA |
 | **3. Markers + scene tables** ✅ adding, filling, moving and removing chests; doors linked by clicking (relink, add, remove, script doors included); events in words with new lines, signs, step messages, people and conditions; exit areas; moving stones; entrances, NPCs, exits | Chest/stone placement (marker + collision + event); entrance/exit/placement editing; exit graph navigation between maps | Table round trip byte-identical over all 201 scenes; build; playtest an exit change |
 | **4. Overworld viewer** ✅ | Top-down world with set A/B, overlay layer, walkability, terrain-kind/encounter overlay, town icons and exit links | Port the research prototype; compare `world_mixed_small.png` |

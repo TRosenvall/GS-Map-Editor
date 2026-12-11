@@ -14,15 +14,17 @@ const readFile = f => new Promise(r => { const fr = new FileReader(); fr.onload 
 const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
 const src = p => `/api/image.png?path=${encodeURIComponent(p)}&t=${I.stamp}`;
 
-// A file name as words: title/golden_sun_fr → Golden sun fr.
-function title(e) { const n = e.name.replace(/_/g, ' '); return n.charAt(0).toUpperCase() + n.slice(1); }
-function folderTitle(f) { if (!f) return T('Other'); const n = f.replace(/[_/]/g, ' '); return n.charAt(0).toUpperCase() + n.slice(1); }
+// A file name as words: title/golden_sun_fr → Golden sun fr; a monster's or portrait's
+// name where the editor knows it (gsmap/battlepal.py).
+function title(e) { if (e.label) return e.label; const n = e.name.replace(/_/g, ' '); return n.charAt(0).toUpperCase() + n.slice(1); }
+const FOLDER_TITLES = { monster: () => T('Monsters in battle'), 'ui/icons': () => T('Portraits') };
+function folderTitle(f) { if (!f) return T('Other'); if (FOLDER_TITLES[f]) return FOLDER_TITLES[f](); const n = f.replace(/[_/]/g, ' '); return n.charAt(0).toUpperCase() + n.slice(1); }
 
 function drawFolders() {
   const sel = $('#folder'), counts = {};
   for (const e of I.list) counts[e.folder] = (counts[e.folder] || 0) + 1;
   sel.innerHTML = `<option value="*">${esc(T('All pictures ({n})', { n: I.list.length }))}</option>` +
-    Object.keys(counts).sort().map(f => `<option value="${esc(f)}" data-notr>${esc(folderTitle(f))} (${counts[f]})</option>`).join('');
+    Object.keys(counts).sort().map(f => `<option value="${esc(f)}"${FOLDER_TITLES[f] ? '' : ' data-notr'}>${esc(folderTitle(f))} (${counts[f]})</option>`).join('');
   try { const f = localStorage.getItem('gsmap-images-folder'); if (f && (f in counts || f === '*')) sel.value = f; } catch (e) { /* no storage */ }
 }
 
@@ -76,7 +78,7 @@ async function select(path) {
 function drawDetail() {
   const i = I.info, d = $('#detail');
   d.innerHTML = `
-    <h2 data-notr>${esc(title({ name: i.path.split('/').pop().replace(/\.png$/, '') }))}</h2>
+    <h2 data-notr>${esc(title({ name: i.path.split('/').pop().replace(/\.png$/, ''), label: i.label }))}</h2>
     <div class="muted">${esc(T('{w}×{h} pixels, {n} colours to draw with.', { w: i.width, h: i.height, n: i.colours }))}
       <span data-notr>${esc(i.file)}</span></div>
     ${i.banked ? `<div class="muted">${esc(T('Each 8×8 square of this picture uses one row of 16 colours; a picture brought in keeps to the row each square has.'))}</div>` : ''}
@@ -84,7 +86,7 @@ function drawDetail() {
       <button id="drawBtn" class="primary" title="${esc(T('Draw on this picture here, in its own colours'))}">${esc(T('Draw on the picture…'))}</button>
       <button id="exportBtn" title="${esc(T('Save this picture as a PNG, with its colours, to draw on in any art program'))}">${esc(T('Save the picture…'))}</button>
       <button id="importBtn" title="${esc(T('Bring in a picture drawn for this one: the same size, or drawn 2, 3 or more times bigger'))}">${esc(T('Bring in a picture…'))}</button>
-      <button id="coloursBtn" title="${esc(T('Change the colours this picture is drawn with, or save them to recolour in any art program'))}">${esc(T('Colours…'))}</button>
+      <button id="coloursBtn" title="${esc(i.colours_target ? T('Change the colours this picture is drawn with, or save them to recolour in any art program') : i.colours_why)}"${i.colours_target ? '' : ' disabled'}>${esc(T('Colours…'))}</button>
     </div>
     <div id="work"></div>
     <div id="pictureBox"></div>
@@ -100,9 +102,14 @@ function drawDetail() {
   $('#drawBtn').onclick = drawPicture;
   $('#exportBtn').onclick = exportPicture;
   $('#coloursBtn').onclick = () => {
-    const path = I.sel;
+    const path = I.sel, target = i.colours_target;
+    if (!target) return;
+    // A battle sprite's colours are the sprites' (battle:), a portrait's its own (portrait:), an
+    // animation's picture its first picture's (image: that one), drawn by the editor for the panel.
+    const own = target.startsWith('image:') ? target.slice(6) : null;
     PaletteEditor.open({
-      target: `image:${path}`, title: title({ name: path.split('/').pop().replace(/\.png$/, '') }), preview: src(path),
+      target, title: title({ name: path.split('/').pop().replace(/\.png$/, ''), label: i.label }),
+      preview: own ? src(own) : `/api/palette/preview.png?target=${encodeURIComponent(target)}&t=${Date.now()}`,
       saved: async r => {
         I.stamp = Date.now();
         drawList();

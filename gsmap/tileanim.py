@@ -35,6 +35,14 @@ also wants every frame to wait at least a tick: a frame that doesn't is shown
 merged with the next, and an animation that starts over without waiting would
 stop the game.
 
+A place without animations (contents.tsv's "none" where the animation block
+stands) can be given a table of its own, started afresh or copied from
+another place's, and a place drawn with another place's table can be given
+its own copy; both are data alone (see "a table of its own" below), written
+in one transaction so Undo takes the table, its paused list and the contents
+row back together. The map list's first place isn't: the title screen and
+the world map load it too.
+
 A preview GIF plays an animation that stops once, holding its last frame
 (no loop extension). One that starts over from frame 1 loops whole (as it
 looks once going: its second time round, when the tiles its last frame
@@ -47,11 +55,14 @@ shows again only every so often.
 
 import io
 import os
+from collections import Counter
 
 from PIL import Image
 
+from . import fsio
 from .fsio import atomic_write
 from .i18n import tr
+from .project import TABLE_EDITION
 
 COLUMNS = ["animation", "command", "value", "count", "destination", "ticks"]
 ANIMATIONS = 16  # numbered 0-15
@@ -95,6 +106,153 @@ class TileAnimations:
         return sorted(m.number for m in self.project.maps.values()
                       if m.number != info.number and mine and m.sources.get("ANIMATION") == mine)
 
+    # -- a table of its own ----------------------------------------------------------
+    #
+    # contents.tsv lists, in order, the blocks the place's header points at; the
+    # build (tools/ags-maps) writes each as a pointer and its packed file, and a
+    # row "none" as a null pointer, which the game reads as "no animations"
+    # (field_map_grid.c). So a place gets a table of its own with data alone: its
+    # "none" row in the animation block's place becomes `animation FILE PAD` (as
+    # the other places' rows are) and the table goes beside it; the build makes
+    # FILE from the table by its usual rule (%.script.lz from %.tsv). A place
+    # drawn with another place's table (FOLDER/FILE) gets its own the same way,
+    # its row pointing at the copy in its own folder.
+
+    def _contents_path(self, info):
+        return os.path.join(info.folder, "contents.tsv")
+
+    def _english(self, lines):
+        """Indexes into `lines` (contents.tsv's, header first) of the rows the
+        English edition reads, in order."""
+        header = lines[0].split("\t") if lines else []
+        ed = header.index("edition") if "edition" in header else None
+        out = []
+        for i, line in enumerate(lines[1:], 1):
+            if not line.strip():
+                continue
+            cells = line.split("\t")
+            if ed is None or (cells[ed] if ed < len(cells) else "") in ("", TABLE_EDITION):
+                out.append(i)
+        return out
+
+    def _how(self):
+        """(where the animation block stands among the rows the English
+        edition reads, the file a place's own table is built into, the row's
+        pad), as most places with a table of their own have them; None when
+        no place has one."""
+        slots, files, pads = Counter(), Counter(), Counter()
+        for m in self.project.maps.values():
+            p = self._contents_path(m)
+            if not os.path.exists(p):
+                continue
+            lines, _, _ = self._lines(p)
+            for k, i in enumerate(self._english(lines)):
+                cells = lines[i].split("\t")
+                if cells[0] == "animation" and len(cells) > 2:
+                    slots[k] += 1
+                    if cells[1] and "/" not in cells[1]:
+                        files[cells[1]] += 1
+                        pads[cells[2]] += 1
+        if not slots or not files:
+            return None
+        return slots.most_common(1)[0][0], files.most_common(1)[0][0], pads.most_common(1)[0][0]
+
+    def _own_target(self, info):
+        """(the contents.tsv line to change, the table to write, the contents
+        row to write there) for giving the place a table of its own, or
+        ValueError saying why it can't have one."""
+        how = self._how()
+        contents = self._contents_path(info)
+        if how is None or not os.path.exists(contents):
+            raise ValueError(tr("The editor can't give this place animations: it doesn't know where this game "
+                                "keeps them."))
+        if info.number == next(iter(self.project.maps)):
+            # The map list's first: the title screen, the file screen and the world map load it too.
+            raise ValueError(tr("This place is also the title screen and the world map: the editor doesn't "
+                                "give it animations."))
+        slot, file, pad = how
+        stem = file.split(".")[0]
+        lines, _, _ = self._lines(contents)
+        rows = self._english(lines)
+        mine = self.path(info)
+        if mine is not None:  # another place's table: the row naming it
+            at = next((i for i in rows if lines[i].split("\t")[0] == "animation"), None)
+        else:
+            at = rows[slot] if slot < len(rows) and lines[rows[slot]].split("\t")[0].strip() == "none" else None
+            if info.sources.get("ANIMATION"):
+                at = None  # a table kept in a form the panel doesn't change
+        if at is None:
+            raise ValueError(tr("The editor can't give this place animations: its list of tables isn't one it "
+                                "knows."))
+        table = os.path.join(info.folder, stem + ".tsv")
+        if mine is not None and os.path.abspath(mine) == os.path.abspath(table):
+            raise ValueError(tr("This place already has animations of its own."))
+        users = [m.number for m in self.project.maps.values()
+                 if m.number != info.number and m.sources.get("ANIMATION") == table]
+        if users:  # another place reads a table by that name in this place's folder
+            raise ValueError(tr("The editor can't give this place animations: places {places} already use "
+                                "a table in its folder.", places=", ".join(sorted(users))))
+        edition = lines[at].split("\t")[3:4]
+        return at, table, "\t".join(["animation", file, pad] + edition)
+
+    def can_have_own(self, info):
+        """Why the place can't have a table of its own, or None when it can."""
+        try:
+            self._own_target(info)
+        except ValueError as e:
+            return str(e)
+        return None
+
+    def _create(self, info, animations):
+        """Write `animations` as a new table in the place's own folder and
+        point its contents.tsv at it, through the editor's transaction."""
+        at, table, row = self._own_target(info)
+        mine = self.path(info)
+        if mine is None and isinstance(animations, list) and not animations:
+            raise ValueError(tr("Give the place at least one animation."))
+        rows = self.check(animations)
+        nl, end, head = "\n", True, "\t".join(COLUMNS)
+        if mine is not None:  # the table it's drawn with now: written as that one is
+            lines, nl, end = self._lines(mine)
+            if lines and lines[0].split("\t")[:6] == COLUMNS:
+                head = lines[0]
+        text = nl.join([head] + ["\t".join(r) for r in rows]) + (nl if end else "")
+        waits = set()
+        for a in animations:
+            if a.get("paused"):
+                waits.add(str(a["id"]) if a.get("rows") is None else a["rows"][0][0].strip())
+        waits &= {r[0].strip() for r in rows}
+        contents = self._contents_path(info)
+        with open(contents, encoding="utf-8", newline="") as f:
+            old = f.read()
+        lines, cnl, cend = self._lines(contents, old)
+        lines[at] = row
+        atomic_write(table, text)
+        paused = self._paused_path(table)
+        if waits:
+            order = sorted(waits, key=lambda s: (_int(s) is None, _int(s) or 0, s))
+            atomic_write(paused, nl.join(["animation"] + order) + nl)
+        elif os.path.exists(paused):
+            fsio.remove(paused)  # left from before: it would hold the new animations back
+        atomic_write(contents, cnl.join(lines) + (cnl if cend else ""))
+        self.project._parse_cache.pop(table, None)
+        info.sources["ANIMATION"] = table  # what's drawn (render_inputs) follows it now
+        return {"changed": True, "created": os.path.relpath(table, self.project.root)}
+
+    def sources(self, info):
+        """Places with an editable table the place could copy (its own
+        excluded)."""
+        out = []
+        for m in self.project.maps.values():
+            p = self.path(m)
+            if m.number == info.number or p is None:
+                continue
+            with open(p, encoding="utf-8", newline="") as f:
+                first = f.readline().rstrip("\r\n")
+            if first.split("\t")[:6] == COLUMNS:
+                out.append(m.number)
+        return sorted(out)
+
     # -- reading ---------------------------------------------------------------------
 
     def _lines(self, path, text=None):
@@ -131,9 +289,16 @@ class TileAnimations:
         out = {"file": None, "shared": [], "editable": False, "why": None, "animations": []}
         if path is None:
             out["why"] = tr("This place has no tile animations.")
+            if not info.sources.get("ANIMATION"):
+                # One can be started (`start`: why not, or None) or copied from another place's (`sources`).
+                out["start"] = self.can_have_own(info)
+                out["sources"] = self.sources(info) if out["start"] is None else []
             return out
         out["file"] = os.path.relpath(path, self.project.root)
         out["shared"] = self.shared(info)
+        # Another place's table: this place can be given its own copy (`own`).
+        out["own"] = os.path.dirname(os.path.abspath(path)) != os.path.abspath(info.folder) \
+            and self.can_have_own(info) is None
         lines, _, _ = self._lines(path)
         if not lines or lines[0].split("\t")[:6] != COLUMNS:
             out["why"] = tr("This place's animations are kept in a form the editor can't change.")
@@ -291,13 +456,18 @@ class TileAnimations:
             raise ValueError(tr("Animation {id} starts over from a frame it doesn't have.", id=aid))
         return mine
 
-    def write(self, info, animations):
+    def write(self, info, animations, own=False):
         """Write the place's animations (as read, changed), through the
         editor's transaction. An animation that's gone, or that no longer
         waits for the story (`paused` false), is taken off the paused list;
         the list is otherwise left as it is. Returns {changed: whether the
-        file changed}."""
+        file changed}. A place without animations, or with `own` one drawn
+        with another place's, gets a table of its own (_create: its paused
+        list made from `paused`), and {created: the table}."""
         path = self.path(info)
+        if path is None and not info.sources.get("ANIMATION") or own and path is not None \
+                and os.path.dirname(os.path.abspath(path)) != os.path.abspath(info.folder):
+            return self._create(info, animations)
         if path is None:
             raise ValueError(tr("This place has no tile animations."))
         with open(path, encoding="utf-8", newline="") as f:

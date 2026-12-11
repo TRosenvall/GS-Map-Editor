@@ -106,6 +106,16 @@ def _bind(game):
     SPRITE_PICTURE_DIR = f"{SRC}/graphics/sprite"
     SPRITE_PICTURE = f"{SRC}/graphics/sprite/spr_{{id:03d}}.png"  # before 2026-11-13, with no sprites.tsv
     ACTOR_ANIMATIONS = f"{INCLUDE}/field/sprite.h"   # enum ACTOR_ANIMATION: what a person's animation numbers are
+    # New sprites past the table's end (The Lost Age, which has no empty rows):
+    # the line of the game's one sprite lookup that stops at its last sprite id,
+    # as written and with the mod's hook (gsmap.modgen.ensure_sprite_hook). None:
+    # new sprites fill empty rows instead (The Broken Seal).
+    SPRITE_HOOK = None
+    SPRITE_ID_LIMIT = 4096                             # ACTOR_CREATE_SPRITE_MASK + 1: a person's sprite is 12 bits
+    if game == "tla":
+        # fdResourceGetMetadataRecordStub reads sprite id >= SPRITE_COUNT as sprite 0.
+        SPRITE_HOOK = (f"{SRC}/field/field_decompress.c", "    if (id >= SPRITE_COUNT)\n",
+                       "    if (id >= MOD_SPRITE_COUNT(SPRITE_COUNT))\n")
 
     # The world map
     WORLD_BLOCKS = f"{SRC}/map/world/blocks.tsv"

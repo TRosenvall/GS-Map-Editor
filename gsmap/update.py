@@ -269,7 +269,8 @@ class Update:
             try:
                 for g in layout.games(root):  # every game's hook, not only the open one's
                     layout.select(g)
-                    redone += [p for p in (layout.hook_file(root), layout.object_list(root)[0]) if p]
+                    redone += [p for p in (layout.hook_file(root), layout.object_list(root)[0],
+                                           layout.SPRITE_HOOK and layout.SPRITE_HOOK[0]) if p]
             finally:
                 layout.select(game)
             redone += [rel for rel, _, _ in self.markers.values()]  # carried by _carry_markers

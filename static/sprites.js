@@ -790,10 +790,17 @@ function renameRow(btn) {
 
 $('#find').oninput = drawList;
 $('#cmpBtn').onclick = () => toggleCompare();
-// The Colours panel (static/paledit.js): the colours every sprite shares.
+// The Colours panel (static/paledit.js): the colours every sprite shares; for a sprite
+// drawn in battle, the same colours with the ones it uses marked (battle:, gsmap/battlepal.py).
+function paletteTarget() {
+  const e = P.sel != null && P.list.find(s => s.id === P.sel);
+  if (!e || !/^(BATTLE|WEAPON)_/.test(e.name)) return null;
+  return { target: `battle:sprite/${e.strip.toLowerCase()}.png`, title: title(e) };
+}
 $('#palBtn').onclick = () => PaletteEditor.open({
-  target: 'sprites', title: T('every sprite'),
-  preview: P.sel != null ? `/api/sprite/${P.sel}/frame/${P.frame || 0}.png?t=${Date.now()}` : null,
+  ...(paletteTarget() || { target: 'sprites', title: T('every sprite') }),
+  preview: paletteTarget() ? `/api/palette/preview.png?target=${encodeURIComponent(paletteTarget().target)}&t=${Date.now()}`
+    : P.sel != null ? `/api/sprite/${P.sel}/frame/${P.frame || 0}.png?t=${Date.now()}` : null,
   saved: async r => {
     const s = await api('/api/sprites');
     if (!s.error) P.palette = s.palette;

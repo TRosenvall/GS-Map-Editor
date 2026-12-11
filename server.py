@@ -29,7 +29,7 @@ from gsmap.i18n import N_, tr
 from gsmap.reset import reset_map, reset_world
 from gsmap.doors import script_exit_kinds as script_kinds
 from gsmap.messages import Messages
-from gsmap.modgen import DamagedFile, Overrides, generate, validate_rows
+from gsmap.modgen import DamagedFile, Overrides, generate, sprite_rows, validate_rows
 from gsmap.names import Names, read_flag_names
 from gsmap.names import _read_sprites as read_sprites
 from gsmap.project import Project
@@ -47,10 +47,12 @@ from gsmap import sprites as spritesmod
 from gsmap import images as imagesmod
 from gsmap import palettes as palettesmod
 from gsmap import tileanim as tileanimmod
+from gsmap import cycles as cyclesmod
 from gsmap.events import EventEditor, flag_label, search_targets
 from gsmap.connections import Connections
 from gsmap import world as worldmod
 from gsmap import patch as patchmod
+from gsmap import modshare
 from gsmap import setup as setupmod
 from gsmap import tileset as tilesetmod
 from gsmap.walk import Walk, flat_shapes
@@ -440,6 +442,11 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 result["why"] = tr("A line you wrote can't be built: “{said}”. {why} "
                                    "Change its words in the Events panel, or use Undo. Your files are safe.",
                                    said=said, why=bad[0][2])
+        if code != 0 and "why" not in result and any("location counter backwards" in line for line in out) \
+                and sprite_rows(project.root):
+            # The Lost Age's sprite bank ends where the next starts: new sprites past its room stop the link.
+            result["why"] = tr("Your new sprites don't fit in the game's room for sprites. Give one fewer pictures, "
+                               "or use Undo to take the last one back. Your files are safe.")
         return result
 
     def map_json(n):
@@ -615,7 +622,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     sp = spritesmod.Sprites(project.root)
                     return self.send_json({"sprites": sp.summary(), "palette": sp.palette(),
                                            "names": {str(k): v.get("name") for k, v in names.sprites.items()},
-                                           "can_add": bool(sp.free_slots())})
+                                           "can_add": sp.can_add()})
                 m = re.fullmatch(r"/api/sprite/(\d+)", path)
                 if m:
                     sp = spritesmod.Sprites(project.root)
@@ -677,13 +684,16 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                 # The Colours panel (static/paledit.js, gsmap/palettes.py).
                 if path == "/api/palettes/world":
                     return self.send_json({"sets": palettesmod.world_sets()})
-                if path in ("/api/palette", "/api/palette.png", "/api/palette/slots.png"):
+                if path in ("/api/palette", "/api/palette.png", "/api/palette/slots.png", "/api/palette/preview.png"):
                     q = parse_qs(urlsplit(self.path).query)
                     target = q.get("target", [""])[0]
                     pal = palettesmod.Palettes(project.root, project, scenes())
                     try:
                         if path == "/api/palette.png":
                             return self.send_bytes(pal.picture(target), "image/png")
+                        if path == "/api/palette/preview.png":
+                            # A battle sprite or portrait in its colours (Palettes.preview).
+                            return self.send_bytes(pal.preview(target), "image/png")
                         if path == "/api/palette/slots.png":
                             # Which colour each pixel of the panel's preview is (Palettes.slots).
                             sprite, frame = q.get("sprite", [""])[0], q.get("frame", ["0"])[0]
@@ -850,6 +860,13 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         "arrivals": [dict(a, sz=a["z"] - project.ground_height(info, a["x"], a["z"]) if info else a["z"])
                                      for a in DoorEditor(project, scenes(), names).entrances(sid)],
                     })
+                # Moving colours (gsmap/cycles.py): the place's own colour cycles.
+                m = re.fullmatch(r"/api/map/(\w+)/cycles", path)
+                if m and m.group(1) in project.maps:
+                    try:
+                        return self.send_json(cyclesmod.Cycles(project, scenes()).read(project.maps[m.group(1)]))
+                    except ValueError as e:
+                        return self.send_json({"error": str(e)}, 409)
                 # Tile animations (gsmap/tileanim.py): the place's, a copy's tiles, a sheet to pick from.
                 m = re.fullmatch(r"/api/map/(\w+)/animations", path)
                 if m and m.group(1) in project.maps:
@@ -1370,6 +1387,8 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         with writing(N_("a new sprite")):
                             try:
                                 new_id = spritesmod.Sprites(project.root).new_sprite(int(m.group(1)), body.get("name"))
+                                if layout.SPRITE_HOOK:  # a row after the game's own: the mod's hook reads it
+                                    generate(project.root, scenes(), Overrides(project.root))
                             except ValueError:
                                 fsio.abort()
                                 raise
@@ -1409,6 +1428,16 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     state["world"] = None
                     cache.drop(lambda k: True)  # whatever was drawn in the old colours, on any page
                     return self.send_json({"ok": True, **report})
+                m = re.fullmatch(r"/api/map/(\w+)/cycles", path)
+                if m and m.group(1) in project.maps:
+                    n = m.group(1)
+                    with writing(N_("moving colours"), n):
+                        try:
+                            report = cyclesmod.Cycles(project, scenes()).write(project.maps[n], body.get("cycles"))
+                        except (ValueError, OSError) as e:
+                            fsio.abort()
+                            return self.send_json({"error": str(e)}, 409)
+                    return self.send_json({"ok": True, **report})  # nothing drawn shows them: no cache to drop
                 m = re.fullmatch(r"/api/map/(\w+)/animations/(preview|save)", path)
                 if m and m.group(1) in project.maps:
                     n, action = m.groups()
@@ -1426,7 +1455,7 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         return self.send_json({"gif": gif and "data:image/gif;base64," + base64.b64encode(gif).decode()})
                     with writing(N_("tile animations"), n):
                         try:
-                            report = anims.write(project.maps[n], body.get("animations"))
+                            report = anims.write(project.maps[n], body.get("animations"), own=body.get("own") is True)
                         except (ValueError, OSError) as e:
                             fsio.abort()
                             return self.send_json({"error": str(e)}, 409)
@@ -1626,6 +1655,46 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                         job["done"] = True
                     threading.Thread(target=work, daemon=True).start()
                     return self.send_json({"ok": True})
+                if path in ("/api/mod/share", "/api/mod/bring-in"):
+                    # A mod's source, for another modder (gsmap/modshare.py).
+                    job = state.get("export")
+                    if job and not job["done"]:
+                        return self.send_json({"error": tr("an export or patch is still running")}, 409)
+                    base = patchmod.base_commit(project.root, setupmod.load_settings())
+                    if path == "/api/mod/share":
+                        name = (body.get("name") or "").strip()
+                        if not name:
+                            return self.send_json({"error": tr("give your mod a name")}, 400)
+                        out = patchmod.file_base(EXPORTS, name) + "-source.zip"
+                        try:
+                            with write_lock:  # not halfway through a save
+                                r = modshare.export(project.root, base, out, name, str(body.get("author") or ""),
+                                                    str(body.get("description") or ""))
+                        except modshare.Refused as e:
+                            return self.send_json({"error": str(e)}, 409)
+                        return self.send_json({"ok": True, "path": r["path"], "size": r["size"], "files": len(r["files"]),
+                                               "removed": len(r["removed"]), "left_out": r["left_out"][:40],
+                                               "left_out_count": len(r["left_out"])})
+                    try:
+                        data = base64.b64decode(str(body.get("data") or "").split(",", 1)[-1])
+                        manifest, files = modshare.read(data)
+                        if not body.get("apply"):
+                            return self.send_json({"ok": True, **modshare.plan(project.root, base, manifest, files,
+                                                                                patchmod.EDITIONS)})
+                    except (modshare.Refused, ValueError) as e:
+                        return self.send_json({"error": str(e) if isinstance(e, modshare.Refused)
+                                               else tr("This file isn't a shared mod, or it's damaged.")}, 409)
+                    with writing(N_("bringing in a mod")):
+                        try:
+                            done = modshare.apply(project.root, base, manifest, files, bool(body.get("replace")),
+                                                  patchmod.EDITIONS)
+                        except modshare.Refused as e:
+                            fsio.abort()
+                            return self.send_json({"error": str(e)}, 409)
+                        forget_loaded()
+                        state["scenes"] = None
+                    names.__init__(project.root)  # items, sprites, place names: any may be the mod's
+                    return self.send_json({"ok": True, **done})
                 if path == "/api/play-file":
                     target = os.path.realpath(body.get("path", ""))
                     if not target.startswith(os.path.realpath(PATCHED) + os.sep) or not os.path.exists(target):

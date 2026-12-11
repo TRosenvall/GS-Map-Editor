@@ -21,6 +21,8 @@ jobs:
         run: python3 tests/i18n.py
       - name: The translated guides have every link and detail
         run: python3 tools/doc_translations.py
+      - name: A mod's source shares and comes back in safely
+        run: python3 tests/modshare.py
 
       - name: Install as the Windows installer does inside Ubuntu
         run: |
@@ -53,7 +55,9 @@ jobs:
       - name: Saving is safe, refuses bad input and can be undone
         run: python3 tests/safety.py "$RUNNER_TEMP/home/GSMapEditor/alchemy"
 
-      - name: Colours and tile animations save as the build takes them
+      - name: Colours, moving colours and tile animations save as the build takes them
         run: |
           python3 tests/palettes.py "$RUNNER_TEMP/home/GSMapEditor/alchemy"
+          python3 tests/battlepal.py "$RUNNER_TEMP/home/GSMapEditor/alchemy"
           python3 tests/tileanim.py "$RUNNER_TEMP/home/GSMapEditor/alchemy"
+          python3 tests/cycles.py "$RUNNER_TEMP/home/GSMapEditor/alchemy"

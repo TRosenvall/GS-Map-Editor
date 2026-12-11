@@ -133,9 +133,70 @@ void Mod_SceneLoaded(int scene, struct ENTRY_STRUCT *entries);
 #else
 #define MOD_SCENE_LOADED(scene, entries) ((void)0)
 #endif
+/* The sprite rows the game reads: its own, or with the mod's new sprites
+   after them (GSMOD_SPRITE_ROWS, mod_config.h). */
+#if defined(GSMOD) && defined(GSMOD_SPRITE_ROWS)
+#define MOD_SPRITE_COUNT(stock) (GSMOD_SPRITE_ROWS)
+#else
+#define MOD_SPRITE_COUNT(stock) (stock)
+#endif
 #endif
 """
 HOOK_INCLUDE = '#include "../mod/mod_hook.h"\n'
+
+
+def sprite_rows(root):
+    """The sprite rows the mod adds after the game's own (The Lost Age's new
+    sprites): (the game's rows, the table's rows), or None when it adds none
+    or the game takes new sprites another way."""
+    if not layout.SPRITE_HOOK:
+        return None
+    from .scenes import enum_values
+    try:
+        with open(os.path.join(root, layout.SPRITE_NAMES), encoding="utf-8", errors="replace") as f:
+            ids = enum_values(f.read(), "SpriteId")
+        with open(os.path.join(root, layout.SPRITE_TABLE), encoding="utf-8") as f:
+            rows = sum(1 for line in f.read().split("\n")[1:] if line.strip())
+    except OSError:
+        return None
+    stock = max(ids.values()) + 1 if ids else 0
+    return (stock, rows) if stock and rows > stock else None
+
+
+def sprite_hook(root):
+    """(file, the line as the game has it, the hooked line) when this
+    checkout's sprite lookup is one the editor can hook, or hooked already;
+    else None."""
+    if not layout.SPRITE_HOOK:
+        return None
+    rel, line, hooked = layout.SPRITE_HOOK
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    return layout.SPRITE_HOOK if (line in text or hooked in text) else None
+
+
+def ensure_sprite_hook(root):
+    """The Lost Age's sprite lookup reads rows only up to its last sprite: hook
+    it to read the mod's rows after them (MOD_SPRITE_COUNT, off without
+    GSMOD). Does nothing when it is hooked."""
+    found = sprite_hook(root)
+    if not found:
+        raise ValueError(tr("this version of the game source looks sprites up differently; "
+                            "the editor needs updating for it"))
+    rel, line, hooked = found
+    path = os.path.join(root, rel)
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    if hooked in text:
+        return
+    text = text.replace(line, hooked, 1)
+    if HOOK_INCLUDE not in text:
+        last = list(re.finditer(r"^#include .*\n", text, re.M))[-1]
+        text = text[:last.end()] + HOOK_INCLUDE + text[last.end():]
+    atomic_write(path, text)
 
 
 def hook_without_files(root):
@@ -143,15 +204,15 @@ def hook_without_files(root):
     lacks the files the hook reads (the folder deleted by hand, say): the
     build then fails until generate() writes them again, the mod off unless
     it has edits."""
-    rel = layout.hook_file(root)
-    try:
-        with open(os.path.join(root, rel), encoding="utf-8") as f:
-            text = f.read()
-    except (OSError, TypeError):
-        return False
+    hooked = False
+    for rel in (layout.hook_file(root), layout.SPRITE_HOOK and layout.SPRITE_HOOK[0]):
+        try:
+            with open(os.path.join(root, rel), encoding="utf-8") as f:
+                hooked |= HOOK_INCLUDE in f.read()
+        except (OSError, TypeError):
+            pass
     mod_dir = os.path.join(root, layout.MOD)
-    return HOOK_INCLUDE in text and not all(os.path.exists(os.path.join(mod_dir, n))
-                                            for n in ("mod_hook.h", "mod_config.h"))
+    return hooked and not all(os.path.exists(os.path.join(mod_dir, n)) for n in ("mod_hook.h", "mod_config.h"))
 
 
 def ensure_hook(root):
@@ -460,6 +521,9 @@ def generate(root, scenes, overrides):
     """Write mod.c and mod_config.h (and the hook, if the checkout hasn't got
     it yet). Returns a summary dict."""
     ensure_hook(root)
+    added_sprites = sprite_rows(root)
+    if added_sprites:
+        ensure_sprite_hook(root)
     stale = reconcile(overrides, scenes)
     tables = [t for t in overrides.data["tables"].values() if not any(t is x for x in stale)]
     # Note each table's fingerprint the first time it's seen.
@@ -525,12 +589,22 @@ def generate(root, scenes, overrides):
         cases.append((ovl, ids, assigns))
 
     playable = bool(overrides.data.get("playable"))
+    from .cycles import c_code  # moving colours (gsmap/cycles.py)
+    cycle_lines, cycle_cases = c_code(root, scenes, overrides)
+    if cycle_cases and not by_overlay:
+        lines.append(f"#ifdef {layout.EDITION_DEFINE}")
+    lines += cycle_lines
     if playable:
-        if not by_overlay:
+        if not by_overlay and not cycle_cases:
             lines.append(f"#ifdef {layout.EDITION_DEFINE}")
         hue, brightness = window_colour_fields(root)
         lines += [line.replace("WINDOW_HUE", hue).replace("WINDOW_BRIGHTNESS", brightness) for line in PLAYTEST_C]
     lines.append(f"void Mod_SceneLoaded(int scene, struct {layout.ENTRY_STRUCT} *entries) {{")
+    if cycle_cases:  # before Play's start, which takes the title's over
+        lines.append("  switch (scene) {")
+        for sid, fn in cycle_cases:
+            lines += [f"  case {sid}:", f"    entries->initialize = {fn};", "    break;"]
+        lines.append("  }")
     if playable:
         lines.append("  if (scene == (s32)&SceneId_Title && gModPlaytestTarget != PLAYTEST_NONE &&")
         lines.append(f"      gMainRoutineWork.entrance == {layout.TITLE_POWER_ON}) /* as at power-on */")
@@ -547,11 +621,11 @@ def generate(root, scenes, overrides):
     lines.append("  (void)scene;")
     lines.append("  (void)entries;")
     lines.append("}")
-    if by_overlay or playable:
+    if by_overlay or playable or cycle_cases:
         lines.append(f"#endif /* {layout.EDITION_DEFINE} */")
     lines.append("#endif /* GSMOD */")
     text = "\n".join(lines) + "\n"
-    if by_overlay or playable:
+    if by_overlay or playable or cycle_cases:
         # Mod_SceneLoaded must exist in every edition; the EN-only block above
         # holds it, so give the other editions an empty one.
         text = text.replace(
@@ -562,12 +636,14 @@ def generate(root, scenes, overrides):
     text = engine_spelling(root, text)
     mod_dir = overrides.dir
     atomic_write(os.path.join(mod_dir, "mod.c"), text)
-    enabled = bool(tables) or playable
+    enabled = bool(tables) or playable or bool(added_sprites) or bool(cycle_cases)
     atomic_write(os.path.join(mod_dir, "mod_config.h"),
                  "/* Generated by gs-mapedit. Defining GSMOD builds the editor's overrides into\n"
                  "   the ROM; leave it undefined for the build that matches the original. */\n"
                  "#ifndef GSMOD_CONFIG_H\n#define GSMOD_CONFIG_H\n"
                  + ("#define GSMOD 1\n" if enabled else "/* #define GSMOD 1 */\n")
+                 + (f"#define GSMOD_SPRITE_ROWS {added_sprites[1]} /* the game's {added_sprites[0]} and the mod's new ones */\n"
+                    if added_sprites else "")
                  + "#endif\n")
     return {"tables": len(tables), "overlays": len(by_overlay), "enabled": enabled,
-            "stale": [t["symbol"] for t in stale]}
+            "stale": [t["symbol"] for t in stale], "cycles": len(cycle_cases)}

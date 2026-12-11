@@ -6,7 +6,9 @@
 //
 // PaletteEditor.open(o):
 //   o.target    "place:N", "place:N@ROW" (another set of colours the place
-//               switches to, gMaps row ROW), "world:S", "sprites" or "image:PATH"
+//               switches to, gMaps row ROW), "world:S", "sprites", "image:PATH",
+//               "battle:PATH" (a battle sprite: the sprites' colours, its own
+//               marked) or "portrait:NAME"
 //   o.title     what the palette colours ("Vale", "The world map's snowy land")
 //   o.preview   optional: the URL of a picture drawn in these colours, shown
 //               with the new colours as they're changed (for a place's other
@@ -32,6 +34,8 @@
   #palEdit .pl-sw.on { outline: 2px solid var(--accent, #e0b84a); outline-offset: 1px; z-index: 1; }
   #palEdit .pl-sw.changed::after { content: ''; position: absolute; right: -3px; top: -3px; width: 8px; height: 8px;
     border-radius: 50%; background: var(--accent, #e0b84a); border: 1px solid #000; }
+  #palEdit .pl-sw.unused { opacity: .3; }
+  #palEdit .pl-users { font-size: 12px; color: var(--muted, #8b93a3); max-width: 46ch; }
   #palEdit .pl-sw.clear { background-image: linear-gradient(135deg, transparent 45%, #fff8 45% 55%, transparent 55%); }
   #palEdit .pl-side { display: flex; flex-direction: column; gap: 8px; min-width: 220px; flex: 1; }
   #palEdit .pl-pick { display: flex; gap: 10px; align-items: center; }
@@ -46,7 +50,14 @@
     border: 1px solid var(--line, #2c313b); }
   #palEdit .pl-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   #palEdit .pl-msg { flex: 1; font-size: 12px; color: var(--muted, #8b93a3); min-width: 24ch; }
-  #palEdit .err { color: var(--bad, #ff7b72); } #palEdit .ok { color: var(--good, #7ee787); }`;
+  #palEdit .err { color: var(--bad, #ff7b72); } #palEdit .ok { color: var(--good, #7ee787); }
+  #palEdit .pl-cyc { display: flex; flex-direction: column; gap: 6px; font-size: 12px; border-top: 1px solid var(--line, #2c313b); padding-top: 8px; }
+  #palEdit .pl-cyc h3 { margin: 0; font-size: 13px; }
+  #palEdit .pl-cy { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 6px; border: 1px solid var(--line, #2c313b); border-radius: 6px; }
+  #palEdit .pl-cy input[type=number] { width: 44px; background: var(--bg, #15171c); color: var(--text, #e3e6ec);
+    border: 1px solid var(--line, #2c313b); border-radius: 4px; padding: 2px 4px; font: inherit; }
+  #palEdit .pl-cy-strip { display: flex; gap: 2px; flex-basis: 100%; }
+  #palEdit .pl-cy-strip span { width: 18px; height: 18px; border-radius: 3px; border: 1px solid #0008; }`;
 
   let E = null;  // the open panel
   let seq = 0;    // which open() is the latest: an older one's answers arriving late are dropped
@@ -73,7 +84,7 @@
     const row = (o.target.match(/^place:\w+@(\d+)$/) || [])[1];
     if (d.error) { failDialog(T('Colours'), d.error); return; }
     document.querySelectorAll('#palEdit').forEach(n => n.remove());
-    E = { o, d, seq: my, saved: d.colours.map(c => c.slice()), colours: d.colours.map(c => c.slice()), sel: 1, busy: false,
+    E = { o, d, seq: my, saved: d.colours.map(c => c.slice()), colours: d.colours.map(c => c.slice()), sel: d.uses && d.uses.length ? d.uses[0] : 1, busy: false,
           preview: null, frame: 0 };
     const shared = d.shared.length ? T('These colours are also {places}\'s: a change here shows there too.', {
       places: d.shared.slice(0, 8).map(n => (o.placeName && o.placeName(n)) || n).join(', ') + (d.shared.length > 8 ? '…' : '') }) : '';
@@ -94,11 +105,13 @@
               <input type="range" min="0" max="31" data-c="${i}"><input type="number" min="0" max="31" data-n="${i}">`).join('')}
           </div>
           <div class="muted" style="font-size:12px">${esc(T('The game has 32 levels (0–31) of red, green and blue.'))}</div>
+          ${d.users ? '<div class="pl-users"></div>' : ''}
           <div class="pl-foot" style="gap:6px">
             <button data-a="revertOne" title="${esc(T('This colour as it was'))}">${esc(T('Put this one back'))}</button>
             <button data-a="revertAll" title="${esc(T('Every colour as it was'))}">${esc(T('Put all back'))}</button>
           </div>
           ${o.preview ? `<div class="muted" style="font-size:12px">${esc(T('With the new colours'))}</div><div class="pl-prev"><canvas></canvas></div>` : ''}
+          <div class="pl-cyc" hidden></div>
         </div>
       </div>
       <div class="pl-foot"><span class="pl-msg"></span>
@@ -128,17 +141,20 @@
     if (o.preview) loadPreview(row ? o.preview + (o.preview.includes('?') ? '&' : '?') + 'row=' + row : o.preview, my);
     drawGrid(); drawPick();
     say(T('Click a colour to change it.'));
+    loadCycles(my);
   }
 
   function close() {
     if (!E) return;
     window.removeEventListener('keydown', onKey, true);
     if (E.frame) cancelAnimationFrame(E.frame);
+    if (E.cycFrame) cancelAnimationFrame(E.cycFrame);
     E.root.remove();
     E = null;
   }
 
-  function dirty() { return E.colours.some((c, i) => !same(c, E.saved[i])); }
+  function coloursDirty() { return E.colours.some((c, i) => !same(c, E.saved[i])); }
+  function dirty() { return coloursDirty() || cyclesDirty(); }
 
   function say(text, cls) {
     const m = E.root.querySelector('.pl-msg');
@@ -181,6 +197,7 @@
       sw.classList.toggle('on', n === E.sel);
       sw.classList.toggle('changed', !same(c, E.saved[n]));
       sw.classList.toggle('clear', clear(n));
+      sw.classList.toggle('unused', !!E.d.uses && !E.d.uses.includes(n));
       sw.title = (n === 0 && E.d.backdrop ? T('Colour {n}: the backdrop', { n })
         : clear(n) ? T('Colour {n}: see-through', { n }) : T('Colour {n}', { n }))
         + ` · ${c.map(v => v / 8).join(', ')}`;
@@ -197,6 +214,13 @@
     r.querySelector('.pl-big.was').style.background = hex(was);
     r.querySelector('.pl-which').textContent = T('Colour {n}', { n: E.sel }) + (clear(E.sel) ? ' · ' + T('see-through') : '');
     if (!picking) r.querySelector('.pl-color').value = hex(c);
+    const users = r.querySelector('.pl-users');
+    if (users) {  // a battle sprite: what else this colour draws
+      const also = E.d.users[E.sel];
+      users.textContent = !E.d.uses.includes(E.sel) ? T('This sprite doesn\'t use this colour.')
+        : also && also.length ? T('Also drawn with this colour: {names}', { names: also.join(', ') })
+        : T('Only this sprite uses this colour.');
+    }
     c.forEach((v, i) => { r.querySelector(`[data-c="${i}"]`).value = v / 8; r.querySelector(`[data-n="${i}"]`).value = v / 8; });
   }
 
@@ -281,7 +305,7 @@
     if (!E.preview) return;
     const { ctx, out, base, idx, byColour } = E.preview, n = E.colours.length;
     const to = new Int32Array(n).fill(-1);  // colour number -> its new colour, -1 unchanged
-    E.colours.forEach((c, k) => {
+    ((E.cyc && turned(E.cycTick || 0)[0]) || E.colours).forEach((c, k) => {  // as moving colours have turned them
       if (same(c, E.saved[k])) return;
       const g = byColour ? byColour.get((E.saved[k][0] << 16) | (E.saved[k][1] << 8) | E.saved[k][2]) : k;
       if (to[g] < 0) to[g] = (c[0] << 16) | (c[1] << 8) | c[2];
@@ -334,10 +358,22 @@
       call('/api/reveal', { path: r.path });
       return;
     }
+    if (act === 'cycAdd') return addCycle();
+    if (act === 'cycDel') { E.cyc.splice(+a.closest('.pl-cy').dataset.k, 1); return cyclesChanged(true); }
     if (act === 'save') {
       if (!dirty()) return say(T('No colours changed yet.'));
       const my = E.seq;
       E.busy = true; document.body.classList.add('busy');
+      if (cyclesDirty()) {  // their own Undo step, before the colours'
+        const c = await call(`/api/map/${encodeURIComponent(E.place)}/cycles`, { cycles: E.cyc });
+        if (!E || E.seq !== my) return document.body.classList.remove('busy');
+        if (c.error) { E.busy = false; document.body.classList.remove('busy'); return say(c.error, 'err'); }
+        E.cycSaved = JSON.stringify(E.cyc);
+        if (!coloursDirty()) {
+          E.busy = false; document.body.classList.remove('busy');
+          return say(T('Moving colours saved. They show in the game from the next build.'), 'ok');
+        }
+      }
       const r = await call('/api/palette/save', { target: E.o.target, colours: E.colours });
       document.body.classList.remove('busy');
       if (!E || E.seq !== my) return;
@@ -347,6 +383,123 @@
       close();
       if (o.saved) o.saved(r);
     }
+  }
+
+  // -- Moving colours (gsmap/cycles.py): a place's own colour cycles. Each turns a run of
+  // one row's colours one place every `frames` frames, the game's 60 a second; the preview
+  // follows mod.c's rule: after k steps, colour j of a forward run shows the one k before it.
+  const cyclesDirty = () => !!E.cyc && JSON.stringify(E.cyc) !== E.cycSaved;
+
+  async function loadCycles(my) {
+    const m = E.o.target.match(/^place:(\w+)$/);
+    if (!m || E.d.kind !== 'place') return;
+    const r = await call(`/api/map/${encodeURIComponent(m[1])}/cycles`);
+    if (!E || E.seq !== my || r.error) return;
+    E.place = m[1];
+    E.cyc = r.cycles;
+    E.cycSaved = JSON.stringify(r.cycles);
+    E.cycWhy = r.why;
+    E.cycT0 = performance.now();
+    const box = E.root.querySelector('.pl-cyc');
+    box.hidden = false;
+    box.addEventListener('input', onCycleInput);
+    box.addEventListener('change', onCycleInput);
+    drawCycles();
+  }
+
+  function drawCycles() {
+    const box = E.root.querySelector('.pl-cyc'), written = Object.keys(E.d.written || {});
+    const rows = Array.from({ length: 14 }, (_, r) => r);
+    box.innerHTML = `<h3>${esc(T('Moving colours'))}</h3>
+      <div class="muted">${esc(T('Colours that take turns, one place every few frames, like flowing water. Each set moves some colours of one row.'))}</div>
+      ${written.length ? `<div class="muted">${esc(T('This place\'s own scene code already changes colours in rows {rows}; moving colours there may fight with it.', { rows: written.join(', ') }))}</div>` : ''}
+      ${E.cycWhy ? `<div class="pl-notes">${esc(E.cycWhy)}</div>` : ''}
+      ${E.cyc.map((c, k) => `<div class="pl-cy" data-k="${k}">
+        <div class="pl-cy-strip"></div>
+        <label>${esc(T('Row'))} <select data-f="row">${rows.map(r => `<option value="${r}"${r === c.row ? ' selected' : ''}>${r}</option>`).join('')}</select></label>
+        <label>${esc(T('Colours {first} to {last}', { first: '\u0001', last: '\u0002' })).replace('\u0001',
+          `<input type="number" min="1" max="15" data-f="first" value="${c.first}">`).replace('\u0002',
+          `<input type="number" min="1" max="15" data-f="last" value="${c.last}">`)}</label>
+        <label>${esc(T('One step every {n} frames', { n: '\u0001' })).replace('\u0001',
+          `<input type="number" min="1" max="255" data-f="frames" value="${c.frames}">`)}</label>
+        <span class="muted pl-cy-rate"></span>
+        <select data-f="forward" title="${esc(T('Which way the colours move along the row'))}">
+          <option value="1"${c.forward ? ' selected' : ''}>${esc(T('Forwards: each colour moves to the next'))}</option>
+          <option value="0"${c.forward ? '' : ' selected'}>${esc(T('Backwards: each colour moves to the one before'))}</option></select>
+        <button data-a="cycDel" title="${esc(T('Take these moving colours away'))}">${esc(T('Remove'))}</button>
+      </div>`).join('')}
+      ${E.cycWhy ? '' : `<div><button data-a="cycAdd"${E.cyc.length >= 8 ? ' disabled' : ''}>${esc(T('Add moving colours'))}</button></div>`}`;
+    E.cyc.forEach((c, k) => { box.querySelector(`.pl-cy[data-k="${k}"] .pl-cy-rate`).textContent = rate(c.frames); });
+    E.cycKey = null;
+    animateCycles();
+  }
+
+  function rate(frames) {
+    if (!(frames >= 1)) return '';
+    return frames <= 60 ? T('about {n} steps a second', { n: Math.round(600 / frames) / 10 })
+      : T('a step every {n} seconds', { n: Math.round(frames / 6) / 10 });
+  }
+
+  function addCycle() {
+    const r = Math.min(13, Math.floor(E.sel / 16)), first = Math.min(12, Math.max(1, E.sel % 16));
+    E.cyc.push({ row: r, first, last: Math.min(15, first + 3), frames: 8, forward: true });
+    cyclesChanged(true);
+  }
+
+  function onCycleInput(e) {
+    const f = e.target.dataset.f, item = e.target.closest('.pl-cy');
+    if (!f || !item) return;
+    const c = E.cyc[+item.dataset.k], v = parseInt(e.target.value, 10);
+    if (f === 'forward') c.forward = e.target.value === '1';
+    else if (!Number.isNaN(v)) c[f] = v;
+    if (f === 'frames') item.querySelector('.pl-cy-rate').textContent = rate(c.frames);
+    cyclesChanged(false);
+  }
+
+  function cyclesChanged(redrawList) {
+    if (redrawList) drawCycles(); else { E.cycKey = null; animateCycles(); }
+    say(cyclesDirty() ? T('Moving colours changed. Save to use them.') : T('No colours changed yet.'));
+  }
+
+  // The colours as the cycles have turned them `tick` frames in, or null with none.
+  function turned(tick) {
+    const ok = c => c.row >= 0 && c.row < 14 && c.first >= 1 && c.last <= 15 && c.first < c.last && c.frames >= 1;
+    const cyc = (E.cyc || []).filter(ok);
+    if (!cyc.length) return [null, ''];
+    const out = E.colours.slice(), steps = [];
+    for (const c of cyc) {
+      const n = c.last - c.first + 1, k = Math.floor(tick / c.frames) % n, at = c.row * 16 + c.first;
+      for (let j = 0; j < n; j++) out[at + j] = E.colours[at + (c.forward ? (j - k + n) % n : (j + k) % n)];
+      steps.push(out.slice(at, at + n).map(hex).join(''));  // what the strips and preview show
+    }
+    return [out, steps.join(',')];
+  }
+
+  function animateCycles() {
+    if (!E || E.cycFrame) return;
+    E.cycFrame = requestAnimationFrame(now => {
+      if (!E) return;
+      E.cycFrame = 0;
+      E.cycTick = Math.floor((now - E.cycT0) * 60 / 1000);
+      const [shown, key] = turned(E.cycTick);
+      if (key !== E.cycKey || !shown) {  // only when a colour moved or changed
+        E.cycKey = key;
+        E.root.querySelectorAll('.pl-cy').forEach(item => {
+          const c = E.cyc[+item.dataset.k], strip = item.querySelector('.pl-cy-strip');
+          const from = Math.max(1, Math.min(15, c.first | 0)), to = Math.max(from, Math.min(15, c.last | 0));
+          const row = Math.max(0, Math.min(13, c.row | 0)) * 16, cols = shown || E.colours;
+          strip.innerHTML = '';
+          for (let i = from; i <= to; i++) {
+            const s = document.createElement('span');
+            s.style.background = hex(cols[row + i]);
+            s.title = T('Colour {n}', { n: row + i });
+            strip.appendChild(s);
+          }
+        });
+        if (E.preview) drawPreview();
+      }
+      if (shown) animateCycles();
+    });
   }
 
   function onKey(e) {

@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from PIL import Image  # noqa: E402
 
-from gsmap import fsio, layout, sprites  # noqa: E402
+from gsmap import fsio, layout, modgen, sprites  # noqa: E402
 
 source = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/gs_project/alchemy-port")
 failed = 0
@@ -273,7 +273,70 @@ for game in layout.games(source):
             except ValueError:
                 check("tbs: a new sprite needs a name", True)
         else:
-            check(f"{game}: no free rows, so no new sprites", slots == [])
+            check(f"{game}: no free rows", slots == [])
+            check(f"{game}: without the game's sprite lookup to hook, no new sprites", not sp.can_add())
+            if modgen.sprite_hook(source) is None:
+                print('skip tla new sprites: this checkout looks sprites up another way')
+            else:
+                # The Lost Age: new sprites are rows after the last, read through the mod's hook.
+                for rel in (layout.SPRITE_HOOK[0], layout.SPRITE_NAMES, layout.hook_file(source),
+                            f"{layout.GAME_DIR}/ld_script.ld"):
+                    os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+                    shutil.copy(os.path.join(source, rel), os.path.join(tmp, rel))
+                sp = sprites.Sprites(tmp)
+                check(f"{game}: with it, new sprites go after the last row", sp.can_add() and sp.appends())
+                stock_rows = len(sp.rows)
+                template = next((s for s in sp.rows if s["animations"] == s["name"] and s["pictures"] == s["name"]
+                                 and os.path.exists(os.path.join(folder, s["name"].lower() + ".animations.tsv"))), None)
+                table_before = open(os.path.join(folder, "sprites.tsv")).read()
+                lookup = os.path.join(tmp, layout.SPRITE_HOOK[0])
+                lookup_before = open(lookup).read()
+                with fsio.transaction(tmp):
+                    new_id = sp.new_sprite(template["id"], "Test Sprite")
+                fresh = sprites.Sprites(tmp)
+                got = fresh.info(new_id)
+                check(f"{game}: a new sprite is the row after the last", new_id == stock_rows
+                      and len(fresh.rows) == stock_rows + 1, new_id)
+                table_now = open(os.path.join(folder, "sprites.tsv")).read()
+                check(f"{game}: the table's rows before it are untouched", table_now.startswith(table_before)
+                      and table_now.count("\n") == table_before.count("\n") + 1)
+                check(f"{game}: it has its own pictures and animations, copies of the template's",
+                      got["users"] == [got["name"]] and fresh.animations(new_id)["owner"] == got["name"]
+                      and fresh.animations(new_id)["animations"] == sp.animations(template["id"])["animations"]
+                      and open(os.path.join(tmp, got["file"]), "rb").read()
+                      == open(sprites.strip_path(tmp, template["name"]), "rb").read())
+                check(f"{game}: and its list of which animation each number plays",
+                      fresh.animations(new_id)["numbers"] == sp.animations(template["id"])["numbers"] is not None)
+                check(f"{game}: it carries the name it was given", fresh.labels().get(new_id) == "Test Sprite")
+                check(f"{game}: no layout file is made", not os.path.exists(os.path.join(folder, "layout.tsv")))
+                check(f"{game}: the game's code isn't touched by making it", open(lookup).read() == lookup_before)
+                from gsmap import modgen  # noqa: E402
+
+                class NoScenes:
+                    scenes = []
+                check(f"{game}: the mod knows it adds one row", modgen.sprite_rows(tmp) == (stock_rows, stock_rows + 1),
+                      modgen.sprite_rows(tmp))
+                modgen.generate(tmp, NoScenes(), modgen.Overrides(tmp))
+                config = open(os.path.join(tmp, layout.MOD, "mod_config.h")).read()
+                check(f"{game}: the mod is on and reads its rows", "\n#define GSMOD 1\n" in config
+                      and f"\n#define GSMOD_SPRITE_ROWS {stock_rows + 1} " in config, config)
+                hooked = open(lookup).read()
+                check(f"{game}: the sprite lookup is hooked at its one line, with the mod's header",
+                      hooked.replace(modgen.HOOK_INCLUDE, "", 1)
+                      == lookup_before.replace(layout.SPRITE_HOOK[1], layout.SPRITE_HOOK[2], 1)
+                      and layout.SPRITE_HOOK[1] not in hooked)
+                modgen.generate(tmp, NoScenes(), modgen.Overrides(tmp))
+                check(f"{game}: generating again changes nothing", open(lookup).read() == hooked)
+                check(f"{game}: its header compiles the hook to the game's own count without GSMOD",
+                      "#define MOD_SPRITE_COUNT(stock) (stock)" in open(os.path.join(tmp, layout.MOD, "mod_hook.h")).read())
+                try:
+                    sp.new_sprite(template["id"], "  ")
+                    check(f"{game}: a new sprite needs a name", False)
+                except ValueError:
+                    check(f"{game}: a new sprite needs a name", True)
+                room = sprites.Sprites(source).bank_room(template)
+                if room:
+                    check(f"{game}: the room a copy needs is read from the last build", 20 < room[0] < room[1], room)
 
         # Back as it was, byte for byte, through the same writer.
         with fsio.transaction(tmp):

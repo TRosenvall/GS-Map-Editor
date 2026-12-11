@@ -3100,6 +3100,79 @@ async function followJob(url, logEl, msgEl, busy) {
   }
 }
 
+// ---- sharing a mod's source with another modder, and bringing one in (gsmap/modshare.py)
+let mshResult = null;
+$('#shareBtn').onclick = () => {
+  $('#msh').style.display = 'flex'; $('#mshName').value ||= load('modName', ''); $('#mshAuthor').value ||= load('modAuthor', '');
+  $('#mshMsg').innerHTML = ''; $('#mshReveal').style.display = 'none'; $('#mshName').focus();
+};
+$('#mshClose').onclick = () => { $('#msh').style.display = 'none'; };
+$('#mshReveal').onclick = () => mshResult && api('/api/reveal', { path: mshResult.path });
+$('#mshGo').onclick = async () => {
+  const name = $('#mshName').value.trim();
+  if (!name) return $('#mshMsg').innerHTML = `<span class="err">${T('Give your mod a name.')}</span>`;
+  if (!await saveFirst()) return;
+  save('modName', name); save('modAuthor', $('#mshAuthor').value.trim());
+  $('#mshGo').disabled = true;
+  const r = await api('/api/mod/share', { name, author: $('#mshAuthor').value.trim(), description: $('#mshDesc').value.trim() });
+  $('#mshGo').disabled = false;
+  if (r.error) return $('#mshMsg').innerHTML = `<span class="err">${esc(r.error)}</span>`;
+  mshResult = r; $('#mshReveal').style.display = '';
+  const file = `<b>${esc(r.path.split('/').pop())}</b>`;
+  let html = `<span class="ok">${T('Saved {file} ({size} KB): {n} changed file(s).', { file, size: (r.size / 1024).toFixed(1), n: r.files + r.removed })}</span>`;
+  if (r.left_out_count) {
+    html += `<div class="warn" style="margin-top:6px">${T("Left out, because only the game's own folder is shared and never what a build makes: {n} file(s).", { n: r.left_out_count })}</div>`
+      + `<div class="note" data-notr>${r.left_out.map(e => esc(e.path)).join('<br>')}${r.left_out_count > r.left_out.length ? '<br>…' : ''}</div>`;
+  }
+  $('#mshMsg').innerHTML = html;
+};
+
+const MBI = {};
+const MBI_CHANGE = () => ({ add: T('new'), update: T('updated'), same: T('already the same'), remove: T('deleted'),
+  replace: T('you changed it too: replaced only if you agree'), 'remove-yours': T('you changed it too: deleted only if you agree') });
+$('#bringBtn').onclick = () => {
+  $('#mbi').style.display = 'flex';
+};
+$('#mbiClose').onclick = () => { $('#mbi').style.display = 'none'; };
+$('#mbiPick').onclick = () => { $('#mbiFile').value = ''; $('#mbiFile').click(); };
+$('#mbiFile').onchange = async () => {
+  const f = $('#mbiFile').files[0]; if (!f) return;
+  MBI.data = await readFile(f); MBI.plan = null;
+  $('#mbiName').textContent = f.name; $('#mbiGo').disabled = true; $('#mbiList').innerHTML = $('#mbiAbout').innerHTML = $('#mbiMsg').innerHTML = '';
+  $('#mbiReplaceRow').style.display = 'none'; $('#mbiReplace').checked = false;
+  const r = await api('/api/mod/bring-in', { data: MBI.data });
+  if (r.error) return $('#mbiMsg').innerHTML = `<span class="err">${esc(r.error)}</span>`;
+  MBI.plan = r;
+  const words = MBI_CHANGE(), todo = r.changes.filter(c => c.change !== 'same'), yours = r.changes.filter(c => c.change === 'replace' || c.change === 'remove-yours');
+  $('#mbiAbout').innerHTML = [r.name && `<b data-notr>${esc(r.name)}</b>`, r.author && T('by {name}', { name: `<span data-notr>${esc(r.author)}</span>` }),
+    r.description && `<div data-notr>${esc(r.description)}</div>`].filter(Boolean).join(' ');
+  $('#mbiList').innerHTML = r.changes.map(c => `<div class="${c.change === 'replace' || c.change === 'remove-yours' ? 'warn' : ''}"><span data-notr>${esc(c.path)}</span>: ${esc(words[c.change] || c.change)}</div>`).join('');
+  $('#mbiReplaceRow').style.display = yours.length ? 'flex' : 'none';
+  $('#mbiMsg').innerHTML = !todo.length ? T('Your game source already has everything in this mod.')
+    : yours.length ? `<span class="warn">${T('You changed {n} of the same files yourself. Bringing this mod in replaces your version of them; Undo brings yours back.', { n: yours.length })}</span>`
+    : T('{n} file(s) will change.', { n: todo.length });
+  $('#mbiGo').disabled = !todo.length;
+};
+$('#mbiGo').onclick = async () => {
+  if (!MBI.data || !MBI.plan) return;
+  const yours = MBI.plan.changes.some(c => c.change === 'replace' || c.change === 'remove-yours');
+  if (yours && !$('#mbiReplace').checked) return $('#mbiMsg').innerHTML = `<span class="err">${T('Tick “Replace my changes to those files with theirs” to bring it in, or Close.')}</span>`;
+  if (!await saveFirst()) return;
+  $('#mbiGo').disabled = true;
+  const r = await api('/api/mod/bring-in', { data: MBI.data, apply: true, replace: yours });
+  if (r.error) { $('#mbiGo').disabled = false; return $('#mbiMsg').innerHTML = `<span class="err">${esc(r.error)}</span>`; }
+  MBI.data = MBI.plan = null;
+  // Anything may have changed: names, places, pictures. Read it all again.
+  S.names = await api('/api/names');
+  S.names.itemById = Object.fromEntries(S.names.items.map(i => [i.id, i]));
+  S.names.spriteById = Object.fromEntries(S.names.sprites.map(i => [i.id, i]));
+  S.names.sceneById = Object.fromEntries(S.names.scenes.map(i => [i.id, i]));
+  S.maps = await api('/api/maps'); renderList();
+  await reopenPlace();
+  refreshUndoSave();
+  $('#mbiMsg').innerHTML = `<span class="ok">${T('Brought in: {n} file(s) changed. Press ▶ Play to try it, or Undo to take it back.', { n: r.changes.filter(c => c.change !== 'same').length })}</span>`;
+};
+
 // ---- updating the game source to the version this editor was tested with (gsmap/update.py)
 const UP = { offer: null };
 async function checkUpdate() {

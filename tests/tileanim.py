@@ -10,6 +10,7 @@ import copy
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -42,6 +43,149 @@ def refused(what, fn):
         check(what, True)
     else:
         check(what, False, "accepted")
+
+
+def real_folder(path, tmp):
+    """Whether writing `path` writes into the copy: no link on its way."""
+    return os.path.realpath(path).startswith(os.path.realpath(tmp) + os.sep) and not os.path.islink(path)
+
+
+def builds(game, tmp, table, what):
+    """The checkout's ags-graphics takes the table, and ags-maps then writes
+    the place's header pointing at it, which assembles with the build's
+    flags; all in the copy."""
+    tools = os.path.join(source, "tools", "out")
+    if not os.path.exists(os.path.join(tools, "ags-graphics")):
+        return print(f"skip {game}: the checkout's tools aren't built")
+    packed = table[:-len(".tsv")] + ".script.lz"
+    check(f"{game}: {what}: the build's packer is to write into the copy", real_folder(os.path.dirname(packed), tmp))
+    r = subprocess.run([os.path.join(tools, "ags-graphics"), table, packed], capture_output=True, text=True)
+    check(f"{game}: {what}: the build's packer takes the new table", r.returncode == 0 and os.path.getsize(packed) > 0,
+          r.stderr[-300:])
+    maps_s = os.path.join(tmp, "maps.check.s")
+    r = subprocess.run([os.path.join(tools, "ags-maps"), layout.MAPS, maps_s], cwd=tmp, capture_output=True, text=True)
+    rel = os.path.relpath(packed, tmp)
+    check(f"{game}: {what}: the place's header points at it",
+          r.returncode == 0 and f'.incbin "{rel}"' in open(maps_s, encoding="utf-8").read(), r.stderr[-300:])
+    asm = shutil.which("arm-none-eabi-as")
+    if not asm:
+        return print(f"skip {game}: no GBA assembler to check the maps assemble")
+    r = subprocess.run([asm, "--defsym", f"{layout.EDITION_DEFINE}=1", "-I" + os.path.join("out", layout.EDITION),
+                        "-mcpu=arm7tdmi", "-mthumb-interwork", "-o", os.path.join(tmp, "maps.check.o"), maps_s],
+                       cwd=tmp, capture_output=True, text=True)
+    check(f"{game}: {what}: and the maps assemble with the build's flags", r.returncode == 0, r.stderr[-300:])
+
+
+def new_tables(game, real, T, donor):
+    """A place without animations gets a table of its own (a copy of
+    `donor`'s, or one started afresh), and a place drawn with another's gets
+    its own copy; Undo takes it all back."""
+    first = next(iter(real.maps))
+    bare = next((m for m in real.maps.values() if m.number != first and T.path(m) is None
+                 and T.read(m).get("start", "") is None), None)
+    if bare is None:
+        return print(f"skip {game}: no place without animations to give some")
+    check(f"{game}: the place the title screen loads isn't given animations",
+          T.read(real.maps[first]).get("start") is not None or T.path(real.maps[first]) is not None)
+    borrower = next((m for m in real.maps.values() if m.number != bare.number and T.read(m).get("own")
+                     and T.read(m)["animations"]), None)
+    folders = [os.path.relpath(bare.folder, source)] + ([os.path.relpath(borrower.folder, source)] if borrower else [])
+    tmp = tempfile.mkdtemp(prefix="gsmap-tileanim-new-")
+    try:
+        mirror(source, tmp, sorted(set(folders)))
+        history = os.path.join(tmp, "history")
+        project = Project(tmp)
+        A = TileAnimations(project)
+        info = project.maps[bare.number]
+        contents = os.path.join(info.folder, "contents.tsv")
+        before = open(contents, "rb").read()
+        d = A.read(info)
+        check(f"{game}: a place without animations can start some, or copy another's ({bare.number})",
+              d["start"] is None and donor.number in d["sources"] and not d["editable"])
+        want = A.read(project.maps[donor.number])["animations"]
+        made = {}
+
+        def save(anims, **kw):
+            with fsio.transaction(tmp, history, "tile animations", info.number):
+                return A.write(info, anims, **kw)
+        refused(f"{game}: starting with no animation at all is refused", lambda: save([]))
+        refused(f"{game}: starting with one the build refuses is refused",
+                lambda: save([{"id": 16, "frames": [{"copies": [[0, 1, 0]], "ticks": 30}], "loop": 0, "rows": None}]))
+        check(f"{game}: nothing is written when refused", open(contents, "rb").read() == before
+              and A.path(info) is None)
+        # Where it writes: into the copy, never through a link into the checkout.
+        check(f"{game}: the new table's folder is the copy's own", real_folder(info.folder, tmp)
+              and real_folder(contents, tmp))
+        r = save(copy.deepcopy(want))
+        path = A.path(info)
+        made["table"] = path
+        check(f"{game}: copying another place's animations makes a table of its own",
+              r.get("created") and path and os.path.dirname(path) == info.folder and os.path.exists(path), r)
+        row = [line.split("\t") for line in open(contents, encoding="utf-8").read().splitlines()
+               if line.startswith("animation\t")]
+        check(f"{game}: contents.tsv points at it", len(row) == 1 and "/" not in row[0][1]
+              and row[0][1].split(".")[0] == os.path.basename(path)[:-len(".tsv")], row)
+        back = A.read(info)
+        check(f"{game}: and it reads back as copied", back["editable"] and back["animations"] == want,
+              (back["animations"][:1], want[:1]))
+        check(f"{game}: the place is drawn with it", path in project.render_inputs(info))
+        again = Project(tmp)
+        check(f"{game}: read afresh, the place has it", TileAnimations(again).path(again.maps[bare.number]) == path)
+        builds(game, tmp, path, "a copied table")
+
+        # Undo takes the table, its paused list and the contents row back.
+        fsio.undo_last(history, tmp)
+        check(f"{game}: Undo removes the new table and puts contents.tsv back",
+              not os.path.exists(path) and not os.path.exists(A._paused_path(path))
+              and open(contents, "rb").read() == before)
+        project.reload()
+        info = project.maps[bare.number]
+        check(f"{game}: and the place has no animations again", A.path(info) is None
+              and A.read(info).get("start") is None)
+
+        # Started afresh: one animation, one frame, its tiles to be picked.
+        fresh = [{"id": 0, "paused": False, "frames": [{"copies": [[0, 1, 0]], "ticks": 30}], "loop": 0, "rows": None}]
+        save(copy.deepcopy(fresh))
+        path = A.path(info)
+        check(f"{game}: a first animation started afresh is saved",
+              path and A.read(info)["animations"] == fresh and not os.path.exists(A._paused_path(path)))
+        builds(game, tmp, path, "a table started afresh")
+        fsio.undo_last(history, tmp)
+        check(f"{game}: and undone", not os.path.exists(path) and open(contents, "rb").read() == before)
+
+        # A place drawn with another place's table gets its own copy; the other's is left as it is.
+        if borrower:
+            project.reload()
+            binfo = project.maps[borrower.number]
+            shared_path = A.path(binfo)
+            shared_bytes = open(shared_path, "rb").read()
+            paused_path = A._paused_path(shared_path)
+            paused_before = open(paused_path, "rb").read() if os.path.exists(paused_path) else None
+            bcontents = os.path.join(binfo.folder, "contents.tsv")
+            bbefore = open(bcontents, "rb").read()
+            others = A.shared(binfo)
+            anims = A.read(binfo)["animations"]
+            # (The shared table is in a linked folder: only the place's own folder is written.)
+            with fsio.transaction(tmp, history, "tile animations", binfo.number):
+                r = A.write(binfo, anims, own=True)
+            own = A.path(binfo)
+            check(f"{game}: a place drawn with another's table gets its own ({borrower.number})",
+                  r.get("created") and own != shared_path and os.path.dirname(own) == binfo.folder)
+            check(f"{game}: its copy is the same bytes", open(own, "rb").read() == shared_bytes)
+            check(f"{game}: the waits for the story are copied too",
+                  (paused_before is None) == (not os.path.exists(A._paused_path(own))))
+            check(f"{game}: the table it shared is left as it was", open(shared_path, "rb").read() == shared_bytes
+                  and all(project.maps[n].sources.get("ANIMATION") == shared_path for n in others))
+            check(f"{game}: and the other places still share it", not A.read(binfo)["shared"]
+                  and len(A.shared(project.maps[others[0]])) == len(others) - 1 if others else True)
+            builds(game, tmp, own, "an own copy")
+            fsio.undo_last(history, tmp)
+            check(f"{game}: Undo puts it back to sharing", not os.path.exists(own)
+                  and open(bcontents, "rb").read() == bbefore)
+        else:
+            print(f"skip {game}: no place drawn with another place's table")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 for game in layout.games(source):
@@ -273,6 +417,8 @@ for game in layout.games(source):
             print(f"skip {game}: no place of its own with a paused animation")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+    new_tables(game, real, T, place)
 
 
 check("the real source is untouched", same_source())

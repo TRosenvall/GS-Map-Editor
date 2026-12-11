@@ -2,7 +2,7 @@
 drawn with, for the Colours panel. Change a colour, or save the palette as a
 picture to recolour in any art program and bring it back.
 
-A palette is one of four things, named by a target string:
+A palette is one of six things, named by a target string:
 - "place:N"   the palette file map N draws its tiles with (graphics/tileset/
               palette/NAME.pal), 14 rows of 16; other places may share it;
 - "world:S"   world map graphics set S's palette (graphics/world_map/
@@ -13,7 +13,14 @@ A palette is one of four things, named by a target string:
               so a mod changes one file, not every strip;
 - "image:REL" a picture on the Images page (REL under graphics/), whose PNG
               palette the build turns into the game's (NAME.gbapal from
-              NAME.png): only its palette chunk changes.
+              NAME.png): only its palette chunk changes. An animation's
+              pictures NAME_01.png and on share NAME_00.png's colours: their
+              palette chunks are kept the same as its;
+- "battle:REL" a battle sprite (a monster's picture, or a BATTLE_/WEAPON_
+              sprite's strip, REL under graphics/): drawn with the sprites'
+              colours (basic.pal), so those are written (gsmap.battlepal);
+- "portrait:NAME" a portrait (graphics/ui/icons/NAME.png), packed by the
+              icon bank with its own 16 colours: its palette chunk changes.
 
 Older checkouts keep palette files as pictures (NAME.png, a pixel a colour);
 gsmap.palfile reads and writes either.
@@ -36,12 +43,12 @@ import re
 
 from PIL import Image
 
-from . import images, layout, palfile
+from . import battlepal, images, layout, palfile
 from .fsio import atomic_write
 from .i18n import N_, tr, translate
 
 CELL = 16  # pixels a colour, in a saved palette picture
-KINDS = ("place", "world", "sprites", "image")
+KINDS = ("place", "world", "sprites", "image", "battle", "portrait")
 
 
 # What each world map graphics set draws (layout.WORLD_SETS, WORLD_REGION_SETS).
@@ -136,6 +143,11 @@ class Palettes:
             return self._world(key)
         if kind == "sprites":
             return self._sprites()
+        if kind == "battle":
+            battlepal.battle_path(self.root, key)  # one the game draws in battle, or ValueError
+            return self._sprites()
+        if kind == "portrait":
+            return battlepal.portrait_path(self.root, key)
         return images.Images(self.root).path(key)
 
     # -- reading ------------------------------------------------------------------
@@ -144,7 +156,7 @@ class Palettes:
         """Every colour of the palette, [(r, g, b)]."""
         kind, key = parse(target)
         path = self.file(target)
-        if kind == "image":
+        if kind in ("image", "portrait"):
             with Image.open(path) as img:
                 pal = img.getpalette() or []
             return [tuple(pal[i:i + 3]) for i in range(0, len(pal) // 3 * 3, 3)]
@@ -203,10 +215,59 @@ class Palettes:
             out["notes"].append(tr("Every person, creature and object in the field is drawn with these colours, "
                                    "so a change here shows on all of them."))
             out["notes"].append(tr("Each row's first colour is see-through."))
+        elif kind in ("battle", "portrait"):
+            self._describe_battle(out, kind, key)
         else:
+            runs = battlepal.run_siblings(path)
+            if runs:
+                out["notes"].append(tr("This is the first of {n} pictures of an animation that share these colours: "
+                                       "a change shows on all of them.", n=len(runs) + 1))
             out["notes"].append(tr("Each row's first colour is see-through where the picture is drawn over "
                                    "others."))
         return out
+
+    def _describe_battle(self, out, kind, key):
+        """describe() for a battle sprite (uses: the colours it draws with,
+        users: {colour: what else is drawn with it}, names: the enemies it
+        draws) or a portrait (names: where the game shows it)."""
+        if kind == "portrait":
+            p = battlepal.portraits(self.root)[key]
+            out["names"] = [p["name"]]
+            out["notes"].append(tr("This portrait has its own 16 colours: a change here shows only on it."))
+            if len(p["slots"]) > 1:
+                out["notes"].append(tr("The game shows this portrait in {n} places: a change shows in all of them.",
+                                       n=len(p["slots"])))
+            out["notes"].append(tr("The first colour is see-through."))
+            return
+        info = battlepal.battle_pictures(self.root)[key]
+        with Image.open(battlepal.battle_path(self.root, key)) as img:
+            hist = img.histogram()
+        n = len(out["colours"])
+        out["uses"] = [c for c in range(1, min(n, len(hist))) if hist[c]]
+        users = battlepal.sprite_colour_users(self.root)
+        me = battlepal.label_text(info["label"])
+        out["users"] = {}
+        others = set()
+        for c in out["uses"]:
+            names = [t for t in (battlepal.label_text(u) for u in users.get(c, [])) if t != me]
+            others.update(names)
+            out["users"][c] = names[:8] + ([tr("and {n} more", n=len(names) - 8)] if len(names) > 8 else [])
+        plain = [e for e, v in info["enemies"] if v == 0]
+        varied = [e for e, v in info["enemies"] if v]
+        out["names"] = plain + varied
+        if info["enemies"]:
+            out["notes"].append(tr("This picture draws: {names}.", names=", ".join(out["names"])))
+        out["notes"].append(tr("Battle sprites are drawn with the same {n} colours as every sprite in the game, "
+                               "in battle and in the field: a colour changed here changes everything drawn with it.",
+                               n=n))
+        if others:
+            out["notes"].append(tr("This one uses {n} of them (marked), which {m} other sprites use too: pick a colour "
+                                   "to see which.", n=len(out["uses"]), m=len(others)))
+        if varied:
+            out["notes"].append(tr("{names} draw this picture with other colours of these, picked by a fixed "
+                                   "table: a change here may show on them differently, or not at all.",
+                                   names=", ".join(varied)))
+        out["notes"].append(tr("The first colour is see-through."))
 
     # -- writing ------------------------------------------------------------------
 
@@ -226,8 +287,15 @@ class Palettes:
         changed = sum(1 for a, b in zip(old, new) if tuple(a) != b)
         if changed:
             path = self.file(target)
-            if kind == "image":
+            if kind in ("image", "portrait"):
                 _write_png_palette(path, new)
+                # An animation's other pictures carry copies of its first's colours (the build reads
+                # NAME_00's): kept the same, where they were.
+                for other in battlepal.run_siblings(path) if kind == "image" else []:
+                    with Image.open(other) as img:
+                        theirs = img.getpalette() or []
+                    if [tuple(theirs[i:i + 3]) for i in range(0, len(theirs) // 3 * 3, 3)] == [tuple(c) for c in old]:
+                        _write_png_palette(other, new)
             else:
                 palfile.write_colours(path, new)
         return {"changed": changed, "colours": [list(c) for c in new]}
@@ -276,6 +344,10 @@ class Palettes:
                 number = Image.frombytes("L", pic.size, pic.tobytes())  # the colour numbers, not the colours
             # A sprite's colour 0 is see-through; a picture's is shown.
             mask = number.point([0 if kind == "sprites" and v == 0 else 255 for v in range(256)])
+        elif kind in ("battle", "portrait"):
+            pic = self._battle_picture(kind, key)
+            number = Image.frombytes("L", pic.size, pic.tobytes())
+            mask = number.point([0] + [255] * 255)  # colour 0 is see-through
         else:
             raise ValueError(tr("There's no palette {name}.", name=target))
         mask = Image.composite(mask, Image.new("L", mask.size, 0), number.point([255 if v < n else 0 for v in range(256)]))
@@ -284,11 +356,40 @@ class Palettes:
         out.save(buf, "PNG")
         return buf.getvalue()
 
+    def _battle_picture(self, kind, key):
+        """A battle sprite's first pictures side by side, or a portrait, as an
+        indexed image (its colour numbers)."""
+        if kind == "battle":
+            return battlepal.battle_frames(self.root, key)
+        with Image.open(battlepal.portrait_path(self.root, key)) as img:
+            img.load()
+            if img.mode != "P":
+                raise ValueError(tr("There's no palette {name}.", name="portrait:" + key))
+            return img.copy()
+
+    def preview(self, target):
+        """A battle sprite or portrait drawn in its colours now, colour 0
+        see-through, as a PNG: the Colours panel's preview (slots() gives its
+        colour numbers)."""
+        kind, key = parse(target)
+        if kind not in ("battle", "portrait"):
+            raise ValueError(tr("There's no palette {name}.", name=target))
+        pic = self._battle_picture(kind, key)
+        flat = [v for c in self.colours(target) for v in c[:3]]
+        pic.putpalette(flat + [0] * (768 - len(flat)))
+        out = pic.convert("RGBA")
+        out.putalpha(Image.frombytes("L", pic.size, pic.tobytes()).point([0] + [255] * 255))
+        buf = io.BytesIO()
+        out.save(buf, "PNG")
+        return buf.getvalue()
+
     def export(self, target, folder):
         """The palette's picture saved in folder; its path."""
         kind, key = parse(target)
         name = {"place": "place-" + key.replace("@", "-other-"), "world": f"world-map-{key}", "sprites": "sprites",
-                "image": key[:-4].replace("/", "-") if key.endswith(".png") else key.replace("/", "-")}[kind]
+                "image": key[:-4].replace("/", "-") if key.endswith(".png") else key.replace("/", "-"),
+                "battle": "battle-" + (key[:-4] if key.endswith(".png") else key).replace("/", "-"),
+                "portrait": "portrait-" + key}[kind]
         data = self.picture(target)  # first: a palette that can't be read leaves no empty file
         os.makedirs(folder, exist_ok=True)
         out = os.path.join(folder, re.sub(r"[^\w.-]", "_", name) + "-colours.png")

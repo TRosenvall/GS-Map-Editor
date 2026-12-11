@@ -1,4 +1,4 @@
-<!-- translated from docs/SPEC.md @ 313da50d7ad3 -->
+<!-- translated from docs/SPEC.md @ 2d990a42493c -->
 # gs-mapedit: especificación del editor y plan de construcción
 
 *Esta es una traducción del documento en inglés [SPEC.md](../SPEC.md); si los dos difieren, el inglés es el actualizado.*
@@ -24,7 +24,7 @@ El editor lee y escribe solo los archivos fuente de alchemy: TSV, PNG y zonas ac
 - **Ventanas:** la ventana de cada capa empieza en el origen de la capa más los límites de la cabecera y da la vuelta en 128.
 - **Pendiente:**
   - composición de mezcla en el tiempo (`blend.tsv`: BLDCNT/BLDALPHA/BLDY). Hoy una capa que el script mezcla por alfa se dibuja con la intensidad media del script (resplandores de luz); los fundidos de brillo y el parpadeo no se dibujan;
-  - animación de tiles (`tileset_anims.tsv`, hoja D);
+  - animación de tiles en el mapa (`tileset_anims.tsv`, hoja D). El panel Animaciones muestra cada una por separado;
   - anclaje del paralaje para los mapas 047, 103, 104, 147 y 148;
   - límites de cámara opcionales a partir de las entradas de escena.
 
@@ -39,7 +39,9 @@ El editor lee y escribe solo los archivos fuente de alchemy: TSV, PNG y zonas ac
 | Códigos de colisión | `grid_behavior.tsv` (`map.txt`), el comportamiento de cada celda | pintar | Por ventana de capa. Los códigos 1–239 pueden llevar eventos (salidas, cofres). |
 | Altura / forma | `grid_shape.tsv` (`map.txt`), la forma de cada celda, + `shapes.tsv` | pintar | Por ventana de capa. Un puente es la ventana de una segunda capa con su propio comportamiento y forma, a la que se llega por marcas de capa. |
 | Cofres / Piedras de Psinergía | filas `column row subject` de `spots.tsv` (líneas `treasure_spot x, z, id` en `map.inc`) | añadir/mover/quitar | **el id debe ser igual al código de colisión en (x, z)**: verificado 418/418. El juego coloca como máximo 10 por escena y solo cuenta los marcadores cuyo código es un cofre o una Piedra de Psinergía aún no recogida en los eventos de esa escena (`field_sequence_treasure_spots.c`). Fila marcadora final `ff ff ff`. El contenido necesita un evento `SEARCH(SEARCH_CHEST)` en la escena con un indicador nuevo. |
-| Animación de tiles | `tileset_anims.tsv` | más adelante | 16 canales como máximo. |
+| Animación de tiles | `tileset_anims.tsv` (la tabla que nombra `contents.tsv`), `tileset_anims.paused.tsv` | editar fotogramas; empezar una o copiar la de otro lugar | 16 animaciones, 256 órdenes cada una; un salto solo hacia atrás, a la orden 127 o anterior; valores de tile hasta 0xfcff; cada fotograma espera al menos un tic. Todo se comprueba antes de guardar. Una tabla compartida se copia primero a la carpeta propia del lugar; un lugar sin ninguna obtiene la suya cambiando su fila `none`. Nunca el primer lugar de la lista de mapas (pantalla de título, mapa del mundo). |
+| Colores | `graphics/tileset/palette/NAME.pal` (JASC-PAL; una imagen en copias antiguas), más las paletas de otras filas de gMaps | cambiar colores | Ajustados a múltiplos de 8. Los colores sin cambios se reescriben exactamente. Compartidos por todos los lugares dibujados con el archivo. |
+| Colores en movimiento | `mod/overrides.json` `"cycles"` → `mod.c` | añadir/cambiar/quitar | Una fila, colores 1–15, un paso cada 1–255 fotogramas, como máximo 8 por lugar, ningún color en dos. Arrancados mediante el gancho de escena (abajo). |
 
 Archivos compartidos: el `contents.tsv` de un mapa puede nombrar tablas de otro mapa, y las celdas y la colisión de `default/` también se comparten. El editor muestra cuándo un archivo está compartido y avisa antes de editarlo.
 
@@ -50,6 +52,7 @@ Archivos compartidos: el `contents.tsv` de un mapa puede nombrar tablas de otro 
 - El editor añade **una línea** ahí, `MOD_SCENE_LOADED(gMainRoutineWork.next, &gOverlayArea);`. Es una macro que no se expande a nada salvo que la compilación defina `GSMOD`, así que la compilación original sigue coincidiendo con la comercial.
 - Con `GSMOD`, la macro llama a código generado por el editor en `games/tbs/src/mod/`. Ese código cambia los punteros a función de la tabla de entrada (entradas, salidas, colocaciones, eventos, regiones) por funciones que devuelven las tablas de sustitución del editor para esa escena, y deja el resto tal cual.
 - El mapa del mundo también es un overlay de escena, así que el mismo gancho abarca los iconos, salidas y eventos del mapa del mundo.
+- Los colores en movimiento de un lugar también pasan por él: las escenas del lugar reciben un envoltorio de `initialize` que arranca la función por fotograma del mod y después ejecuta la de la escena.
 - Los archivos `.c` de escena nunca se reescriben. Las tablas de sustitución viven en la carpeta del mod, en la ROM. Los archivos de datos puros (tablas de mapa, filas de cofres) se siguen editando directamente.
 
 Las tablas subyacentes, como referencia:
@@ -92,12 +95,12 @@ La lista de comprobación está en `local-connections.md` §6:
 | Bloques | `map/default/cell_tiles.tsv` | 4.386 × 4 bytes de tile. **Compartido con los mapas locales.** Mejor añadir al final. |
 | Zonas de paso | `map/default/collision.tsv` | Por tile de 8×8, 4×4 nibbles. Gana la capa superpuesta, luego el suelo, si no 7. Los valores 5–12 son transitables. También compartido. |
 | Gráficos | `graphics/world_map/*.png` | 8bpp, 256 tiles por capa, 224 colores. El conjunto B es el norte nevado. Conservar el modo y los índices del PNG. |
-| Iconos de pueblo / entrar | `scene/world_map.c` `gWorldMapActorPlacements`, `gWorldTriggers`, `gWorldMapExits` | Icono = actor 8 + fila. Tocarlo dispara el activador 100 + actor → `EVENT_EXIT` → salida → (escena, entrada). Algunas entradas son códigos de paso en su lugar. Debe mantenerse alineado con `gMapScreen_AreaMarkers` del mapa de pausa (actor 11 + i). |
+| Iconos de pueblo / entrar | `scene/world_map.c` `gWorldMapActorPlacements`, `gWorldTriggers`, `gWorldMapExits` | Icono = actor 8 + fila. Tocarlo dispara el activador 100 + actor → `EVENT_EXIT` → salida → (escena, entrada). Algunas entradas son códigos de paso en su lugar. Debe mantenerse alineado con `gMapScreen_AreaMarkers` del mapa de pausa (actor 11 + i): el editor escribe una fila `AREA_MARKER(group, SCENE_X)` por cada icono que añade. |
 | Salir al mundo | `gWorldSceneEntrances` | El `SCENE_EXIT(n, 2, e)` de un pueblo coloca al grupo en la fila e. |
 | Encuentros | reglas de `field/world_map_encounter_rules.c` → zonas de `field/encounter_zones.c` | Tipo de terreno + comportamiento → regla → zona (104 filas fijas). |
 
 Salvedades:
-- El mapa de la pantalla de pausa (`picture.png`) es arte aparte, así que hay que repintarlo a mano después de editar la costa.
+- El mapa de la pantalla de pausa (`picture.png`) es arte aparte, así que hay que repintarlo a mano después de editar la costa. Sus marcas para iconos nuevos las escribe el editor.
 - No hay variantes del mapa del mundo por idioma en TBS.
 - El mapa del mundo de The Lost Age es distinto (2048 trozos, 32×32, cuatro conjuntos de gráficos, los iconos de pueblo en una sola tabla, `gWorldMapPlaces`); los iconos nuevos son filas después de la del barco, así que los del propio juego nunca se renumeran.
 
@@ -106,7 +109,7 @@ Salvedades:
 | Etapa | Entrega | Verificación |
 |---|---|---|
 | **1. Visor** ✅ | Los 182 mapas locales renderizados correctamente; capas; información al pasar el ratón | ida y vuelta de 895 archivos; renderizar todo; comprobaciones visuales |
-| **1b. Fidelidad del renderizado** | Composición de mezcla (resplandores de luz con su intensidad media ✅), tiles animados (reproducir/fotograma), anclaje del paralaje, recorte por límites de cámara | Comparar con los renderizados validados de `rendering.md`; idealmente capturas de mGBA |
+| **1b. Fidelidad del renderizado** | Composición de mezcla (resplandores de luz con su intensidad media ✅), tiles animados (reproducir/fotograma; cada animación con vista previa y editable en su panel ✅), anclaje del paralaje, recorte por límites de cámara | Comparar con los renderizados validados de `rendering.md`; idealmente capturas de mGBA |
 | **2. Pintado local** ✅ salvo el compositor de bloques nuevos | Paleta de bloques a partir del atlas; pintar por capa; pinceles de colisión/altura; compositor de bloques nuevos (elegir 4 tiles); deshacer/rehacer; guardar con el codificador de marcadores de posición | Guardado sin editar idéntico byte a byte; guardado editado que compila (`make tbs-en`); arranca en mGBA |
 | **3. Marcadores + tablas de escena** ✅ añadir, rellenar, mover y quitar cofres; puertas enlazadas con un clic (reenlazar, añadir, quitar, puertas con script incluidas); eventos en palabras con líneas nuevas, letreros, mensajes al pisar, personas y condiciones; zonas de salida; mover piedras; entradas, PNJ, salidas | Colocación de cofres/piedras (marcador + colisión + evento); edición de entradas/salidas/colocaciones; navegación del grafo de salidas entre mapas | Ida y vuelta de tablas idéntica byte a byte en las 201 escenas; compilación; probar en juego un cambio de salida |
 | **4. Visor del mapa del mundo** ✅ | Mundo visto desde arriba con los conjuntos A/B, capa superpuesta, zonas de paso, capa de tipo de terreno/encuentros, iconos de pueblos y enlaces de salida | Portar el prototipo de investigación; comparar con `world_mixed_small.png` |

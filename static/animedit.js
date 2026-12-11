@@ -2,7 +2,9 @@
 // tiles copied over others while it's shown (water, torches, waterfalls).
 // Each animation is a list of frames: the tiles a frame copies, and how long
 // it's shown (the game counts 60ths of a second). Each one's preview moves at
-// the game's speed.
+// the game's speed. A place without animations starts one (a frame whose tiles
+// are then picked) or copies another place's; one drawn with another place's
+// can be given its own copy. Saving makes its table (tileanim.py).
 //
 // AnimationEditor.open(o):
 //   o.map       the place's number
@@ -79,19 +81,18 @@
     const d = await call(`/api/map/${encodeURIComponent(o.map)}/animations`);
     if (mine !== opening) return;  // opened again (or closed) meanwhile
     if (d.error) { failDialog(T('Animations'), d.error); return; }
-    if (!d.editable) { failDialog(T('Animations'), d.why); return; }
+    // A place without animations: one can be started, or another place's copied (tileanim.py).
+    const create = !d.editable && d.start === null;
+    if (!d.editable && !create) { failDialog(T('Animations'), d.start ? d.why + ' ' + d.start : d.why); return; }
     if (E) close();
     const old = document.getElementById('animEdit');
     if (old) old.remove();
     // gifs, seq, timers: by animation (the object), so they follow it when others are removed.
     E = { o, d, saved: copyOf(d.animations), anims: copyOf(d.animations), sel: 0, pick: null,
-      gifs: new Map(), seq: new Map(), timers: new Map(), busy: false };
-    const notes = [];
-    if (d.shared.length) notes.push(T('These animations are also {places}\'s: a change here shows there too.', {
-      places: d.shared.slice(0, 8).map(n => (o.placeName && o.placeName(n)) || n).join(', ') + (d.shared.length > 8 ? '…' : '') }));
+      gifs: new Map(), seq: new Map(), timers: new Map(), busy: false, create, own: false };
     const root = el(`<div id="animEdit"><div class="an">
       <div class="an-head"><h2>${esc(T('Tile animations of {what}', { what: o.title }))}</h2><span class="an-file" data-notr>${esc(d.file)}</span></div>
-      ${notes.length ? `<div class="an-notes">${notes.map(n => `<div>${esc(n)}</div>`).join('')}</div>` : ''}
+      <div class="an-notes"></div>
       <div class="an-body"><div class="an-list"></div><div class="an-main"></div></div>
       <div class="an-foot"><span class="an-msg"></span>
         <button data-a="cancel">${esc(T('Cancel'))}</button>
@@ -102,11 +103,25 @@
     root.addEventListener('click', onClick);
     root.addEventListener('change', onChange);
     window.addEventListener('keydown', onKey, true);
-    drawList(); drawMain();
-    const first = root.querySelector('.an-item');
+    drawNotes(); drawList(); drawMain();
+    const first = root.querySelector('.an-item') || root.querySelector('[data-a=start]');
     if (first) first.focus();
     E.anims.forEach(preview);
-    say(T('Pick an animation to change its frames.'));
+    say(create ? T('Start an animation, or copy another place\'s.') : T('Pick an animation to change its frames.'));
+  }
+
+  // Who else shows these animations, and (a table another place's) giving this place its own.
+  function drawNotes() {
+    const box = E.root.querySelector('.an-notes'), d = E.d, name = n => (E.o.placeName && E.o.placeName(n)) || n;
+    const notes = [];
+    if (E.own) notes.push(esc(T('Saving gives this place its own copy of these animations; the other places keep theirs.')));
+    else if (d.shared.length) {
+      notes.push(esc(T('These animations are also {places}\'s: a change here shows there too.', {
+        places: d.shared.slice(0, 8).map(name).join(', ') + (d.shared.length > 8 ? '…' : '') })));
+      if (d.own) notes.push(`<button data-a="own" title="${esc(T('A copy of these animations, for this place alone'))}">${esc(T('Give this place its own animations'))}</button>`);
+    }
+    box.innerHTML = notes.map(n => `<div>${n}</div>`).join('');
+    box.style.display = notes.length ? '' : 'none';
   }
 
   function close() {
@@ -118,7 +133,7 @@
     E = null;
   }
 
-  const dirty = () => JSON.stringify(E.anims) !== JSON.stringify(E.saved);
+  const dirty = () => E.own || JSON.stringify(E.anims) !== JSON.stringify(E.saved);
   function say(text, cls) {
     const m = E.root.querySelector('.an-msg');
     m.className = 'an-msg' + (cls ? ' ' + cls : '');
@@ -202,6 +217,17 @@
   function drawMain() {
     const main = E.root.querySelector('.an-main');
     const a = E.anims[E.sel];
+    if (!a && E.create) {
+      // No animations yet: start one, or copy another place's.
+      const name = n => (E.o.placeName && E.o.placeName(n)) || n;
+      main.innerHTML = `<div class="an-meta">${esc(T('This place has no animations.'))}</div>
+        <div class="an-bar"><button class="primary" data-a="start">${esc(T('Start an animation'))}</button>
+          <span class="an-meta">${esc(T('One frame, whose tiles you then pick.'))}</span></div>
+        ${E.d.sources.length ? `<div class="an-bar"><span>${esc(T('Or copy another place\'s:'))}</span>
+          <select data-f="from" data-notr>${E.d.sources.map(n => `<option value="${esc(n)}">${esc(name(n))}</option>`).join('')}</select>
+          <button data-a="copyFrom">${esc(T('Copy its animations'))}</button></div>` : ''}`;
+      return;
+    }
     if (!a) { main.innerHTML = ''; return; }
     if (a.rows !== null) {
       main.innerHTML = `<div class="an-meta">${esc(T('This animation does something the panel can\'t show as frames, so it\'s kept as it is written.'))}</div>`;
@@ -332,6 +358,31 @@
     if (!b) return;
     const act = b.dataset.a, a = E.anims[E.sel], f = +b.dataset.f, p = E.pick;
     if (act === 'save') return save();
+    if (act === 'own') {
+      E.own = true; drawNotes();
+      return say(T('Save to give this place its own animations.'));
+    }
+    if (act === 'start') {
+      // One animation, one frame copying tile 0 onto itself (no change) until its tiles are picked.
+      const sheets = E.d.sheets || [];
+      E.anims = [{ id: 0, paused: false, frames: [{ copies: [[0, 1, 0]], ticks: 30 }], loop: 0, rows: null }];
+      E.sel = 0; E.pick = { f: 0, k: 0, to: false, sheet: sheets.includes('d') ? 'd' : sheets[0] };
+      changed();
+      return say(T('Pick the tiles the first frame copies, then where they go.'));
+    }
+    if (act === 'copyFrom') {
+      const n = E.root.querySelector('[data-f=from]').value, mine = E;
+      E.busy = true; b.disabled = true;
+      const r = await call(`/api/map/${encodeURIComponent(n)}/animations`);
+      if (E !== mine) return;
+      E.busy = false; b.disabled = false;
+      if (r.error || !r.editable) return say(r.error || r.why, 'err');
+      if (!r.animations.length) return say(T('That place has no animations to copy.'), 'err');
+      E.anims = copyOf(r.animations); E.sel = 0; E.pick = null;
+      changed();
+      E.anims.forEach(preview);
+      return say(T('These are {place}\'s animations: save to give this place a copy.', { place: (E.o.placeName && E.o.placeName(n)) || n }));
+    }
     if (act === 'add') {
       const used = new Set(E.anims.map(x => x.id));
       const id = [...Array(MOST).keys()].find(n => !used.has(n));
@@ -399,7 +450,7 @@
     const mine = E, o = E.o, button = E.root.querySelector('[data-a=save]');
     E.busy = true; button.disabled = true;
     say(T('Saving…'));
-    const r = await call(`/api/map/${encodeURIComponent(o.map)}/animations/save`, { animations: E.anims });
+    const r = await call(`/api/map/${encodeURIComponent(o.map)}/animations/save`, { animations: E.anims, own: E.own });
     if (E === mine) { E.busy = false; button.disabled = false; }
     if (r.error) { if (E === mine) say(r.error, 'err'); return; }
     if (E === mine) close();

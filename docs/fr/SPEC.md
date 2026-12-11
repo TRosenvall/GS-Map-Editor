@@ -1,4 +1,4 @@
-<!-- translated from docs/SPEC.md @ 313da50d7ad3 -->
+<!-- translated from docs/SPEC.md @ 2d990a42493c -->
 # gs-mapedit : spécification de l'éditeur et plan de construction
 
 *Ceci est une traduction du document anglais [SPEC.md](../SPEC.md) ; en cas de différence, c'est la version anglaise qui fait foi.*
@@ -24,7 +24,7 @@ L'éditeur lit et écrit uniquement les fichiers source d'alchemy : TSV, PNG, et
 - **Fenêtres :** la fenêtre de chaque calque commence à l'origine du calque plus les limites de l'en-tête et boucle à 128.
 - **Reste à faire :**
   - composition des fusions dans le temps (`blend.tsv` : BLDCNT/BLDALPHA/BLDY). Aujourd'hui, un calque que le script fond en alpha est dessiné à l'intensité moyenne du script (lueurs) ; les fondus de luminosité et le scintillement ne sont pas dessinés ;
-  - animation des tuiles (`tileset_anims.tsv`, planche D) ;
+  - animation des tuiles sur la carte (`tileset_anims.tsv`, planche D). Le panneau Animations les prévisualise une par une ;
   - ancrage de la parallaxe pour les cartes 047, 103, 104, 147 et 148 ;
   - limites de caméra facultatives tirées des entrées de scène.
 
@@ -39,7 +39,9 @@ L'éditeur lit et écrit uniquement les fichiers source d'alchemy : TSV, PNG, et
 | Codes de collision | `grid_behavior.tsv` (`map.txt`), le comportement de chaque case | peindre | Par fenêtre de calque. Les codes 1–239 peuvent porter des événements (sorties, coffres). |
 | Hauteur / forme | `grid_shape.tsv` (`map.txt`), la forme de chaque case, + `shapes.tsv` | peindre | Par fenêtre de calque. Un pont est la fenêtre d'un second calque avec son propre comportement et sa propre forme, atteinte par des marques de calque. |
 | Coffres / Pierres de Psynergie | lignes `column row subject` de `spots.tsv` (lignes `treasure_spot x, z, id` dans `map.inc`) | ajouter/déplacer/supprimer | **l'id doit être égal au code de collision en (x, z)** : vérifié 418/418. Le jeu en place au plus 10 par scène, en ne comptant que les marqueurs dont le code est un coffre ou une Pierre de Psynergie pas encore prise dans les événements de cette scène (`field_sequence_treasure_spots.c`). Ligne de marqueur de fin `ff ff ff`. Le contenu nécessite un événement `SEARCH(SEARCH_CHEST)` dans la scène avec un nouveau drapeau. |
-| Animation des tuiles | `tileset_anims.tsv` | plus tard | 16 canaux au maximum. |
+| Animation des tuiles | `tileset_anims.tsv` (la table que nomme `contents.tsv`), `tileset_anims.paused.tsv` | modifier les images ; en commencer une, ou copier celles d'un autre lieu | 16 animations, 256 commandes chacune ; un saut uniquement vers l'arrière, vers la commande 127 ou avant ; valeurs de tuile jusqu'à 0xfcff ; chaque image attend au moins un tick. Tout est vérifié avant l'enregistrement. Une table partagée est d'abord copiée dans le dossier propre du lieu ; un lieu qui n'en a pas obtient la sienne en changeant sa ligne `none`. Jamais le premier lieu de la liste des cartes (écran titre, carte du monde). |
+| Couleurs | `graphics/tileset/palette/NAME.pal` (JASC-PAL ; une image dans les copies plus anciennes), plus les palettes des autres lignes gMaps | changer les couleurs | Ramenées à des multiples de 8. Les couleurs inchangées sont réécrites à l'identique. Partagées par tous les lieux dessinés avec le fichier. |
+| Couleurs en mouvement | `mod/overrides.json` `"cycles"` → `mod.c` | ajouter/modifier/supprimer | Une rangée, couleurs 1–15, un pas toutes les 1–255 images, au plus 8 par lieu, aucune couleur dans deux. Lancées par le crochet de scène (ci-dessous). |
 
 Fichiers partagés : le `contents.tsv` d'une carte peut nommer les tables d'une autre carte, et les cases et la collision de `default/` sont partagées aussi. L'éditeur indique quand un fichier est partagé et avertit avant de le modifier.
 
@@ -50,6 +52,7 @@ Fichiers partagés : le `contents.tsv` d'une carte peut nommer les tables d'une 
 - L'éditeur y ajoute **une ligne**, `MOD_SCENE_LOADED(gMainRoutineWork.next, &gOverlayArea);`. C'est une macro qui ne produit rien sauf si la compilation définit `GSMOD`, donc la version d'origine continue de correspondre au jeu du commerce.
 - Avec `GSMOD`, la macro appelle du code généré par l'éditeur dans `games/tbs/src/mod/`. Ce code remplace les pointeurs de fonction de la table d'entrée (entrées, sorties, placements, événements, régions) par des fonctions qui renvoient les tables de remplacement de l'éditeur pour cette scène, et laisse le reste tel quel.
 - La carte du monde est aussi un overlay de scène, donc le même point d'accroche couvre les icônes, les sorties et les événements du monde extérieur.
+- Les couleurs en mouvement d'un lieu passent aussi par lui : les scènes du lieu reçoivent une enveloppe `initialize` qui lance la fonction par image du mod, puis exécute celle de la scène.
 - Les fichiers `.c` des scènes ne sont jamais réécrits. Les tables de remplacement résident dans le dossier mod, en ROM. Les fichiers de données pures (tables de carte, lignes de coffres) sont toujours modifiés directement.
 
 Les tables sous-jacentes, pour référence :
@@ -92,12 +95,12 @@ La liste de contrôle se trouve dans `local-connections.md` §6 :
 | Blocs | `map/default/cell_tiles.tsv` | 4 386 × 4 octets de tuiles. **Partagé avec les cartes locales.** Préférer l'ajout à la fin. |
 | Praticabilité | `map/default/collision.tsv` | Par tuile de 8×8, 4×4 quartets. La surcouche l'emporte, puis le sol, sinon 7. Les valeurs 5–12 sont praticables. Partagé aussi. |
 | Graphismes | `graphics/world_map/*.png` | 8 bpp, 256 tuiles par calque, 224 couleurs. Le jeu B est le nord enneigé. Préserver le mode et les indices des PNG. |
-| Icônes de villes / entrée | `scene/world_map.c` `gWorldMapActorPlacements`, `gWorldTriggers`, `gWorldMapExits` | Icône = acteur 8 + ligne. Le contact déclenche 100 + acteur → `EVENT_EXIT` → sortie → (scène, entrée). Certaines entrées sont plutôt des codes de passage. Doit rester aligné avec les `gMapScreen_AreaMarkers` de la carte de pause (acteur 11 + i). |
+| Icônes de villes / entrée | `scene/world_map.c` `gWorldMapActorPlacements`, `gWorldTriggers`, `gWorldMapExits` | Icône = acteur 8 + ligne. Le contact déclenche 100 + acteur → `EVENT_EXIT` → sortie → (scène, entrée). Certaines entrées sont plutôt des codes de passage. Doit rester aligné avec les `gMapScreen_AreaMarkers` de la carte de pause (acteur 11 + i) : l'éditeur écrit une ligne `AREA_MARKER(group, SCENE_X)` pour chaque icône qu'il ajoute. |
 | Rejoindre le monde | `gWorldSceneEntrances` | Le `SCENE_EXIT(n, 2, e)` d'une ville place le groupe à la ligne e. |
 | Rencontres | règles de `field/world_map_encounter_rules.c` → zones de `field/encounter_zones.c` | Type de terrain + comportement → règle → zone (104 lignes fixes). |
 
 Mises en garde :
-- La carte de l'écran de pause (`picture.png`) est une illustration distincte, elle doit donc être repeinte à la main après des modifications de côtes.
+- La carte de l'écran de pause (`picture.png`) est une illustration distincte, elle doit donc être repeinte à la main après des modifications de côtes. Ses repères pour les nouvelles icônes sont écrits par l'éditeur.
 - Il n'y a pas de variantes du monde extérieur par langue dans TBS.
 - Le monde extérieur de The Lost Age est différent (2048 morceaux, 32×32, quatre jeux de graphismes, les icônes de ville dans une seule table, `gWorldMapPlaces`) ; les nouvelles icônes sont des lignes après celle du navire, donc celles du jeu ne sont jamais renumérotées.
 
@@ -106,7 +109,7 @@ Mises en garde :
 | Étape | Livre | Vérification |
 |---|---|---|
 | **1. Visionneuse** ✅ | Les 182 cartes locales rendues correctement ; surcouches ; infos au survol | aller-retour sur 895 fichiers ; rendu complet ; vérifications visuelles |
-| **1b. Fidélité du rendu** | Composition des fusions (lueurs à leur intensité moyenne ✅), tuiles animées (lecture/image par image), ancrage de la parallaxe, recadrage selon les limites de caméra | Comparer aux rendus validés de `rendering.md` ; idéalement à des captures d'écran de mGBA |
+| **1b. Fidélité du rendu** | Composition des fusions (lueurs à leur intensité moyenne ✅), tuiles animées (lecture/image par image ; chaque animation prévisualisée et modifiable dans son panneau ✅), ancrage de la parallaxe, recadrage selon les limites de caméra | Comparer aux rendus validés de `rendering.md` ; idéalement à des captures d'écran de mGBA |
 | **2. Peinture locale** ✅ sauf le compositeur de nouveaux blocs | Palette de blocs depuis l'atlas ; peinture par calque ; pinceaux de collision/hauteur ; compositeur de nouveaux blocs (choisir 4 tuiles) ; annuler/rétablir ; enregistrement avec l'encodeur d'emplacements réservés | Enregistrement non modifié identique à l'octet près ; enregistrement modifié qui compile (`make tbs-en`) ; démarre dans mGBA |
 | **3. Marqueurs + tables de scène** ✅ ajout, remplissage, déplacement et suppression de coffres ; portes reliées par un clic (redirection, ajout, suppression, portes scriptées comprises) ; événements en mots avec nouvelles répliques, panneaux, messages de passage, personnages et conditions ; zones de sortie ; déplacement des pierres ; entrées, PNJ, sorties | Placement de coffres/pierres (marqueur + collision + événement) ; modification des entrées/sorties/placements ; navigation dans le graphe des sorties entre cartes | Aller-retour des tables identique à l'octet près sur les 201 scènes ; compilation ; test en jeu d'un changement de sortie |
 | **4. Visionneuse du monde extérieur** ✅ | Monde vu de dessus avec les jeux A/B, calque de surcouche, praticabilité, surcouche des types de terrain/rencontres, icônes de villes et liens de sortie | Porter le prototype de recherche ; comparer à `world_mixed_small.png` |

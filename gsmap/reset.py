@@ -230,6 +230,10 @@ def reset_map(project, scenes, names, info, settings=None, shared_too=False):
     restored_zones = _restore_zones(root, base, zones)
     changed += restored_zones
     dropped, shared = _drop_tables(root, scenes, names, project, mine, shared_too)
+    if info.number in (Overrides(root).data.get("cycles") or {}):  # its moving colours (gsmap/cycles.py)
+        from .cycles import Cycles
+        Cycles(project, scenes).write(info, [])
+        changed += 1
     text = _drop_unused_text(root, base)
     changed += _restore_scene_code(project, scenes, mine, info)
     project.reload()

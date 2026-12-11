@@ -1,4 +1,4 @@
-<!-- translated from docs/SPEC.md @ 313da50d7ad3 -->
+<!-- translated from docs/SPEC.md @ 2d990a42493c -->
 # gs-mapedit: Editor-Spezifikation und Bauplan
 
 *Dies ist eine Übersetzung der englischen [SPEC.md](../SPEC.md). Wenn sich die beiden unterscheiden, ist die englische Fassung aktuell.*
@@ -24,7 +24,7 @@ Der Editor liest und schreibt nur alchemys Quelldateien: TSV, PNG und eng begren
 - **Fenster:** Das Fenster jeder Ebene beginnt am Ursprung der Ebene plus den Grenzen aus dem Header und läuft bei 128 um.
 - **Noch zu tun:**
   - Überblendung über die Zeit (`blend.tsv`: BLDCNT/BLDALPHA/BLDY). Heute wird eine Ebene, die das Skript per Alpha überblendet, in der durchschnittlichen Stärke des Skripts gezeichnet (Lichtschein); Helligkeitsblenden und das Flackern werden nicht gezeichnet;
-  - Kachelanimation (`tileset_anims.tsv`, Sheet D);
+  - Kachelanimation auf der Karte (`tileset_anims.tsv`, Sheet D). Das Animationen-Panel zeigt jede für sich als Vorschau;
   - Parallax-Verankerung für die Karten 047, 103, 104, 147 und 148;
   - optionale Kameragrenzen aus den Szeneneingängen.
 
@@ -39,7 +39,9 @@ Der Editor liest und schreibt nur alchemys Quelldateien: TSV, PNG und eng begren
 | Kollisionscodes | `grid_behavior.tsv` (`map.txt`), das Verhalten jedes Felds | malen | Pro Ebenenfenster. Die Codes 1–239 können Ereignisse tragen (Ausgänge, Truhen). |
 | Höhe / Form | `grid_shape.tsv` (`map.txt`), die Form jedes Felds, + `shapes.tsv` | malen | Pro Ebenenfenster. Eine Brücke ist das Fenster einer zweiten Ebene mit eigenem Verhalten und eigener Form, erreicht über Ebenenmarken. |
 | Truhen / Psynergie-Steine | `spots.tsv`-Zeilen `column row subject` (`treasure_spot x, z, id`-Zeilen in `map.inc`) | hinzufügen/verschieben/entfernen | **id muss dem Kollisionscode bei (x, z) entsprechen**: überprüft 418/418. Das Spiel platziert höchstens 10 pro Szene und zählt dabei nur Markierungen, deren Code in den Ereignissen dieser Szene eine Truhe oder ein noch nicht genommener Psynergie-Stein ist (`field_sequence_treasure_spots.c`). Endmarkierungszeile `ff ff ff`. Der Inhalt braucht ein `SEARCH(SEARCH_CHEST)`-Ereignis in der Szene mit einem neuen Flag. |
-| Kachelanimation | `tileset_anims.tsv` | später | Höchstens 16 Kanäle. |
+| Kachelanimation | `tileset_anims.tsv` (die Tabelle, die `contents.tsv` nennt), `tileset_anims.paused.tsv` | Einzelbilder bearbeiten; eine beginnen oder die eines anderen Orts kopieren | 16 Animationen, je 256 Befehle; ein Sprung nur rückwärts, zu Befehl 127 oder früher; Kachelwerte bis 0xfcff; jedes Einzelbild wartet mindestens einen Tick. Alles vor dem Speichern geprüft. Eine geteilte Tabelle wird zuerst in den eigenen Ordner des Orts kopiert; ein Ort ohne bekommt seine eigene, indem seine Zeile `none` geändert wird. Nie der erste Ort der Kartenliste (Titelbildschirm, Weltkarte). |
+| Farben | `graphics/tileset/palette/NAME.pal` (JASC-PAL; in älteren Checkouts ein Bild), dazu die Paletten weiterer gMaps-Zeilen | Farben ändern | Auf Vielfache von 8 gesetzt. Unveränderte Farben werden exakt zurückgeschrieben. Geteilt von jedem Ort, der mit der Datei gezeichnet wird. |
+| Wandernde Farben | `mod/overrides.json` `"cycles"` → `mod.c` | hinzufügen/ändern/entfernen | Eine Zeile, Farben 1–15, ein Schritt alle 1–255 Frames, höchstens 8 pro Ort, keine Farbe in zweien. Gestartet über den Szenen-Hook (unten). |
 
 Geteilte Dateien: Die `contents.tsv` einer Karte kann Tabellen einer anderen Karte nennen, und Felder und Kollision aus `default/` werden ebenfalls geteilt. Der Editor zeigt, wenn eine Datei geteilt ist, und warnt vor dem Bearbeiten.
 
@@ -50,6 +52,7 @@ Geteilte Dateien: Die `contents.tsv` einer Karte kann Tabellen einer anderen Kar
 - Der Editor fügt dort **eine Zeile** hinzu, `MOD_SCENE_LOADED(gMainRoutineWork.next, &gOverlayArea);`. Das ist ein Makro, das zu nichts expandiert, außer der Build definiert `GSMOD`, sodass der Original-Build weiterhin dem Retail-ROM entspricht.
 - Mit `GSMOD` ruft das Makro vom Editor erzeugten Code in `games/tbs/src/mod/` auf. Dieser Code tauscht die Funktionszeiger der Einstiegstabelle (Eingänge, Ausgänge, Platzierungen, Ereignisse, Regionen) gegen Funktionen aus, die die Override-Tabellen des Editors für diese Szene zurückgeben, und lässt den Rest in Ruhe.
 - Die Weltkarte ist ebenfalls ein Szenen-Overlay, also deckt derselbe Hook Oberwelt-Symbole, Ausgänge und Ereignisse ab.
+- Die wandernden Farben eines Orts laufen auch darüber: Die Szenen des Orts bekommen einen `initialize`-Wrapper, der die Frame-Funktion der Mod startet und dann die eigene der Szene ausführt.
 - Die `.c`-Dateien der Szenen werden nie umgeschrieben. Override-Tabellen liegen im Mod-Ordner, im ROM. Reine Datendateien (Kartentabellen, Truhenzeilen) werden weiterhin direkt bearbeitet.
 
 Die zugrunde liegenden Tabellen, zum Nachschlagen:
@@ -92,12 +95,12 @@ Die Checkliste steht in `local-connections.md` §6:
 | Blöcke | `map/default/cell_tiles.tsv` | 4,386 × 4 Kachel-Bytes. **Mit lokalen Karten geteilt.** Lieber anhängen. |
 | Begehbarkeit | `map/default/collision.tsv` | Pro 8×8-Kachel, 4×4 Nibbles. Overlay gewinnt, dann Boden, sonst 7. Die Werte 5–12 sind begehbar. Ebenfalls geteilt. |
 | Grafiken | `graphics/world_map/*.png` | 8bpp, 256 Kacheln pro Ebene, 224 Farben. Satz B ist der verschneite Norden. PNG-Modus und Indizes erhalten. |
-| Stadtsymbole / Betreten | `scene/world_map.c` `gWorldMapActorPlacements`, `gWorldTriggers`, `gWorldMapExits` | Symbol = Akteur 8 + Zeile. Berühren löst Trigger 100 + Akteur aus → `EVENT_EXIT` → Ausgang → (Szene, Eingang). Manche Einträge sind stattdessen Tritt-Codes. Muss mit den `gMapScreen_AreaMarkers` der Pausenkarte (Akteur 11 + i) übereinstimmen. |
+| Stadtsymbole / Betreten | `scene/world_map.c` `gWorldMapActorPlacements`, `gWorldTriggers`, `gWorldMapExits` | Symbol = Akteur 8 + Zeile. Berühren löst Trigger 100 + Akteur aus → `EVENT_EXIT` → Ausgang → (Szene, Eingang). Manche Einträge sind stattdessen Tritt-Codes. Muss mit den `gMapScreen_AreaMarkers` der Pausenkarte (Akteur 11 + i) übereinstimmen: Der Editor schreibt für jedes Symbol, das er hinzufügt, eine Zeile `AREA_MARKER(group, SCENE_X)`. |
 | Hinaus in die Welt | `gWorldSceneEntrances` | Das `SCENE_EXIT(n, 2, e)` einer Stadt setzt die Gruppe auf Zeile e. |
 | Kämpfe | `field/world_map_encounter_rules.c`-Regeln → `field/encounter_zones.c`-Zonen | Geländeart + Verhalten → Regel → Zone (104 feste Zeilen). |
 
 Einschränkungen:
-- Die Karte im Pausenmenü (`picture.png`) ist eigene Grafik und muss nach Änderungen an der Küste von Hand neu gemalt werden.
+- Die Karte im Pausenmenü (`picture.png`) ist eigene Grafik und muss nach Änderungen an der Küste von Hand neu gemalt werden. Ihre Markierungen für neue Symbole schreibt der Editor.
 - In TBS gibt es keine sprachspezifischen Oberwelt-Varianten.
 - Die Oberwelt von The Lost Age ist anders (2048 Chunks, 32×32, vier Grafiksets, Stadtsymbole in einer Tabelle, `gWorldMapPlaces`); neue Symbole sind Zeilen nach der des Schiffs, sodass die des Spiels nie neu nummeriert werden.
 
@@ -106,7 +109,7 @@ Einschränkungen:
 | Stufe | Liefert | Überprüfung |
 |---|---|---|
 | **1. Betrachter** ✅ | Alle 182 lokalen Karten korrekt dargestellt; Overlays; Hover-Infos | Round Trip 895 Dateien; Alles rendern; Sichtprüfungen |
-| **1b. Darstellungstreue** | Überblendung (Lichtschein in durchschnittlicher Stärke ✅), animierte Kacheln (abspielen/Einzelbild), Parallax-Verankerung, Zuschnitt auf Kameragrenzen | Mit den validierten Darstellungen aus `rendering.md` vergleichen; idealerweise mGBA-Screenshots |
+| **1b. Darstellungstreue** | Überblendung (Lichtschein in durchschnittlicher Stärke ✅), animierte Kacheln (abspielen/Einzelbild; jede Animation in ihrem Panel als Vorschau und bearbeitbar ✅), Parallax-Verankerung, Zuschnitt auf Kameragrenzen | Mit den validierten Darstellungen aus `rendering.md` vergleichen; idealerweise mGBA-Screenshots |
 | **2. Lokales Malen** ✅ außer dem Editor für neue Blöcke | Blockpalette aus dem Atlas; Malen pro Ebene; Kollisions-/Höhenpinsel; Editor für neue Blöcke (4 Kacheln wählen); Rückgängig/Wiederholen; Speichern mit dem Platzhalter-Encoder | Unbearbeitetes Speichern byte-identisch; bearbeitetes Speichern baut (`make tbs-en`); startet in mGBA |
 | **3. Markierungen + Szenentabellen** ✅ Truhen hinzufügen, füllen, verschieben und entfernen; Türen per Klick verknüpft (neu verknüpfen, hinzufügen, entfernen, Skript-Türen eingeschlossen); Ereignisse in Worten mit neuen Zeilen, Schildern, Tritt-Nachrichten, Personen und Bedingungen; Ausgangsbereiche; Steine verschieben; Eingänge, NPCs, Ausgänge | Platzierung von Truhen/Steinen (Markierung + Kollision + Ereignis); Bearbeitung von Eingängen/Ausgängen/Platzierungen; Navigation im Ausgangsgraphen zwischen Karten | Tabellen-Round-Trip byte-identisch über alle 201 Szenen; Build; Testspiel einer Ausgangsänderung |
 | **4. Oberwelt-Betrachter** ✅ | Welt von oben mit Satz A/B, Overlay-Ebene, Begehbarkeit, Overlay für Geländeart/Kämpfe, Stadtsymbole und Ausgangslinks | Den Forschungsprototyp portieren; mit `world_mixed_small.png` vergleichen |

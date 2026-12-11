@@ -25,7 +25,7 @@ import zlib
 
 from PIL import Image
 
-from . import layout
+from . import battlepal, layout
 from .fsio import atomic_write
 from .i18n import tr
 from .sprites import ALPHA_CUT, MAX_PIXELS, _shrink
@@ -80,6 +80,25 @@ class Images:
                 rel = os.path.relpath(path, self.base).replace(os.sep, "/")
                 out.append({"path": rel, "folder": "" if rel_dir == "." else rel_dir.replace(os.sep, "/"),
                             "name": name[:-4], "width": size[0], "height": size[1], "colours": colours})
+                label = battlepal.picture_label(self.root, rel)  # a monster's enemy, a portrait's person
+                if label:
+                    out[-1]["label"] = label
+        return out
+
+    def _as_drawn(self, rel, img):
+        """img with the colours the game draws it with: a battle sprite's are
+        the sprites' shared colours (its own palette is a copy the build
+        ignores, which a change to them leaves behind)."""
+        if rel not in battlepal.battle_pictures(self.root):
+            return img
+        from .sprites import game_palette
+        pal = game_palette(self.root)
+        if not pal:
+            return img
+        out = img.copy()
+        old = out.getpalette() or []
+        flat = [v for c in pal for v in c[:3]]
+        out.putpalette(flat + old[len(flat):])
         return out
 
     def path(self, rel):
@@ -96,17 +115,19 @@ class Images:
         with Image.open(full) as img:
             img.load()
             counts = img.histogram()
-            pal = img.getpalette() or []
-            colours = len(pal) // 3
+            pal = self._as_drawn(rel, img).getpalette() or []
+            colours = len(img.getpalette() or []) // 3
+            target, why = battlepal.colours_target(self.root, rel)
             return {"path": rel, "file": os.path.relpath(full, self.root), "width": img.width, "height": img.height,
                     "colours": colours, "palette": [pal[i:i + 3] for i in range(0, colours * 3, 3)],
-                    "used": sum(1 for c in counts[:colours] if c), "banked": _banked(img, colours)}
+                    "used": sum(1 for c in counts[:colours] if c), "banked": _banked(img, colours),
+                    "label": battlepal.picture_label(self.root, rel), "colours_target": target, "colours_why": why}
 
     def png(self, rel):
         """The picture as the game colours it (no transparency), for the page."""
         with Image.open(self.path(rel)) as img:
             img.load()
-            out = img.convert("RGB")
+            out = self._as_drawn(rel, img).convert("RGB")
         buf = io.BytesIO()
         out.save(buf, "PNG")
         return buf.getvalue()
@@ -128,6 +149,7 @@ class Images:
         with Image.open(full) as old:
             old.load()
             old = old.convert("P") if old.mode != "P" else old
+        old = self._as_drawn(rel, old)  # matched to the colours the game shows; write_like keeps the file's
         w, h = old.size
         pal = old.getpalette() or []
         n = len(pal) // 3

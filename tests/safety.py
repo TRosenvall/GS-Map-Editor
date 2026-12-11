@@ -787,6 +787,80 @@ with tempfile.TemporaryDirectory() as tmp:
     git("commit", "-qm", "the block, committed")
     check("a block in a commit stays: hand-written code may use it", not resetmod._drop_unused_text(tmp, base) and read(po) == stock + block)
 
+# ---- The Lost Age's sprite hook: only with new sprites, once, all or nothing
+def _tla_sprites_hookable():
+    """The Lost Age is here and its sprite lookup is one the editor hooks (an
+    older checkout looks sprites up another way: no new sprites there)."""
+    from gsmap import modgen
+    if "tla" not in layout.games(source):
+        return False
+    layout.select("tla")
+    if modgen.sprite_hook(source) is None:
+        print("skip tla sprite hook: this checkout looks sprites up another way")
+        return False
+    return True
+
+
+if _tla_sprites_hookable():
+    from gsmap import modgen, sprites as spritesmod  # noqa: E402
+    layout.select("tla")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in (layout.SPRITE_HOOK[0], layout.SPRITE_NAMES, layout.hook_file(source),
+                        f"{layout.GAME_DIR}/ld_script.ld", layout.SPRITE_TABLE):
+                os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+                shutil.copy(os.path.join(source, rel), os.path.join(tmp, rel))
+            folder = os.path.join(source, layout.SPRITE_PICTURE_DIR)
+            for name in ("isaac.png", "isaac.tsv"):
+                shutil.copy(os.path.join(folder, name), os.path.join(tmp, layout.SPRITE_PICTURE_DIR, name))
+
+            class NoScenes:
+                scenes = []
+            lookup = os.path.join(tmp, layout.SPRITE_HOOK[0])
+            plain = read(lookup)
+            generate(tmp, NoScenes(), Overrides(tmp))
+            check("tla: a mod without new sprites leaves the sprite lookup alone",
+                  read(lookup) == plain and "GSMOD_SPRITE_ROWS" not in read(os.path.join(tmp, layout.MOD, "mod_config.h")))
+            table = read(os.path.join(tmp, layout.SPRITE_TABLE))
+            config = read(os.path.join(tmp, layout.MOD, "mod_config.h"))
+            with fsio.transaction(tmp):
+                spritesmod.Sprites(tmp).new_sprite(0, "Mine")
+                generate(tmp, NoScenes(), Overrides(tmp))
+                fsio.abort()
+            check("tla: a new sprite that fails part way leaves nothing behind",
+                  read(lookup) == plain and read(os.path.join(tmp, layout.SPRITE_TABLE)) == table
+                  and read(os.path.join(tmp, layout.MOD, "mod_config.h")) == config
+                  and not os.path.exists(os.path.join(tmp, layout.SPRITE_PICTURE_DIR, "spr_716.png")))
+            hist = os.path.join(tmp, "history")
+            with fsio.transaction(tmp, hist, "a new sprite"):
+                spritesmod.Sprites(tmp).new_sprite(0, "Mine")
+                generate(tmp, NoScenes(), Overrides(tmp))
+            hooked = read(lookup)
+            check("tla: a new sprite hooks the lookup's one line", hooked != plain
+                  and hooked.replace(modgen.HOOK_INCLUDE, "", 1)
+                  == plain.replace(layout.SPRITE_HOOK[1], layout.SPRITE_HOOK[2], 1))
+            modgen.ensure_sprite_hook(tmp)
+            check("tla: the sprite hook isn't installed twice", read(lookup) == hooked)
+            mod_dir = os.path.join(tmp, layout.MOD)
+            shutil.move(mod_dir, mod_dir + ".gone")
+            check("tla: a sprite hook whose mod folder is gone is noticed", modgen.hook_without_files(tmp))
+            shutil.move(mod_dir + ".gone", mod_dir)
+            check("tla: Undo takes the new sprite and its hook back",
+                  fsio.undo_last(hist, tmp) == "a new sprite" and read(lookup) == plain
+                  and read(os.path.join(tmp, layout.SPRITE_TABLE)) == table
+                  and read(os.path.join(tmp, layout.MOD, "mod_config.h")) == config)
+            with open(lookup, "w", encoding="utf-8") as f:
+                f.write(plain.replace(layout.SPRITE_HOOK[1], "    if (id > LAST_SPRITE)\n"))
+            changed = read(lookup)
+            check("tla: a sprite lookup it can't hook offers no new sprites", not spritesmod.Sprites(tmp).can_add())
+            try:
+                modgen.ensure_sprite_hook(tmp)
+                check("tla: a sprite lookup it can't hook is refused", False)
+            except ValueError:
+                check("tla: a sprite lookup it can't hook is refused, with nothing changed", read(lookup) == changed)
+    finally:
+        layout.select("tbs")
+
 # Pages run only the scripts beside them.
 static = os.path.join(os.path.dirname(__file__), "..", "static")
 for page in ("index.html", "world.html", "setup.html"):
