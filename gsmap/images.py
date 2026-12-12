@@ -58,6 +58,7 @@ class Images:
     def list(self):
         """Every picture the page offers: [{path, folder, name, width, height, colours}]."""
         out = []
+        labels = battlepal.picture_labels(self.root)
         for folder, dirs, files in os.walk(self.base):
             rel_dir = os.path.relpath(folder, self.base)
             top = rel_dir.split(os.sep)[0]
@@ -80,7 +81,7 @@ class Images:
                 rel = os.path.relpath(path, self.base).replace(os.sep, "/")
                 out.append({"path": rel, "folder": "" if rel_dir == "." else rel_dir.replace(os.sep, "/"),
                             "name": name[:-4], "width": size[0], "height": size[1], "colours": colours})
-                label = battlepal.picture_label(self.root, rel)  # a monster's enemy, a portrait's person
+                label = labels(rel)  # a monster's enemy, a portrait's person
                 if label:
                     out[-1]["label"] = label
         return out
@@ -134,11 +135,19 @@ class Images:
 
     def export(self, rel, folder):
         """The picture's own file, palette and all, saved in folder to draw on
-        elsewhere; its path."""
+        elsewhere; its path. A battle sprite's carries the colours the game
+        draws it with (see _as_drawn), so bringing it back unchanged changes nothing."""
         full = self.path(rel)
         os.makedirs(folder, exist_ok=True)
         name = rel[:-4].replace("/", "-") + ".png"
         out = os.path.join(folder, name)
+        if rel in battlepal.battle_pictures(self.root):
+            with Image.open(full) as img:
+                img.load()
+                drawn = self._as_drawn(rel, img)
+                extra = {"transparency": img.info["transparency"]} if "transparency" in img.info else {}
+                drawn.save(out, "PNG", **extra)
+            return out
         with open(full, "rb") as f, open(out, "wb") as g:
             g.write(f.read())
         return out

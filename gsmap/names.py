@@ -494,7 +494,7 @@ class Names:
             over = ov.get(o.id, name)
             return over["rows"] if over else o.rows(name)
 
-        from .doors import script_exit_kinds
+        from .doors import STEP_CUE, script_exit_kinds
         from .sceneedit import scene_tables
         tbs = os.path.join(self.root, layout.SRC)
         script_kinds = {}
@@ -521,10 +521,12 @@ class Names:
                     elif kind == EVENT_TOUCH and r["value"] < 0x10000:
                         add(code, tr("Touch: shows a message"))
                     elif kind == EVENT_TOUCH:
-                        # A door script asks for one exit kind (read from the scene's C, as the Doors tool does).
-                        kinds = script_kinds.setdefault(o.id, script_exit_kinds(
-                            os.path.join(self.root, layout.SRC), o)).get(r["value"] & ~1, [])
-                        dest = self._exit_destination(sc["id"], kinds[0], exit_tables) if len(kinds) == 1 else None
+                        # A door script asks for one exit kind (read from the scene's C, as the Doors tool does),
+                        # in this scene: Mikasalla's ladder takes another exit in each scene it is in.
+                        kinds = script_kinds.setdefault((o.id, sc["name"]), script_exit_kinds(
+                            os.path.join(self.root, layout.SRC), o, sc["name"])).get(r["value"] & ~1, [])
+                        kind = code if kinds == [STEP_CUE] else kinds[0] if len(kinds) == 1 else None  # see doors.STEP_CUE
+                        dest = self._exit_destination(sc["id"], kind, exit_tables) if kind is not None else None
                         add(code, tr("Door to {place}", place=dest) if dest else tr("Scripted event"))
         return legend
 

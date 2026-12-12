@@ -363,6 +363,10 @@ with tempfile.TemporaryDirectory() as tmp:
         # copy of just that file: the world's other files aren't in it.
         rel = os.path.relpath(markers_path, tmp)
         check("Reset world map puts the pause-screen markers back", rel in resetmod.world_files(tmp))
+        if layout.WORLD_SETS:
+            from gsmap.palettes import Palettes
+            pals = {os.path.relpath(Palettes(tmp).file("world:" + k), tmp) for k in layout.WORLD_SETS}
+            check("and the world map's colours", pals <= set(resetmod.world_files(tmp)), pals)
         with tempfile.TemporaryDirectory() as rtmp:
             os.makedirs(os.path.dirname(os.path.join(rtmp, rel)))
             write(os.path.join(rtmp, rel), stock_markers)

@@ -437,11 +437,21 @@ def run_siblings(path):
 def picture_label(root, rel):
     """A friendlier name for a picture on the Images page, or None: a monster's
     enemy, a portrait's person."""
-    pics = battle_pictures(root)
-    if rel in pics:
-        return label_text(pics[rel]["label"])
-    if os.path.dirname(rel) == "ui/icons":
-        p = portraits(root).get(os.path.basename(rel)[:-4])
-        if p:
-            return tr("Portrait: {name}", name=p["name"])
-    return None
+    return picture_labels(root)(rel)
+
+
+def picture_labels(root):
+    """picture_label for many pictures: the tables are looked at once."""
+    pics, people = battle_pictures(root), None
+
+    def label(rel):
+        nonlocal people
+        if rel in pics:
+            return label_text(pics[rel]["label"])
+        if os.path.dirname(rel) == "ui/icons":
+            people = portraits(root) if people is None else people
+            p = people.get(os.path.basename(rel)[:-4])
+            if p:
+                return tr("Portrait: {name}", name=p["name"])
+        return None
+    return label

@@ -74,6 +74,7 @@ JUMP_REACH = 127  # a jump reaches at most 254 pairs of halfwords: command 127, 
 PREVIEW_BLOCKS = 24  # blocks shown moving in an animation's preview
 PREVIEW_SECONDS = 20  # how long a preview's repeating part runs before its opening shows again
 PREVIEW_PICTURES = 240  # at most this many pictures in one preview
+_LOW_NIBBLE = bytes(b & 15 for b in range(256))  # a sheet's pixel to its colour in the row
 
 
 def _int(v):
@@ -530,7 +531,8 @@ class TileAnimations:
         """An 8x8 RGBA tile: sheet `where` = (path, tile) in palette row `row`."""
         path, t = where
         sheet = self.project._sheet_rgba(path, row, palette)
-        x, y = (t % 32) * 8, (t // 32) * 8
+        cols = max(1, sheet.width // 8)  # most sheets are 32 tiles wide, the blank map's 2
+        x, y = (t % cols) * 8, (t // cols) * 8
         if y + 8 > sheet.height:
             return None
         return sheet.crop((x, y, x + 8, y + 8))
@@ -565,6 +567,158 @@ class TileAnimations:
         buf = io.BytesIO()
         img.save(buf, "PNG")
         return buf.getvalue()
+
+    # -- copying another place's ------------------------------------------------------
+
+    @staticmethod
+    def _raw_tiles(path):
+        """A sheet's tiles as their colour numbers (0-15), 32 to a row of the
+        sheet, each tile 64 bytes; [] for none."""
+        if not path:
+            return []
+        try:
+            with Image.open(path) as img:
+                img.load()
+                w, h = img.size
+                data = img.tobytes() if img.mode in ("P", "L") else img.convert("L").tobytes()
+        except OSError:
+            return []
+        data = data.translate(_LOW_NIBBLE)
+        out = []
+        for ty in range(h // 8):
+            rows = [data[(ty * 8 + y) * w:(ty * 8 + y + 1) * w] for y in range(8)]
+            for tx in range(w // 8):
+                out.append(b"".join(r[tx * 8:tx * 8 + 8] for r in rows))
+        return out
+
+    @staticmethod
+    def sheet_tiles(path):
+        """How many tiles a sheet holds (its size alone: the pixels aren't read)."""
+        try:
+            with Image.open(path) as img:
+                w, h = img.size
+        except (OSError, TypeError, AttributeError):
+            return 0
+        return (w // 8) * (h // 8)
+
+    def shown(self, info):
+        """The destinations (tiles from char block 1's first) the place's blocks show."""
+        shown = set()
+        try:
+            rows = self.project.load_metatiles(info).rows
+        except (OSError, ValueError):
+            rows = []
+        for cb in sorted(set(info.char_base)):
+            for entries in rows:
+                for e in entries:
+                    dest = cb * 512 + (e & 0x3FF) - 512
+                    if 0 <= dest < TILES and (e >> 12) < 14:
+                        shown.add(dest)
+        return shown
+
+    def _tile_set(self, info):
+        """What a place's copies can take or draw over, as colour numbers:
+        (tile_at(value) for a copy's value, the destinations its blocks show,
+        {tile: [values with it]}, sheet D's path)."""
+        own, _, sheet_d = self._tiles(info)
+        blocks = [self._raw_tiles(p) for p in own]
+        d = self._raw_tiles(sheet_d)
+
+        def tile_at(v):
+            if v >= SHEET_D:
+                return d[v - SHEET_D] if v - SHEET_D < len(d) else None
+            b, t = divmod(512 + v, 512)
+            sheet = blocks[b - 1] if 1 <= b <= 3 else []
+            return sheet[t] if t < len(sheet) else None
+        where = {}
+        for v in list(range(TILES)) + [SHEET_D + i for i in range(len(d))]:
+            t = tile_at(v)
+            if t is not None:
+                where.setdefault(t, []).append(v)
+        return tile_at, self.shown(info), where, sheet_d
+
+    def adapt(self, source_info, info, animations):
+        """Another place's animations (as read) for `info`: each copy's tiles
+        matched by their pixels, as the place's own tile numbers can differ.
+        Where a copy takes its pictures from, any tile of `info` with the same
+        colour numbers does; where it draws, it must be the one tile `info`'s
+        blocks show that looks as the source place's did (tiles that look the
+        same but no block shows are left out). A copy with no such match
+        (or more than one place to draw) keeps its numbers. Returns
+        {animations, kept: copies already right, matched: copies renumbered,
+        unmatched: copies to pick again, missing: where those are, as
+        [animation, frame, copy] indexes}."""
+        import copy as copymod
+        out = copymod.deepcopy(animations)
+        if source_info.number == info.number:
+            return {"animations": out, "missing": [], "kept": 0, "matched": 0, "unmatched": 0}
+        src_at, _, _, src_d = self._tile_set(source_info)
+        at, shown, where, d = self._tile_set(info)
+        counts = {"kept": 0, "matched": 0, "unmatched": 0}
+        missing = []  # [animation, frame, copy] of each unmatched copy, as the panel numbers them
+
+        def run(v, n):
+            tiles = [src_at(v + k) for k in range(n)]
+            return None if None in tiles else tiles
+
+        def fits(start, tiles):
+            return all(at(start + k) == t for k, t in enumerate(tiles))
+
+        def take(v, n):
+            """A value of `info` whose n tiles look as the source's v.. did."""
+            if v >= SHEET_D and d and src_d and os.path.samefile(d, src_d):
+                return v
+            tiles = run(v, n)
+            if tiles is None:
+                return None
+            if fits(v, tiles):
+                return v
+            return next((s for s in where.get(tiles[0], []) if fits(s, tiles)
+                         and (s >= SHEET_D) == (s + n - 1 >= SHEET_D) and (s >= SHEET_D or s + n <= TILES)), None)
+
+        def draw(dest, n):
+            """The one destination of `info` its blocks show whose n tiles look as the source's dest.. did."""
+            tiles = run(dest, n)
+            if tiles is None:
+                return None
+            here = fits(dest, tiles)
+            if here and any(dest + k in shown for k in range(n)):
+                return dest
+            spots = [s for s in where.get(tiles[0], []) if s < TILES and s + n <= TILES and fits(s, tiles)
+                     and any(s + k in shown for k in range(n))]
+            if len(spots) == 1:
+                return spots[0]
+            return dest if here else None  # the same tiles where they were, though nothing shows them
+
+        for i, a in enumerate(out):
+            # One kept as its rows (the panel can't show it as frames): its
+            # picture rows (id, "picture", from, count, onto) are matched alike.
+            for k, r in enumerate(a.get("rows") or []):
+                if len(r) < 5 or r[1].strip() != "picture" or None in (_int(r[2]), _int(r[3]), _int(r[4])):
+                    continue
+                v, n, dest = _int(r[2]), _int(r[3]), _int(r[4])
+                v2, d2 = take(v, n), draw(dest, n)
+                if v2 is None or d2 is None:
+                    counts["unmatched"] += 1
+                    missing.append([i, None, k])  # no frame to mark: the panel only counts it
+                elif (v2, d2) == (v, dest):
+                    counts["kept"] += 1
+                else:
+                    r[2], r[4] = str(v2), str(d2)
+                    counts["matched"] += 1
+            for j, f in enumerate(a.get("frames") or []):
+                for k, c in enumerate(f["copies"]):
+                    v, n, dest = c
+                    v2, d2 = take(v, n), draw(dest, n)
+                    if v2 is None or d2 is None:
+                        counts["unmatched"] += 1
+                        missing.append([i, j, k])
+                    elif (v2, d2) == (v, dest):
+                        counts["kept"] += 1
+                    else:
+                        c[0], c[2] = v2, d2
+                        counts["matched"] += 1
+        return {"animations": out, "missing": missing, **counts}
 
     @staticmethod
     def _source(v, own, state, sheet_d):

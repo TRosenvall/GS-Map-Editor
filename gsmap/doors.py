@@ -46,6 +46,10 @@ _CHECKED = {}  # game source root -> time.monotonic() of the last look
 _GENERATION = {}  # game source root -> count of changes seen to its scene sources
 _LOCK = threading.Lock()
 _EXIT_NAMES = {}  # scene_exits.h path -> {exit name: kind}
+# A script door that leaves by the kind of the square stepped on (the game's
+# step cue: the cell's code), as most towns' house doors in The Lost Age do:
+# slImportScriptSetExitRequest(state->stepCue), or through a local set from it.
+STEP_CUE = -1
 _REQUEST = "(?:" + "|".join(layout.EXIT_REQUESTS) + ")"  # a regex: either name
 _WINDOWS = {}  # (left, top, width, height) in grid cells -> its cells, as DoorEditor._window gives them
 
@@ -102,22 +106,205 @@ def _scan(path):
         if re.search(rf"{_REQUEST}\(\s*{m.group(2)}\s*\)", m.group(3)):
             helpers.add(m.group(1))
     call = re.compile(r"\b(" + "|".join(sorted(helpers)) + r")\(\s*(\w+)\s*\)")
+    cue_call = re.compile(r"\b(?:" + "|".join(sorted(helpers)) + r")\(\s*(\*?\s*\w+(?:\s*->\s*\w+)?)\s*\)")
+
+    def step_cue(body, asks=None):
+        """Whether the function asks for the kind of the square stepped on (in
+        `asks`, the part of its body to look in, if not all of it)."""
+        for arg in cue_call.findall(body if asks is None else asks):
+            a = re.sub(r"\s", "", arg)
+            if a.endswith("->stepCue"):
+                return True
+            v = a.lstrip("*")
+            if "->" not in v and re.search(rf"\b{v}\s*=\s*&?[^;=]*->\s*stepCue\s*;", body):  # state->stepCue, or a cast's
+                return True
+        return False
     numbers = {**_exit_names(path), **_named_numbers(helper_text)}
 
     def kind_of(word):
         return int(word, 0) if re.fullmatch(r"\d+|0x[0-9a-fA-F]+", word) else numbers.get(word)
 
-    funcs, docs = {}, {}
+    scene_names = _scene_id_names(path)
+    funcs, docs, by_scene, calls, always = {}, {}, {}, {}, {}
     # A script's comment is the // lines right above it (/// before alchemy d9f01a96fb).
-    for m in re.finditer(r"((?:^//[^\n]*\n)*)^(?:static\s+)?\w[\w\s\*]*?\b(\w+)\s*\([^;{)]*\)\s*\{(.*?)^\}",
+    for m in re.finditer(r"((?:^//[^\n]*\n)*)^(?:static\s+)?\w[\w\s\*]*?\b(\w+)\s*\(([^;{)]*)\)\s*\{(.*?)^\}",
                          text, re.S | re.M):
-        kinds = {kind_of(k) for _, k in call.findall(m.group(3))} - {None}
-        if kinds and m.group(2) not in helpers:
-            funcs[m.group(2)] = kinds
+        name, body = m.group(2), m.group(4)
         if m.group(1):
-            docs[m.group(2)] = " ".join(re.sub(r"^///?", "", l).strip() for l in m.group(1).splitlines()).strip()
-    _FILE_CACHE[path] = (mtime, tables, funcs, docs, text)
+            docs[name] = " ".join(re.sub(r"^///?", "", l).strip() for l in m.group(1).splitlines()).strip()
+        if name in helpers:
+            continue
+        # Each request is one source of kinds: {scene name, or None for any other scene: kinds}.
+        # Those asked for outside any test (if, loop, switch) are the ones it always asks for.
+        top = [s for s, conds in _statements(body) if not conds]
+        said = "\n".join(top)
+        sources, always[name] = [], []
+        for _, k in call.findall(body):
+            if kind_of(k) is not None:
+                src = {None: {kind_of(k)}}
+            else:  # a local the script sets: exit = MIKASALLA_NORTH_CHAMBER_HOLE
+                src = _local_exit(body, m.group(3), k, kind_of, scene_names)
+                if not src:
+                    continue
+            sources.append(src)
+            if re.search(rf"\b(?:{'|'.join(sorted(helpers))})\(\s*{k}\s*\)", said):
+                always[name].append(src)
+        if step_cue(body):
+            sources.append({None: {STEP_CUE}})
+            if step_cue(body, said):
+                always[name].append({None: {STEP_CUE}})
+        if sources:
+            by_scene[name] = sources
+        # A script that always ends in another of the file's that always leaves is a door
+        # too, as each way onto Mikasalla's ladder ends in scMikasallaClimbDownLadder();
+        # one that leaves only sometimes (a seal opening the last of four) doesn't make
+        # a pushed statue a door, nor does one called under a test (a yes to a question).
+        calls[name] = {c.group(1) for s in top for c in [re.fullmatch(r"\s*(\w+)\(\s*\)\s*;\s*", s)] if c} - {name}
+    changed = True
+    while changed:
+        changed = False
+        for name, callees in calls.items():
+            for c in sorted(callees & always.keys()):
+                for src in always[c]:
+                    if src not in always[name]:
+                        always[name].append(src)
+                        by_scene.setdefault(name, []).append(src)
+                        changed = True
+    scene_kinds = {}  # function -> {scene name, or None for the rest: kinds}, where the scene decides
+    for name, sources in by_scene.items():
+        funcs[name] = {k for src in sources for ks in src.values() for k in ks}
+        keys = {key for src in sources for key in src} - {None}
+        if keys:
+            scene_kinds[name] = {key: {k for src in sources for k in src.get(key, src.get(None, ()))}
+                                 for key in keys | {None}}
+    _FILE_CACHE[path] = (mtime, tables, funcs, docs, text, scene_kinds)
     return _FILE_CACHE[path]
+
+
+_SCENE_ID_NAMES = {}  # scene_ids.h path -> {"SCENE_MIKASALLA": "Mikasalla"}
+_SCENE_IS = re.compile(r"\s*MainRoutineStateWork\s*\.\s*next\s*==\s*(SCENE_\w+)\s*")
+
+
+def _scene_id_names(path):
+    """{SCENE_ name: scene name} from scene_ids.h, for a scene source at `path`:
+    #define SCENE_MIKASALLA ((Sint32)&SceneIdMikasalla)."""
+    header = os.path.join(path.split(f"/{layout.SRC}/")[0], os.path.dirname(layout.EXIT_NAMES), "scene_ids.h")
+    if header not in _SCENE_ID_NAMES:
+        text = open(header, encoding="utf-8").read() if os.path.exists(header) else ""
+        _SCENE_ID_NAMES[header] = dict(re.findall(r"^#define\s+(SCENE_\w+)\s+\(\(\w+\)\s*&SceneId(\w+)\)", text, re.M))
+    return _SCENE_ID_NAMES[header]
+
+
+def _statements(body):
+    """[(statement, [the tests round it])] of a C function body, each test
+    ("if", its condition), ("else", the condition of the if it follows) or
+    ("other", ...) for a loop or switch. Just enough C for scene scripts."""
+    body = re.sub(r"/\*.*?\*/|//[^\n]*", " ", body, flags=re.S)
+    out, n = [], len(body)
+
+    def skip(i):
+        while i < n and body[i].isspace():
+            i += 1
+        return i
+
+    def parens(i):  # body[i] == "(": (what's inside, the index past it)
+        depth = 0
+        for j in range(i, n):
+            depth += {"(": 1, ")": -1}.get(body[j], 0)
+            if depth == 0:
+                return body[i + 1:j], j + 1
+        return body[i + 1:], n
+
+    def statement(i, conds):
+        i = skip(i)
+        if i >= n:
+            return n
+        if body[i] == "}":  # one too many: step past it
+            return i + 1
+        if body[i] == "{":
+            i = skip(i + 1)
+            while i < n and body[i] != "}":
+                i = skip(statement(i, conds))
+            return i + 1
+        kw = re.match(r"(if|for|while|switch|do)\b", body[i:i + 8])
+        word = kw.group(1) if kw else None
+        if word in ("if", "for", "while", "switch"):
+            j = skip(i + len(word))
+            if j < n and body[j] == "(":
+                test, j = parens(j)
+                if word != "if":
+                    return statement(j, conds + [("other", test)])
+                j = statement(j, conds + [("if", test)])
+                k = skip(j)
+                if re.match(r"else\b", body[k:k + 5]):
+                    j = statement(k + 4, conds + [("else", test)])
+                return j
+        if word == "do":
+            j = statement(i + 2, conds + [("other", "")])
+            return statement(j, conds)  # the while (...); after it
+        depth, j = 0, i  # a plain statement, to its ";" (an initializer's braces and all)
+        while j < n and not (body[j] == ";" and depth == 0):
+            depth += {"(": 1, ")": -1, "{": 1, "}": -1}.get(body[j], 0)
+            if depth < 0:  # the "}" closing the block: a statement without its ";"
+                out.append((body[i:j], conds))
+                return j
+            j += 1
+        out.append((body[i:j + 1], conds))
+        return j + 1
+
+    i = 0
+    while i < n:
+        i = skip(statement(i, []))
+    return out
+
+
+def _local_exit(body, params, var, kind_of, scene_names):
+    """{scene name: kinds, None: kinds in any other scene} a function's own
+    local `var` holds when the function asks for that exit, as Mikasalla's
+    ladder sets it: exit = A, or exit = B when MainRoutineStateWork.next is
+    SCENE_... (if/else if/else). None when it is a parameter, is set from
+    anything but an exit kind, or is set under any other test (a flag, where
+    the party stands): which exit it takes then can't be told."""
+    if re.search(rf"\b{var}\b", params):
+        return None
+    statements = _statements(body)
+    if not any(re.fullmatch(rf"(?!return\b)(?:const\s+)?[A-Za-z_]\w*\s+\**\s*{var}\s*(?:=[^=].*)?;", s.strip(), re.S)
+               for s, _ in statements):
+        return None  # not declared here: a global or a field
+    out, saw_scene = {None: set()}, False
+    for stmt, conds in statements:
+        s = re.sub(r"\s+", " ", stmt).strip()
+        if not re.search(rf"\b{var}\b", s):
+            continue
+        if re.search(rf"&\s*{var}\b|\b{var}\s*(?:\+\+|--|[-+*/%|&^]=|<<=|>>=)|(?:\+\+|--)\s*{var}\b", s):
+            return None  # changed some other way
+        m = re.fullmatch(rf"(?:(?:const\s+)?[A-Za-z_]\w*\s+\**\s*)?{var}\s*=\s*(\w+)\s*;", s)
+        if m is None:
+            if re.search(rf"\b{var}\s*=[^=]", s):
+                return None  # set from something else
+            continue  # read: the request itself, a test
+        kind = kind_of(m.group(1))
+        if kind is None:
+            return None
+        scene = None
+        for c, test in conds:
+            t = _SCENE_IS.fullmatch(test)
+            if c == "other" or t is None or t.group(1) not in scene_names:
+                return None
+            if c == "if":
+                if scene is not None:
+                    return None
+                scene = scene_names[t.group(1)]
+        if scene is not None:
+            saw_scene = True
+            out.setdefault(scene, set()).add(kind)
+        elif conds:  # the else of every scene's test
+            out[None].add(kind)
+        elif saw_scene:
+            return None  # set for every scene after one scene's own: keep it simple
+        else:
+            out[None] = {kind}  # wins over what came before
+    return out if any(out.values()) else None
 
 
 def _source_text(path):
@@ -289,16 +476,24 @@ def _scene_files(tbs, overlay):
     return [p for p in _sources(tbs) if _FILE_CACHE[p][1] & names]
 
 
-def _script_index(path):
-    """{function: exit kinds} of a source _scene_files just gave."""
-    return _FILE_CACHE[path][2]
+def _script_index(path, scene=None):
+    """{function: exit kinds} of a source _scene_files just gave; with a scene
+    (its name), the kinds a script asks for there, where that depends on the
+    scene it runs in (Mikasalla's ladder), else every kind it can ask for."""
+    funcs = _FILE_CACHE[path][2]
+    if scene is None:
+        return funcs
+    by_scene = _FILE_CACHE[path][5]
+    return {name: by_scene[name].get(scene, by_scene[name][None]) if name in by_scene else kinds
+            for name, kinds in funcs.items()}
 
 
-def script_exit_kinds(tbs, overlay):
-    """{function address: exit kinds it asks for} for an overlay's scene scripts."""
+def script_exit_kinds(tbs, overlay, scene=None):
+    """{function address: exit kinds it asks for} for an overlay's scene
+    scripts; with a scene's name, those it asks for in that scene."""
     by_name = {}
     for path in _scene_files(tbs, overlay):
-        by_name.update(_script_index(path))
+        by_name.update(_script_index(path, scene))
     return {addr & ~1: sorted(by_name[name]) for name, (addr, _, typ) in overlay.symbols.items()
             if typ == "FUNC" and name in by_name}
 
@@ -332,17 +527,18 @@ class DoorEditor(SceneEditor):
             return cells
         return self.project._parsed(info.grid_path(), scan, key=key)
 
-    def _script_kinds(self, overlay):
+    def _script_kinds(self, overlay, scene=None):
         """{function address: exit kinds it asks for} for the overlay's scene
-        scripts, read from the scene's C source: Import_EventSetExitRequest(k)."""
+        scripts, read from the scene's C source: Import_EventSetExitRequest(k).
+        With a scene's name, those it asks for in that scene."""
         # Kept with this build of the overlay (a build moves its functions) until
         # the scene sources change.
-        key = ("script-kinds", self.project.tbs, sources_generation(self.project.tbs))
+        key = ("script-kinds", self.project.tbs, sources_generation(self.project.tbs), scene)
         if key in overlay.memo:
             return overlay.memo[key]
         by_name = {}
         for path in _scene_files(self.project.tbs, overlay):
-            for name, kinds in _script_index(path).items():
+            for name, kinds in _script_index(path, scene).items():
                 by_name[name] = kinds
         out = {}
         for name, (addr, _, typ) in overlay.symbols.items():
@@ -351,10 +547,13 @@ class DoorEditor(SceneEditor):
         overlay.memo[key] = out
         return out
 
-    def _exit_kind(self, event_tables, code):
+    def _exit_kind(self, event_tables, code, scene_id=None):
         """(kind, scripted) of the door with this trigger, or (None, False).
         As Scene_RunStepTriggerOrExit: a touch event runs first (a script door when
-        its function asks for exactly one exit kind), else the EVENT_EXIT row."""
+        its function asks for exactly one exit kind), else the EVENT_EXIT row.
+        scene_id: the scene the door is in, for scripts whose exit depends on it."""
+        sc = next((s for s in self.scenes.scenes if s["id"] == scene_id), None) if scene_id is not None else None
+        scene = sc["name"] if sc else None
         for touch in (True, False):
             for o, _, rows in event_tables:
                 for r in rows:
@@ -365,7 +564,9 @@ class DoorEditor(SceneEditor):
                     if touch and r["control"] & 0xF == EVENT_TOUCH and r["value"]:
                         if r["value"] < 0x10000:
                             return None, False  # shows a message
-                        kinds = self._script_kinds(o).get(r["value"] & ~1, [])
+                        kinds = self._script_kinds(o, scene).get(r["value"] & ~1, [])
+                        if kinds == [STEP_CUE]:  # leaves by the square's own code
+                            return code, True
                         return (kinds[0], True) if len(kinds) == 1 else (None, False)
                     if not touch and r["control"] & 0xF == EVENT_EXIT:
                         return r["value"], False
@@ -443,7 +644,7 @@ class DoorEditor(SceneEditor):
                 continue
             doors = []
             for code in sorted(cells):
-                kind, scripted = self._exit_kind(events, code)
+                kind, scripted = self._exit_kind(events, code, sc["id"])
                 if kind is None:
                     continue
                 ex = self._destination(exits, sc["id"], kind)
@@ -508,7 +709,7 @@ class DoorEditor(SceneEditor):
         overlays = [self.scenes.overlay(sc["overlay"])]
         ov = Overrides(self.project.root)
         events = self._tables(overlays, ov, "events", scene_ids={scene_id})
-        kind = code if by_kind else self._exit_kind(events, code)[0]
+        kind = code if by_kind else self._exit_kind(events, code, scene_id)[0]
         if kind is None:
             raise ValueError(tr("that isn't a door in this scene"))
         exits = self._tables(overlays, ov, "exits", scene_ids={scene_id})
@@ -565,7 +766,7 @@ class DoorEditor(SceneEditor):
         overlays = self._overlays(info, scene_id)
         ov = Overrides(p.root)
         events = self._tables(overlays, ov, "events", scene_ids={scene_id})
-        kind, scripted = self._exit_kind(events, code)
+        kind, scripted = self._exit_kind(events, code, scene_id)
         if kind is None:
             raise ValueError(tr("that isn't a door in this scene"))
         if scripted:

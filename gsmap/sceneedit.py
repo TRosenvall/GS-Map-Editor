@@ -100,6 +100,25 @@ class SceneEditor:
     def _map_scene_ids(self, info):
         return {s["id"] for s in self.scenes.for_rows(info.gmaps_rows())}
 
+    def event_codes(self, info):
+        """The cell codes the map's scenes' events start from (doors, signs,
+        things stepped on). A square's walkability is its code: painting a wall
+        over one loses the event."""
+        ov = self._read_overrides()
+        out = set()
+        for sid in self._map_scene_ids(info):
+            try:
+                tables = self._tables(self._overlays(info, sid), ov, "events", need=False, scene_ids={sid})
+            except (ValueError, FileNotFoundError, StopIteration, KeyError):
+                continue
+            for _, _, rows in tables:
+                for r in rows:
+                    if r["control"] == EVENTS_END:
+                        break
+                    if r["trigger"] in layout.EVENT_CODES:
+                        out.add(r["trigger"])
+        return sorted(out)
+
     def _tables(self, overlays, ov, kind, need=True, scene_ids=None):
         """[(overlay, symbol, rows as the mod build sees them)] for every table
         of `kind`, or with scene_ids only the ones those scenes can load: one
@@ -145,7 +164,12 @@ class SceneEditor:
         tables = gridmod.is_table_grid(info.grid_path())  # the behaviour has its own table since 2026-11-25
         path = gridmod.table_paths(info.grid_path())["grid_behavior"] if tables else info.grid_path()
         rel = os.path.relpath(path, root)
-        base = patch.base_commit(root)
+        from .setup import load_settings
+        try:
+            settings = load_settings()
+        except (OSError, ValueError):
+            settings = None
+        base = patch.base_commit(root, settings)
         shown = subprocess.run(["git", "-C", root, "show", f"{base}:{rel}"], capture_output=True) if base else None
         if shown is not None and shown.returncode == 0:
             try:

@@ -509,6 +509,10 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
             # 0xfff cells numbered as the game numbers them at load
             "blocks": project.resolved_blocks(info) if planes["metatile"] else None,
         }
+        try:  # squares the Walkability tool leaves alone: their value is an event's code
+            out["event_codes"] = DoorEditor(project, scenes(), names).event_codes(info)
+        except (OSError, ValueError, KeyError):
+            out["event_codes"] = []
         if not project.has_markers(info) and layout.GAME == "tla":
             # Its treasure, one marker per scene point a row stands on (gsmap.treasure).
             te = ChestEditor(project, None, names).treasure()
@@ -875,6 +879,11 @@ def make_handler(project, token=None, local_only=True, switch_game=None):
                     res = info.resources or {}
                     d["sheets"] = [k for k, label in (("d", res.get("sheet_d")),) + tuple(
                         (str(b + 1), lab) for b, lab in enumerate(res.get("blocks") or [])) if project.label_path(label)]
+                    # ?for=<place>: being copied there, its copies matched to that place's tiles.
+                    target = parse_qs(urlsplit(self.path).query).get("for", [None])[0]
+                    if target in project.maps and d["editable"]:
+                        d["adapted"] = tileanimmod.TileAnimations(project).adapt(info, project.maps[target],
+                                                                                 d["animations"])
                     return self.send_json(d)
                 m = re.fullmatch(r"/api/map/(\w+)/animation-copy\.png", path)
                 if m and m.group(1) in project.maps:

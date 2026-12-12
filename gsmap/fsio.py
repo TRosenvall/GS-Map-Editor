@@ -158,6 +158,20 @@ def _forget_build_lists(path):
             os.remove(name)
 
 
+def _remove_empty_parents(path):
+    """A file the action made may have needed new folders (a mod brought in,
+    a new picture): once it's taken away, folders it leaves empty go too. Only
+    empty ones, so this stops at the first folder holding anything, and never
+    climbs past a checkout's games folder or root."""
+    folder = os.path.dirname(path)
+    while folder and os.path.basename(folder) != "games" and not os.path.exists(os.path.join(folder, ".git")):
+        try:
+            os.rmdir(folder)
+        except OSError:
+            return
+        folder = os.path.dirname(folder)
+
+
 def _restore(folder, kept):
     """Put files back. A file already right is left alone (it may be locked, and
     a build needn't redo it); every other file is tried before a failure is raised."""
@@ -168,6 +182,7 @@ def _restore(folder, kept):
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(path)
                 _forget_build_lists(path)
+                _remove_empty_parents(path)
             elif not _same(path, os.path.join(folder, name)):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 _copy(os.path.join(folder, name), path + ".restoring")

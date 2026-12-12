@@ -432,8 +432,10 @@ class Palettes:
         if len(got) < n:
             raise ValueError(tr("That palette has {got} colours; this one needs {n}.", got=len(got), n=n))
         got = got[:n]
-        new = [snap(c) for c in got]
-        return [list(c) for c in new], {"changed": sum(1 for a, b in zip(old, new) if tuple(a) != b),
+        # As set_colours: a colour brought back as it was stays exactly that, even
+        # one the game would show rounded; only changed ones are put to the game's.
+        new = [tuple(a[:3]) if tuple(c[:3]) == tuple(a[:3]) else snap(c) for a, c in zip(old, got)]
+        return [list(c) for c in new], {"changed": sum(1 for a, b in zip(old, new) if tuple(a[:3]) != b),
                                         "rounded": sum(1 for a, b in zip(got, new) if tuple(a[:3]) != b)}
 
 

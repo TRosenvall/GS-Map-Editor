@@ -41,6 +41,7 @@
   #animEdit th { color: var(--muted, #8b93a3); font-weight: normal; }
   #animEdit .an-copy { background: #0b0c0f; border: 1px solid var(--line, #2c313b); border-radius: 3px; padding: 2px;
     cursor: pointer; margin-right: 4px; }
+  #animEdit .an-copy.miss { border-color: var(--bad, #e06c6c); border-style: dashed; }
   #animEdit .an-copy.on { border-color: var(--accent, #e0b84a); box-shadow: 0 0 0 1px var(--accent, #e0b84a); }
   #animEdit .an-copy img { height: 24px; image-rendering: pixelated; display: block; }
   #animEdit input[type=number] { width: 64px; background: var(--bg, #15171c); color: var(--text, #e3e6ec);
@@ -256,8 +257,8 @@
       <table><tr><th>${esc(T('Frame'))}</th><th>${esc(T('Tiles it copies (click to pick others)'))}</th><th>${esc(T('Shown for'))}</th><th></th></tr>
       ${a.frames.map((f, i) => `<tr>
         <td>${i + 1}</td>
-        <td>${f.copies.map((c, k) => `<button class="an-copy${E.pick && E.pick.f === i && E.pick.k === k ? ' on' : ''}" data-a="pick" data-f="${i}" data-k="${k}"
-            title="${esc(T('{n} tile(s) from tile {from} to tile {to}', { n: c[1], from: c[0], to: c[2] }))}">
+        <td>${f.copies.map((c, k) => `<button class="an-copy${E.pick && E.pick.f === i && E.pick.k === k ? ' on' : ''}${E.miss && E.miss.has(c) ? ' miss' : ''}" data-a="pick" data-f="${i}" data-k="${k}"
+            title="${esc((E.miss && E.miss.has(c) ? T('Pick this again: the editor couldn\'t find where it goes in this place.') + ' ' : '') + T('{n} tile(s) from tile {from} to tile {to}', { n: c[1], from: c[0], to: c[2] }))}">
             <img data-src="/api/map/${map}/animation-copy.png?value=${c[0]}&count=${c[1]}&dest=${c[2]}" alt=""></button>`).join('')}</td>
         <td><input type="number" min="1" max="65535" data-t="${i}" value="${f.ticks}"> <span class="an-meta">${esc(T('60ths of a second ({s} s)', { s: seconds(f.ticks) }))}</span></td>
         <td style="white-space:nowrap">
@@ -310,7 +311,7 @@
     }
     const marks = () => {
       if (!img.naturalWidth) return;
-      const scale = 512 / img.naturalWidth;
+      const scale = 512 / img.naturalWidth, cols = Math.max(1, img.naturalWidth / 8);  // tiles a row: 32 most, 2 the blank map's
       img.style.height = img.naturalHeight * scale + 'px';
       if (back) { [img.parentNode.scrollTop, img.parentNode.scrollLeft] = back; back = null; }
       img.parentNode.querySelectorAll('.mark').forEach(m => m.remove());
@@ -318,7 +319,7 @@
         for (let k = 0; k < c[1]; k++) {
           const tt = t + k, m = document.createElement('div');
           m.className = 'mark';
-          Object.assign(m.style, { left: (tt % 32) * 8 * scale + 'px', top: Math.floor(tt / 32) * 8 * scale + 'px',
+          Object.assign(m.style, { left: (tt % cols) * 8 * scale + 'px', top: Math.floor(tt / cols) * 8 * scale + 'px',
             width: 8 * scale - 4 + 'px', height: 8 * scale - 4 + 'px' });
           img.parentNode.appendChild(m);
         }
@@ -327,11 +328,12 @@
         if (!E || E.busy) return;
         const r = img.getBoundingClientRect();
         const tx = Math.floor((e.clientX - r.left) / (8 * scale)), ty = Math.floor((e.clientY - r.top) / (8 * scale));
-        const tile = ty * 32 + tx;
+        const tile = ty * cols + tx;
         if (tile + c[1] > (img.naturalWidth / 8) * (img.naturalHeight / 8)) return say(T('Not enough tiles there: pick one further up.'), 'err');
         const nv = tileOf(p.sheet, tile);
         if (p.to && nv >= SHEET_D) return;
         if (p.to) c[2] = nv; else c[0] = nv;
+        if (E.miss) E.miss.delete(c);  // picked again
         changed();
       };
     };
@@ -373,15 +375,27 @@
     if (act === 'copyFrom') {
       const n = E.root.querySelector('[data-f=from]').value, mine = E;
       E.busy = true; b.disabled = true;
-      const r = await call(`/api/map/${encodeURIComponent(n)}/animations`);
+      const r = await call(`/api/map/${encodeURIComponent(n)}/animations?for=${encodeURIComponent(E.o.map)}`);
       if (E !== mine) return;
       E.busy = false; b.disabled = false;
       if (r.error || !r.editable) return say(r.error || r.why, 'err');
       if (!r.animations.length) return say(T('That place has no animations to copy.'), 'err');
-      E.anims = copyOf(r.animations); E.sel = 0; E.pick = null;
+      // Matched to this place's tiles by their pixels (tileanim.adapt): this place may number them otherwise.
+      const fit = r.adapted || { animations: r.animations, matched: 0, unmatched: 0 };
+      E.anims = copyOf(fit.animations); E.sel = 0; E.pick = null;
+      // The copies to pick again, marked in the frame list until they are.
+      E.miss = new Set((fit.missing || []).map(([i, f, k]) => E.anims[i] && E.anims[i].frames[f] && E.anims[i].frames[f].copies[k]).filter(Boolean));
       changed();
       E.anims.forEach(preview);
-      return say(T('These are {place}\'s animations: save to give this place a copy.', { place: (E.o.placeName && E.o.placeName(n)) || n }));
+      const place = (E.o.placeName && E.o.placeName(n)) || n;
+      if (fit.unmatched) {
+        return say(T('These are {place}\'s animations. {n} of their copies use tiles this place doesn\'t have, or has in more than one spot: pick those again, then save.',
+          { place, n: fit.unmatched }), 'err');
+      }
+      if (fit.matched) {
+        return say(T('These are {place}\'s animations, moved onto this place\'s own tiles where it numbers them otherwise: save to give this place a copy.', { place }));
+      }
+      return say(T('These are {place}\'s animations: save to give this place a copy.', { place }));
     }
     if (act === 'add') {
       const used = new Set(E.anims.map(x => x.id));

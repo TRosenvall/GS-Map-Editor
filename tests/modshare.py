@@ -168,6 +168,10 @@ try:
           sorted(set(tree(fresh).items()) ^ set(before.items())))
     check("after Undo, git sees the copy as it was", git(fresh, "status", "--porcelain") == "",
           git(fresh, "status", "--porcelain"))
+    check("after Undo, no empty folder is left where it made new ones",
+          not os.path.exists(os.path.join(fresh, "games/tbs/src/new"))
+          and not os.path.exists(os.path.join(fresh, "games/tbs/src/mod"))
+          and os.path.isdir(os.path.join(fresh, "games/tbs/src/game")))
     fsio.redo_last(history, fresh)
     check("Redo brings it back", {k: v for k, v in tree(fresh).items() if k.startswith("games/tbs/")} == shared)
 

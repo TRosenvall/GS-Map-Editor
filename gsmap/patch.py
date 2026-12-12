@@ -202,6 +202,35 @@ def git(root, *args):
     return p.stdout.strip() if p.returncode == 0 else None
 
 
+def git_show_many(root, base, rels):
+    """{rel: its text at commit `base`, or None where it isn't there}, from
+    one git process however many there are; None when git can't be asked."""
+    rels = [r for r in dict.fromkeys(rels) if r and "\n" not in r]
+    if not rels:
+        return {}
+    try:
+        p = subprocess.run(["git", "-C", root, "cat-file", "--batch"], capture_output=True,
+                           input="".join(f"{base}:{r}\n" for r in rels).encode("utf-8"), timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0:
+        return None
+    out, data, at = {}, p.stdout, 0
+    for rel in rels:
+        end = data.find(b"\n", at)
+        if end < 0:
+            break
+        head = data[at:end].split()
+        at = end + 1
+        if len(head) == 3 and head[1] == b"blob" and head[2].isdigit():
+            size = int(head[2])
+            out[rel] = data[at:at + size].decode("utf-8", errors="replace")
+            at += size + 1  # the blob and its newline
+        else:
+            out[rel] = None  # "<name> missing", or not a file
+    return out
+
+
 def base_commit(root, settings=None):
     """The alchemy commit the mod starts from: chosen at setup, else where the
     checkout's branch left the commit this editor is pinned to (the pin itself,

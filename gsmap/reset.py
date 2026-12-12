@@ -276,12 +276,18 @@ def _restore_scene_code(project, scenes, mine, info=None):
 
 
 def world_files(root):
-    """The files reset_world puts back whole: the world's blocks, cells and
-    walkability, and its town icons' table (The Lost Age's places, moved and
+    """The files reset_world puts back whole: the world's blocks, cells,
+    walkability and colours, and its town icons' table (The Lost Age's places, moved and
     added in the main program's table) or the pause-screen map's markers the
     editor gives added icons (The Broken Seal's map_screen_markers.c; the
     older scripts.s, which the editor never writes, is left alone)."""
     files = [layout.WORLD_BLOCKS, layout.first_existing(root, layout.WORLD_CELLS), layout.first_existing(root, layout.WORLD_COLLISION)]
+    # Its colours (the Colours panel's "world:S"), one palette a graphics set.
+    from . import palfile
+    for s in (layout.WORLD_SETS or {}).values():
+        path = palfile.source(os.path.join(root, layout.WORLD_GRAPHICS), s[2])
+        if os.path.exists(path):
+            files.append(os.path.relpath(path, root))
     if layout.WORLD_PLACES:
         files.append(layout.places_table(root))
     else:

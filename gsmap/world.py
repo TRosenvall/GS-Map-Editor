@@ -1380,7 +1380,12 @@ def _stock_marker_rows(project, scenes, numbers, stock):
         return 0
     _, text, rows, _ = table
     rel = layout.first_existing(project.root, layout.AREA_MARKERS)
-    base = patch.base_commit(project.root)
+    from .setup import load_settings
+    try:
+        settings = load_settings()
+    except (OSError, ValueError):
+        settings = None
+    base = patch.base_commit(project.root, settings)
     if base:
         shown = subprocess.run(["git", "-C", project.root, "show", f"{base}:{rel}"], capture_output=True)
         if shown.returncode == 0:

@@ -22,7 +22,7 @@ from PIL import Image  # noqa: E402
 from copies import mirror, untouched  # noqa: E402
 from gsmap import fsio, layout  # noqa: E402
 from gsmap.project import Project  # noqa: E402
-from gsmap.tileanim import TileAnimations  # noqa: E402
+from gsmap.tileanim import SHEET_D, TILES, TileAnimations  # noqa: E402
 
 source = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/gs_project/alchemy-test")
 same_source = untouched(source)
@@ -184,6 +184,91 @@ def new_tables(game, real, T, donor):
                   and open(bcontents, "rb").read() == bbefore)
         else:
             print(f"skip {game}: no place drawn with another place's table")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def adapting(game, real, T, donor):
+    """Copying another place's animations matches each copy's tiles by their
+    pixels (TileAnimations.adapt): a place drawn with the same sheets keeps
+    every number; one whose tiles stand elsewhere gets them renumbered; a copy
+    the place has no tiles like is left as it is and named to pick again."""
+    anims = T.read(donor)["animations"]
+    sharer = next((m for m in real.maps.values() if m.number != donor.number
+                   and T.path(m) == T.path(donor) and m.resources == donor.resources), None)
+    if sharer is not None:
+        r = T.adapt(donor, real.maps[sharer.number], anims)
+        check(f"{game}: copied to a place with the same tiles, every copy keeps its numbers ({sharer.number})",
+              r["animations"] == anims and not r["matched"] and not r["unmatched"] and not r["missing"], r)
+    first = next(iter(real.maps))
+
+    def own_sheets(m):
+        """The one folder all of m's sheets are in, or None."""
+        own, _, d = T._tiles(m)
+        dirs = {os.path.dirname(os.path.abspath(p)) for p in own + [d] if p}
+        return dirs.pop() if len(dirs) == 1 and all(own + [d]) else None
+    bare = next((m for m in real.maps.values() if m.number not in (first, donor.number) and own_sheets(m)
+                 and own_sheets(m) != own_sheets(donor)), None)
+    if bare is None:
+        return print(f"skip {game}: no other place with sheets of its own to copy animations to")
+    tmp = tempfile.mkdtemp(prefix="gsmap-tileanim-adapt-")
+    try:
+        mirror(source, tmp, [os.path.relpath(own_sheets(bare), source)])
+        project = Project(tmp)
+        A = TileAnimations(project)
+        info, dinfo = project.maps[bare.number], project.maps[donor.number]
+        src_at = A._tile_set(dinfo)[0]
+        at, shown, _, _ = A._tile_set(info)
+        own, _, sheet_d = A._tiles(info)
+        if not all(p and real_folder(p, tmp) for p in own + [sheet_d]):
+            return print(f"skip {game}: {bare.number} draws with another place's sheets")
+        # The donor's first copy, planted in the bare place's own sheets at other numbers.
+        a0 = next(i for i, a in enumerate(anims) if a["frames"])
+        v, n, dest = anims[a0]["frames"][0]["copies"][0]
+        pics, under = [src_at(v + k) for k in range(n)], [src_at(dest + k) for k in range(n)]
+        spot = next(s for s in sorted(shown) if s != dest and s + n <= TILES and (512 + s) // 512 == (512 + s + n - 1) // 512)
+        d_tiles = len(A._raw_tiles(sheet_d))
+        pic_at = SHEET_D + d_tiles - n  # the last tiles of its sheet D
+
+        def plant(path, index, tile):
+            img = Image.open(path)
+            img.load()
+            x, y = (index % 32) * 8, (index // 32) * 8
+            for k, b in enumerate(tile):
+                img.putpixel((x + k % 8, y + k // 8), b)
+            img.save(path)
+        for k in range(n):
+            b, t = divmod(512 + spot + k, 512)
+            plant(own[b - 1], t, under[k])
+            plant(sheet_d, pic_at - SHEET_D + k, pics[k])
+        project = Project(tmp)
+        A = TileAnimations(project)
+        info = project.maps[bare.number]
+        r = A.adapt(project.maps[donor.number], info, anims)
+        got = r["animations"][a0]["frames"][0]["copies"][0]
+        at = A._tile_set(info)[0]
+        check(f"{game}: copied to a place whose tiles stand elsewhere, the copy draws where its tiles are ({spot})",
+              got[2] == spot and got[1] == n, (got, spot))
+        check(f"{game}: and takes pictures that look the same",
+              [at(got[0] + k) for k in range(n)] == pics, got)
+        check(f"{game}: copies the place has no tiles like are left as they are and named",
+              r["unmatched"] == len(r["missing"]) and all(
+                  r["animations"][i]["frames"][j]["copies"][k] == anims[i]["frames"][j]["copies"][k]
+                  for i, j, k in r["missing"]) and [a0, 0, 0] not in r["missing"], r["missing"][:5])
+        # An animation the panel keeps as its rows (it can't show it as frames):
+        # its picture rows are renumbered just as the frames' copies are.
+        raw = dict(anims[a0], frames=[], loop=None, rows=A._rows(anims[a0], 1))
+        r2 = A.adapt(project.maps[donor.number], info, [raw])
+        pictures = lambda rows: [r[2:5] for r in rows if r[1] == "picture"]  # noqa: E731
+        check(f"{game}: kept as rows, its picture rows are renumbered as its frames are",
+              pictures(r2["animations"][0]["rows"]) == pictures(A._rows(r["animations"][a0], 1))
+              and pictures(r2["animations"][0]["rows"])[0] == [str(got[0]), str(n), str(spot)], r2)
+        check(f"{game}: and its unmatched ones are counted",
+              r2["unmatched"] == sum(1 for i, _, _ in r["missing"] if i == a0)
+              and all(j is None for _, j, _ in r2["missing"]), (r2["unmatched"], r2["missing"][:5]))
+        rel = lambda path, root: path and os.path.relpath(path, root)  # noqa: E731
+        check(f"{game}: adapting reads, never writes: the place's table is as it was",
+              rel(A.path(info), tmp) == rel(T.path(bare), source))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -419,6 +504,7 @@ for game in layout.games(source):
         shutil.rmtree(tmp, ignore_errors=True)
 
     new_tables(game, real, T, place)
+    adapting(game, real, T, place)
 
 
 check("the real source is untouched", same_source())

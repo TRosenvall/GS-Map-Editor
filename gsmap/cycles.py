@@ -104,25 +104,74 @@ class Cycles:
             ov.data[KEY] = kept
         else:
             ov.data.pop(KEY, None)
+        if cycles and self.scenes is not None:
+            rows_now = {n: i.gmaps_rows() for n, i in self.project.maps.items()}
+            for a, b, row, c in overlaps(self.scenes, ov, rows_now):
+                if info.number in (a, b):
+                    raise ValueError(tr("{other} is shown by a scene that shows this place too, and its moving "
+                                        "colours already move colour {c} of row {row}: they would fight over it. "
+                                        "Pick other colours.", other=b if a == info.number else a, c=c, row=row))
         if kept or os.path.exists(ov.path):  # none, and no file yet: none made for nothing
             ov.save()
         summary = generate(self.project.root, self.scenes, ov)
         return {"cycles": cycles, "enabled": summary["enabled"]}
 
 
-def _scene_cycles(scenes, overrides):
-    """{scene id: [cycles]} from every place's, the scenes of the English
-    build; a scene shown by two places with cycles gets both's."""
-    out = {}
+def place_rows(root):
+    """{place: its gMaps rows now}, or None when the places can't be read."""
+    from .project import Project
+    try:
+        return {n: info.gmaps_rows() for n, info in Project(root).maps.items()}
+    except (SystemExit, OSError, ValueError):
+        return None
+
+
+def _entries(overrides, rows_now):
+    """(place, cycles, gMaps rows) of every entry the game gets. The rows are
+    the place's as they are now (a game source update can move them); a place
+    no longer there is left out of the game, its entry kept in the file in
+    case it comes back. Without `rows_now`, the rows kept at saving."""
     for number, entry in sorted((overrides.data.get(KEY) or {}).items()):
         try:
             cycles = check(entry.get("cycles"))
         except (ValueError, AttributeError):
             continue  # a hand-damaged entry: left out of the game, kept in the file
-        rows = set(entry.get("rows") or [])
+        if rows_now is None:
+            rows = set(entry.get("rows") or [])
+        elif number in rows_now:
+            rows = rows_now[number]
+        else:
+            continue
+        yield number, cycles, rows
+
+
+def _scene_cycles(scenes, overrides, rows_now=None):
+    """{scene id: [cycles]} from every place's, the scenes of the English
+    build; a scene shown by two places with cycles gets both's."""
+    out = {}
+    for _, cycles, rows in _entries(overrides, rows_now):
         for s in scenes.for_rows(rows):
             out.setdefault(s["id"], []).extend(cycles)
     return out
+
+
+def overlaps(scenes, overrides, rows_now):
+    """[(place, other place, row, colour)]: two places one scene shows both
+    move that colour, so it would turn twice as fast, or the two fight over it."""
+    by_scene = {}
+    for number, cycles, rows in _entries(overrides, rows_now):
+        for s in scenes.for_rows(rows):
+            by_scene.setdefault(s["id"], []).append((number, cycles))
+    found = {}
+    for _, places in sorted(by_scene.items()):
+        taken = {}
+        for number, cycles in places:
+            for c in cycles:
+                for i in range(c["first"], c["last"] + 1):
+                    other = taken.setdefault((c["row"], i), number)
+                    if other != number:
+                        found.setdefault(tuple(sorted((other, number))), (c["row"], i))
+    return [(a, b, row, i) for (a, b), (row, i) in sorted(found.items())]
 
 
 # Turns colours first to last (counted from the BG palette's first) one place.
@@ -158,7 +207,8 @@ def c_code(root, scenes, overrides, skip=()):
         return [], []
     lines, cases = [], []
     turners, starters = {}, {}  # cycles -> frame function; (start-up, frame function) -> wrapper
-    for sid, cycles in sorted(_scene_cycles(scenes, overrides).items()):
+    rows_now = place_rows(root) if overrides.data.get(KEY) else None
+    for sid, cycles in sorted(_scene_cycles(scenes, overrides, rows_now).items()):
         scene = next((s for s in scenes.scenes if s["id"] == sid), None)
         if scene is None or sid in skip:
             continue

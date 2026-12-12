@@ -320,6 +320,29 @@ for game in layout.games(source):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# An older palette picture (before alchemy d35f847ff4) whose cells share palette
+# entries: changing one cell's colour changes no other.
+tmp = tempfile.mkdtemp(prefix="gsmap-palfile-")
+try:
+    path = os.path.join(tmp, "old.png")
+    img = Image.new("P", (16, 2))
+    img.putpalette([0, 0, 0, 8, 8, 8, 16, 16, 16] + [0, 0, 0] * 253)
+    for n in range(32):
+        img.putpixel((n % 16, n // 16), 1 if n in (3, 7, 20) else 2 if n == 5 else 0)
+    img.save(path)
+    want = palfile.colours(path)
+    want[7] = (248, 0, 0)       # shares entry 1 with cells 3 and 20
+    want[0] = (40, 40, 40)      # entry 0, shared by most cells
+    want[5] = (16, 16, 24)      # entry 2, its own
+    palfile.write_colours(path, want)
+    check("a picture whose cells share an entry: only the changed cells change", palfile.colours(path) == want,
+          palfile.colours(path))
+    data = open(path, "rb").read()
+    palfile.write_colours(path, palfile.colours(path))
+    check("and writing it back unchanged keeps the file", open(path, "rb").read() == data)
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
 check("the real source is untouched", same_source())
 print("all ok" if not failed else f"{failed} failed")
 sys.exit(1 if failed else 0)

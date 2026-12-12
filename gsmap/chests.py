@@ -88,8 +88,14 @@ class ChestEditor(SceneEditor):
     own, not as cell markers: gsmap.treasure answers for it, in the same shape."""
 
     def treasure(self):
-        """The Lost Age's editor, or None for The Broken Seal."""
-        return TreasureEditor(self.project, self.names, self.stock) if layout.GAME == "tla" else None
+        """The Lost Age's editor, or None for The Broken Seal: one for this
+        editor, which keeps the unmodified game's files it read (stock)."""
+        if layout.GAME != "tla":
+            return None
+        te = getattr(self, "_treasure", None)
+        if te is None or te.project is not self.project:
+            te = self._treasure = TreasureEditor(self.project, self.names, self.stock)
+        return te
 
     def _event_tables(self, info, ov):
         """The event tables of the scenes on this map, not their overlays' others."""

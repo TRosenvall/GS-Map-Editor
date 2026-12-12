@@ -48,14 +48,18 @@ HEADER = re.compile(r"(\s*scene_items\s+)(\w+)(\s*,\s*)(\S+)(\s*(?:@.*)?)$")
 ROW = re.compile(r"(\s*item\s+)([^,@]+?)\s*,\s*([^,@]+?)\s*,\s*([^,@]+?)\s*,\s*([^@]+?)(\s*(?:@.*)?)$")
 
 
-def _git_show(root, rel):
+def _base(root):
     from .patch import base_commit
     from .setup import load_settings
     try:
         settings = load_settings()
     except (OSError, ValueError):
         settings = None
-    base = base_commit(root, settings)
+    return base_commit(root, settings)
+
+
+def _git_show(root, rel, base=None):
+    base = base or _base(root)
     if not base:
         return None
     p = subprocess.run(["git", "-C", root, "show", f"{base}:{rel}"], capture_output=True)
@@ -259,12 +263,32 @@ class TreasureEditor:
     def __init__(self, project, names, stock=False):
         self.project, self.names, self.stock = project, names, stock
         self.root = project.root
+        # The unmodified game's files (stock): the commit the mod starts from and
+        # what it holds don't change while one editor (one check) uses them, and
+        # asking git again for every place made a check of every map take a minute.
+        self._base, self._shown = None, {}
+        self._scene_rows = self._symbols = None  # (key, value) kept while their files stay the same
 
     # ---- reading ------------------------------------------------------------------
 
     def _text(self, rel):
         if self.stock:
-            shown = _git_show(self.root, rel)
+            if self._base is None:
+                self._base = _base(self.root) or ""
+                if self._base:
+                    from .patch import git_show_many
+                    # Every file a check of every map asks for, in one go.
+                    paths = set()
+                    for m in self.project.maps.values():
+                        try:
+                            paths.add(self.points_path(m))
+                        except (OSError, ValueError):
+                            pass  # asked for (and answered) one by one below, if at all
+                    wanted = [layout.SCENE_ITEMS] + [os.path.relpath(p, self.root) for p in paths if p]
+                    self._shown.update(git_show_many(self.root, self._base, wanted) or {})
+            if rel not in self._shown:
+                self._shown[rel] = _git_show(self.root, rel, self._base) if self._base else None
+            shown = self._shown[rel]
             if shown is not None:
                 return shown
         with open(os.path.join(self.root, rel), encoding="utf-8") as f:
@@ -274,11 +298,29 @@ class TreasureEditor:
         return ItemsFile(self._text(layout.SCENE_ITEMS), os.path.join(self.root, layout.SCENE_ITEMS))
 
     def symbols(self, items):
-        return Symbols(self.root, items.text())
+        # The names it reads besides (enums, items, flags) are the game's own headers,
+        # which the editor doesn't change: the same items text gives the same symbols.
+        text = items.text()
+        if self._symbols is None or self._symbols[0] != text:
+            self._symbols = (text, Symbols(self.root, text))
+        return self._symbols[1]
 
     def scene_rows(self):
         """[(id, name, overlay, area, map row)] of gScenes, in order."""
-        with open(os.path.join(self.root, layout.scene_table(self.root)), encoding="utf-8") as f:
+        path = os.path.join(self.root, layout.scene_table(self.root))
+        key = []
+        for p in (path, os.path.join(self.root, layout.map_table(self.root))):  # the scenes, and the maps they name
+            try:
+                st = os.stat(p)
+                key.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                key.append(None)
+        if self._scene_rows is None or self._scene_rows[0] != key:
+            self._scene_rows = (key, self._read_scene_rows(path))
+        return list(self._scene_rows[1])
+
+    def _read_scene_rows(self, path):
+        with open(path, encoding="utf-8") as f:
             text = f.read()
         maps = map_numbers(self.root)
         out = []

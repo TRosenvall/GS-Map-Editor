@@ -22,8 +22,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from copies import mirror, untouched  # noqa: E402
 from gsmap import fsio, layout  # noqa: E402
+from gsmap.checks import Checker  # noqa: E402
 from gsmap.cycles import Cycles, check as check_cycles  # noqa: E402
 from gsmap.modgen import Overrides, generate  # noqa: E402
+from gsmap.names import Names  # noqa: E402
 from gsmap.project import Project  # noqa: E402
 from gsmap.scenes import Scenes  # noqa: E402
 
@@ -233,6 +235,47 @@ for game in layout.games(source):
         s = generate(tmp, sc, Overrides(tmp))
         check(f"{game}: a damaged entry is left out of mod.c", s["cycles"] == 0
               and "Mod_TurnColours" not in open(files[1], encoding="utf-8").read())
+
+        # The rows kept at saving may be out of date (a game source update moves
+        # them): the place's rows now are what count. A place that's gone is left out.
+        ov = Overrides(tmp)
+        ov.data["cycles"] = {info.number: {"rows": [], "cycles": mine},
+                             "NoSuchPlace": {"rows": sorted(info2.gmaps_rows()), "cycles": [
+                                 {"row": 5, "first": 2, "last": 4, "frames": 2, "forward": True}]}}
+        ov.save()
+        generate(tmp, sc, Overrides(tmp))
+        text = open(files[1], encoding="utf-8").read()
+        check(f"{game}: kept rows out of date: the place's rows now are used", "Mod_TurnColours(33, 38, 1);" in text)
+        check(f"{game}: a place no longer there is left out of mod.c", "Mod_TurnColours(82, 84, 1);" not in text)
+        names = Names(tmp)
+        found = []
+        Checker(project, sc, names)._cycle_issues(lambda *a, **k: found.append(a[1]))
+        check(f"{game}: Check says that place's moving colours are left out", found.count("cycle-no-place") == 1, found)
+
+        # Two places one scene shows both (neither game has such, but a mod can
+        # point two places at one gMaps row): they must not move the same colour.
+        a, b = info, info2
+        b.gmaps_rows = a.gmaps_rows  # only in memory: b now shown by a's scenes
+        try:
+            ov = Overrides(tmp)
+            ov.data.pop("cycles", None)
+            ov.save()
+            save(a, [{"row": 4, "first": 3, "last": 8, "frames": 4}])
+            before_b = snap()
+            refused(f"{game}: moving a colour another place on the same scene moves is refused",
+                    lambda: save(b, [{"row": 4, "first": 8, "last": 10, "frames": 4}]))
+            check(f"{game}: and nothing is written", snap() == before_b)
+            save(b, [{"row": 4, "first": 9, "last": 11, "frames": 4}])
+            check(f"{game}: other colours of the same row are fine", len(C.read(b)["cycles"]) == 1)
+            ov = Overrides(tmp)
+            ov.data["cycles"][b.number]["cycles"][0]["first"] = 6  # as a hand edit, or an older editor, left it
+            ov.save()
+            found = []
+            Checker(project, sc, names)._cycle_issues(lambda *x, **k: found.append(x[1]))
+            check(f"{game}: Check finds two places' moving colours moving one colour",
+                  found.count("cycle-overlap") == 1, found)
+        finally:
+            del b.gmaps_rows
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

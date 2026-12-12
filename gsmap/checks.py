@@ -22,7 +22,7 @@ from .sceneedit import EVENTS_END
 from .tileset import retired_blocks
 from .treasure import SPOT_MAX
 
-_STOCK = {}  # game source root -> keys of the issues the unmodified game has
+_STOCK = {}  # (game source root, game) -> keys of the issues the unmodified game has
 TEMP_FLAGS = range(0x200, 0x400)  # scene and group temporaries: cleared on entering
 
 
@@ -58,16 +58,20 @@ class Checker:
     def __init__(self, project, scenes, names):
         self.project, self.scenes, self.names = project, scenes, names
         self._bad_cells = {}  # map number -> _bad_blocks, for one run's two passes
+        self._anim_found = {}  # map number -> _anim_problems, the same
 
     def run(self):
-        self._bad_cells = {}
+        self._bad_cells, self._anim_found = {}, {}
+        for k in ("_stock_tables", "_stock_all", "_stock_doors", "_table_codes"):  # the commit the mod starts from may have moved
+            self.__dict__.pop(k, None)
         changed = changed_maps(self.project)
         mine = self._issues(stock=False)
         # What the unmodified game has doesn't change while the editor runs. On a
         # map you've edited it's not consulted (see below), so one pass does.
-        stock = _STOCK.get(self.project.root)
+        at = (self.project.root, layout.GAME)  # one checkout can hold both games
+        stock = _STOCK.get(at)
         if stock is None:
-            stock = _STOCK[self.project.root] = {i["key"] for i in self._issues(stock=True)}
+            stock = _STOCK[at] = {i["key"] for i in self._issues(stock=True)}
         for i in mine:
             # Original: the unmodified game has it too, on a map we didn't change.
             i["original"] = i["key"] in stock and (changed is None or i.get("map") not in changed)
@@ -79,6 +83,7 @@ class Checker:
 
     def _issues(self, stock):
         p = self.project
+        self._stock_pass = stock
         doors = DoorEditor(p, self.scenes, self.names, stock=stock)
         chests = ChestEditor(p, self.scenes, self.names, stock=stock)
         out = []
@@ -111,6 +116,7 @@ class Checker:
                         tr("Open it and use Reset place, or Undo."), "read")
 
         out += self._flag_issues(chests, add, stock)
+        self._people_issues(doors, add)
         try:
             self._world_issues(add, arrival_numbers, stock)
         except Exception as e:  # noqa: BLE001  a world map that can't be read mustn't hide the rest
@@ -121,6 +127,7 @@ class Checker:
                     tr("Open the world map and use Reset world map, or Undo."), "read", place=tr("World map"))
         if not stock:
             out += self._override_issues(add)
+            self._cycle_issues(add)
         return out
 
     def _check_map(self, p, info, doors, chests, add, arrival_numbers, out):
@@ -155,10 +162,13 @@ class Checker:
                            place=sname, target=d["label"], n=d["entrance"]),
                         tr("Pick an arrival point that exists with the Doors tool."),
                         f"{sid}:{d['code']}", cell, "doors", sid)
+        if not doors.stock:
+            self._lost_event_issues(info, doors, add)
         # Chests and Psynergy stones
         if chests.treasure():
             self._treasure_issues(chests.treasure(), info, add)
             out += self._block_issues(info, add)
+            self._anim_issues(info, add)
             return
         markers = p.markers(info)
         # The limit is per scene: on loading, the game places at most MARKER_MAX
@@ -200,6 +210,66 @@ class Checker:
                     f"{x},{z}", [x, z], "chest")
         # Blocks
         out += self._block_issues(info, add)
+        self._anim_issues(info, add)
+
+    def _lost_event_issues(self, info, doors, add):
+        """Doors, signs and steps the mod made whose code no square carries any
+        more, in any place loading their events table (painting walkability over
+        a sign's square, say): they can't happen. The game's own tables have
+        many such rows (one table serves several places), so only rows they
+        don't have are looked at. Each is named once, at the first place
+        loading its table."""
+        from .doors import EVENT_EXIT, EVENT_TOUCH
+        from .names import EVENT_SEARCH
+        ov = doors._read_overrides()
+
+        def tables(editor, m, sid, o):
+            try:
+                return editor._tables(editor._overlays(m, sid), o, "events", need=False, scene_ids={sid})
+            except (ValueError, FileNotFoundError, StopIteration, KeyError):
+                return []
+        if "_table_codes" not in self.__dict__:
+            # (overlay, table) -> [the codes every place loading it carries (None: can't tell), the first such place]
+            self._table_codes = {}
+            for n, m in sorted(self.project.maps.items()):
+                if not m.resources:
+                    continue
+                try:
+                    codes = set(doors._window_cells(m))
+                except (OSError, ValueError):
+                    codes = None
+                for sid in doors._map_scene_ids(m):
+                    for o, name, _ in tables(doors, m, sid, ov):
+                        got = self._table_codes.setdefault((o.id, name), [set(), n])
+                        got[0] = None if codes is None or got[0] is None else got[0] | codes
+        if "_stock_doors" not in self.__dict__:
+            self._stock_doors = DoorEditor(self.project, self.scenes, self.names, stock=True)
+        stock_doors = self._stock_doors
+        stock_ov = stock_doors._read_overrides()  # the game's own tables: none of the mod's
+        for sid in sorted(doors._map_scene_ids(info)):
+            theirs = {(o.id, name): {(r["trigger"], r["control"], r["value"]) for r in rows}
+                      for o, name, rows in tables(stock_doors, info, sid, stock_ov)}
+            for o, name, rows in tables(doors, info, sid, ov):
+                cells, first = self._table_codes.get((o.id, name), (None, None))
+                if cells is None or first != info.number:
+                    continue
+                said = set()
+                for r in rows:
+                    if r["control"] == EVENTS_END:
+                        break
+                    code = r["trigger"]
+                    if (r["control"] & 0xF not in (EVENT_EXIT, EVENT_TOUCH, EVENT_SEARCH) or code not in layout.EVENT_CODES
+                            or code in cells or code in said
+                            or (code, r["control"], r["value"]) in theirs.get((o.id, name), ())):
+                        continue
+                    said.add(code)
+                    add("warning", "event-no-square", info,
+                        tr("A door, sign or other event you made in {place} starts from squares with code {code}, "
+                           "but no square there has that code any more, so it never happens. Painting walkability "
+                           "over its square does this.", place=self.names.scene_label(sid), code=f"{code:02x}"),
+                        tr("Add it again with its tool, or remove it in the Events panel. To make a sign solid, "
+                           "raise its square with the Height tool instead."),
+                        f"{o.id}:{name}:{code}", None, "events", sid)
 
     def _block_issues(self, info, add):
         # The map files are the same in both passes (only the scene tables
@@ -260,6 +330,194 @@ class Checker:
                     elif b in retired:
                         ghost.append([x, z])
         return missing, ghost
+
+    def _anim_issues(self, info, add):
+        """Tile animations that copy tiles the place's sheets don't have (they
+        draw garbage), or onto tiles none of its blocks show (they do nothing):
+        what's left of a copy from another place whose tiles weren't picked
+        again. The files are the same in both passes: looked at once per run."""
+        if info.number not in self._anim_found:
+            self._anim_found[info.number] = self._anim_problems(info)
+        grouped = {}  # (kind, animation) -> its frames, numbered from 1 as the panel shows them
+        for kind, anim, frame, _, games in self._anim_found[info.number]:
+            # The stock pass runs on today's files: a table shared with a place the mod
+            # changed is the same file, so only the game's own copies count there.
+            # Nor does a copy reading past a sheet: neither game has one, so it's
+            # a sheet the mod made smaller (sheets live outside the place's folder).
+            if getattr(self, "_stock_pass", False) and (not games or kind == "anim-no-tiles"):
+                continue
+            frames = grouped.setdefault((kind, anim), [])
+            if frame + 1 not in frames:
+                frames.append(frame + 1)
+        for (kind, anim), frames in grouped.items():
+            which = ", ".join(str(f) for f in frames)
+            if kind == "anim-no-tiles":
+                add("warning", kind, info,
+                    tr("Animation {id} copies tiles this place's tile sheets don't have (frames {frames}): "
+                       "it draws garbage.", id=anim, frames=which),
+                    tr("Pick its tiles again in the Animations panel."), f"{anim}")
+            else:
+                add("info", kind, info,
+                    tr("Animation {id} draws onto tiles none of this place's blocks show (frames {frames}), "
+                       "so it changes nothing you can see.", id=anim, frames=which),
+                    tr("Pick where it draws again in the Animations panel, if it should show."), f"{anim}")
+
+    def _anim_problems(self, info):
+        """[(kind, animation id, frame index, copy index, whether the game's own
+        table has that copy)] for _anim_issues."""
+        from .tileanim import SHEET_D, TILES, TileAnimations
+        A = TileAnimations(self.project)
+        if A.path(info) is None:
+            return []
+        try:
+            d = A.read(info)
+            if not d["editable"] or not any(a["frames"] for a in d["animations"]):
+                return []
+            own, _, sheet_d = A._tiles(info)
+        except (OSError, ValueError, KeyError):
+            return []
+        # Tiles past a sheet's end draw garbage: its size says, without its pixels.
+        sizes = [A.sheet_tiles(p) if p else 0 for p in own]
+        d_size = A.sheet_tiles(sheet_d) if sheet_d else 0
+
+        def missing(v):
+            if v >= SHEET_D:
+                return v - SHEET_D >= d_size
+            b, t = divmod(512 + v, 512)
+            return not 1 <= b <= 3 or t >= sizes[b - 1]
+        # The games' own tables draw onto tiles some places sharing them never show
+        # (about a third of their copies): only copies the mod made are looked at for that.
+        stock = self._stock_copies(A.path(info))
+        shown = None
+        found = []
+        for a in d["animations"]:
+            for j, f in enumerate(a["frames"] or []):
+                for k, (v, n, dest) in enumerate(f["copies"]):
+                    games = stock is None or (v, n, dest) in stock
+                    if any(missing(v + i) for i in range(n)):
+                        found.append(("anim-no-tiles", a["id"], j, k, games))
+                    elif not games:
+                        shown = A.shown(info) if shown is None else shown
+                        if shown and not any(0 <= dest + i < TILES and dest + i in shown for i in range(n)):
+                            found.append(("anim-unseen", a["id"], j, k, False))
+        return found
+
+    def _stock_copies(self, path):
+        """{(value, count, destination)} of the picture rows the animation
+        table at `path` had in the commit the mod starts from, or None when that
+        can't be told. A table the mod made (a place given its own, which starts
+        as a copy of the one it shared) counts every table's rows as the game's.
+        Every place's table is asked of git at once, the first time."""
+        from .patch import base_commit, git_show_many
+        from .setup import load_settings
+        from .tileanim import TileAnimations
+        if not hasattr(self, "_stock_tables"):
+            try:
+                settings = load_settings()
+            except (OSError, ValueError):
+                settings = None
+            base = base_commit(self.project.root, settings)
+            A = TileAnimations(self.project)
+            paths = {A.path(m) for m in self.project.maps.values() if m.resources}
+            self._stock_tables = git_show_many(self.project.root, base, [
+                os.path.relpath(p, self.project.root) for p in paths if p]) if base else None
+        if self._stock_tables is None or not path:
+            return None
+        text = self._stock_tables.get(os.path.relpath(path, self.project.root))
+        if text is None:
+            if "_stock_all" not in self.__dict__:
+                self._stock_all = set().union(*(self._picture_rows(t) for t in self._stock_tables.values() if t))
+            return self._stock_all
+        return self._picture_rows(text)
+
+    @staticmethod
+    def _picture_rows(text):
+        out = set()
+        for line in text.splitlines():
+            cells = [c.strip() for c in line.split("\t")]
+            if len(cells) >= 5 and cells[1] == "picture":
+                try:  # decimal, as TileAnimations reads them
+                    out.add((int(cells[2]), int(cells[3]), int(cells[4])))
+                except ValueError:
+                    pass
+        return out
+
+    def _people_issues(self, doors, add):
+        """People drawn with a sprite the game doesn't have (a new sprite that
+        Undo took back, say): the game reads past its sprite table for them."""
+        from .sprites import Sprites
+        try:
+            sp = Sprites(self.project.root)
+            rows = len(sp.rows)
+            empty = {s["id"] for s in sp.free_slots()}
+        except (OSError, ValueError, KeyError):
+            return
+        ov = doors._read_overrides()
+        seen = set()
+        for sc in self.scenes.scenes:
+            if not self._overlay_exists(sc["overlay"]):
+                continue
+            o = self.scenes.overlay(sc["overlay"])
+            try:
+                tables = doors._tables([o], ov, "placements", need=False, scene_ids={sc["id"]})
+            except (ValueError, FileNotFoundError, StopIteration, KeyError):
+                continue
+            for _, name, table in tables:
+                for i, r in enumerate(table):
+                    sprite = r.get("sprite")
+                    if sprite is None or sprite < 0:
+                        break
+                    if (sprite < rows and sprite not in empty) or (o.id, name, i) in seen:
+                        continue
+                    seen.add((o.id, name, i))
+                    n = self.project.row_to_map().get(sc.get("layered_row"))
+                    info = self.project.maps.get(n)
+                    x, z = r.get("x", 0) >> 16, r.get("z", 0) >> 16
+                    add("error", "person-no-sprite", info,
+                        tr("Someone in {place} is drawn with sprite {n}, which the game doesn't have (any more): "
+                           "they show as garbage, or the game stops there.",
+                           place=self.names.scene_label(sc["id"]), n=sprite),
+                        tr("Give them another sprite in the Events panel, or remove them."),
+                        f"{o.id}:{name}:{i}", [x // 16, z // 16] if info else None, "events", sc["id"],
+                        place=None if info else self.names.scene_label(sc["id"]))
+
+    def _cycle_issues(self, add):
+        """Moving colours on a colour row none of the place's blocks use: they
+        turn colours nothing shows."""
+        from .cycles import KEY, overlaps
+        ov = Overrides(self.project.root)
+        stored = ov.data.get(KEY)
+        if not isinstance(stored, dict):
+            return
+        rows_now = {n: i.gmaps_rows() for n, i in self.project.maps.items()}
+        for a, b, row, c in overlaps(self.scenes, ov, rows_now):
+            info = self.project.maps.get(a)
+            add("warning", "cycle-overlap", info,
+                tr("{place} and {other} are shown by the same scene, and both their moving colours move colour "
+                   "{c} of row {row}: it turns twice as fast, or the two fight over it.",
+                   place=self._place(info), other=self._place(self.project.maps.get(b)), c=c, row=row),
+                tr("Pick other colours for one of them in the Colours panel."), f"{b}:{row}:{c}")
+        for number, entry in sorted(stored.items()):
+            info = self.project.maps.get(number)
+            if info is None:
+                add("info", "cycle-no-place", None,
+                    tr("Moving colours are kept for {place}, which isn't in the game source any more: they're "
+                       "left out of the game.", place=number),
+                    tr("Nothing to do: they come back if the place does."), f"{number}", place=number)
+                continue
+            # A hand-damaged entry is skipped, as cycles._scene_cycles does.
+            if not isinstance(entry, dict) or not isinstance(entry.get("cycles"), list):
+                continue
+            try:
+                used = {e >> 12 for entries in self.project.load_metatiles(info).rows for e in entries}
+            except (OSError, ValueError):
+                continue
+            for c in entry["cycles"]:
+                if isinstance(c, dict) and c.get("row") not in used:
+                    add("info", "cycle-unused-row", info,
+                        tr("Moving colours on colour row {row} change nothing you can see: none of this place's "
+                           "blocks use that row.", row=c.get("row")),
+                        tr("Pick another row in the Colours panel, or remove them."), f"{c.get('row')}")
 
     def _shape_issues(self, info, add):
         """A cell's height row must exist: past the table the game reads whatever

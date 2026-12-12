@@ -996,7 +996,8 @@ function drawMarkers(ctx) {
     ctx.strokeRect(w[0] * s + 2, w[1] * s + 2, s - 4, s - 4);
     const c = S.chests?.find(c => c.code === mk.id);  // by its code: a moved chest keeps its picture
     const stone = c?.stone && stoneImage();
-    if (c?.chest && c.value >> 20 === 1 && S.icons[c.value & 0xffff]?.complete && S.icons[c.value & 0xffff].naturalWidth) ctx.drawImage(S.icons[c.value & 0xffff], w[0] * s + 2, w[1] * s + 2, s - 4, s - 4);
+    const icon = c?.chest && c.value >> 20 === 1 ? chestIcon(c.value & 0xffff) : null;  // one that failed is asked for again
+    if (icon?.complete && icon.naturalWidth) ctx.drawImage(icon, w[0] * s + 2, w[1] * s + 2, s - 4, s - 4);
     else if (stone?.complete && stone.naturalWidth) {  // the game's own stone sprite, fitted to the square
       const k = Math.min((s - 4) / stone.naturalWidth, (s - 4) / stone.naturalHeight);
       ctx.drawImage(stone, w[0] * s + (s - stone.naturalWidth * k) / 2, w[1] * s + (s - stone.naturalHeight * k) / 2, stone.naturalWidth * k, stone.naturalHeight * k);
@@ -1162,11 +1163,18 @@ function paintGround(gx, gy) {
     if ($('#value').value.trim() === '') return status(`<span class="warn">${S.tool === 'shape' ? T('Pick a height on the right first.') : T('Pick a brush on the right first.')}</span>`);
     if (isNaN(v) || v < 0 || v > 0xff) return status(`<span class="err">${T('That value should be 0 to ff.')}</span>`);
     if (S.tool === 'collision' && m.markers?.some(k => k.x === gx && k.z === gy)) return status(`<span class="warn">${T('That square holds a chest or stone. Move or remove it first.')}</span>`);
+    if (S.tool === 'collision' && eventAt(gx, gy) && m.grids.collision[gy][gx] !== v) return status(`<span class="warn">${T("That square starts a door, sign or other event: its walkability is the event's code, so painting it would lose the event. To make something there solid, raise the squares with the Height tool instead, as the game's own signs are.")}</span>`);
     const value = S.tool === 'shape' ? shapeBrushAt(gx, gy) : v;
     if (value === undefined) return status(`<span class="warn">${T('The stairs have reached the highest or lowest level the game can hold.')}</span>`);
     if (value == null) return status(`<span class="err">${T('This place already has {n} heights, the most the game can hold. Reuse one of them.', { n: 256 })}</span>`);
     if (bridgeMode()) paintBridge(gx, gy, value); else setValue(S.tool, gx, gy, value);
   }
+}
+
+// A square whose walkability is the code a door, sign or other event starts from (left alone by the brush).
+function eventAt(gx, gy) {
+  const codes = S.map.event_codes;
+  return !!codes?.length && codes.includes(S.map.grids.collision?.[gy]?.[gx]);
 }
 
 // Fill: every square connected to the one clicked (sideways, not diagonally)
@@ -1188,7 +1196,7 @@ function fillAt(x, y) {
     if (isNaN(value) || value < 0 || value > 0xff) return status(`<span class="err">${T('That value should be 0 to ff.')}</span>`);
     const g = m.grids[tool];
     read = (gx, gy) => g[gy][gx];
-    write = (gx, gy) => { if (!(tool === 'collision' && m.markers?.some(k => k.x === gx && k.z === gy))) setValue(tool, gx, gy, value); };
+    write = (gx, gy) => { if (!(tool === 'collision' && (m.markers?.some(k => k.x === gx && k.z === gy) || eventAt(gx, gy)))) setValue(tool, gx, gy, value); };
   }
   // The grid cells this place shows (at most 128 by 128: windows wrap), so the fill is bounded.
   // Walkability and height fill within the sheet of the square clicked.
@@ -2013,7 +2021,12 @@ async function loadChests() {
   drawAllSoon();
 }
 function chestIcon(id) {
-  if (!S.icons[id]) { S.icons[id] = new Image(); S.icons[id].onload = drawAllSoon; S.icons[id].src = `/api/asset/item/${id}.png`; }
+  if (!S.icons[id]) {
+    const img = S.icons[id] = new Image();
+    img.onload = drawAllSoon;
+    img.onerror = () => { if (S.icons[id] === img) delete S.icons[id]; };  // asked for again on the next draw
+    img.src = `/api/asset/item/${id}.png`;
+  }
   return S.icons[id];
 }
 // The Psynergy Stone's sprite, by its name in the game's sprite list (none in a
@@ -3130,7 +3143,10 @@ $('#mshGo').onclick = async () => {
 const MBI = {};
 const MBI_CHANGE = () => ({ add: T('new'), update: T('updated'), same: T('already the same'), remove: T('deleted'),
   replace: T('you changed it too: replaced only if you agree'), 'remove-yours': T('you changed it too: deleted only if you agree') });
-$('#bringBtn').onclick = () => {
+$('#bringBtn').onclick = async () => {
+  // Save before anything is compared: the preview must describe the files as
+  // they will be when it's brought in, or "updated" can turn into "you changed it too".
+  if (!await saveFirst()) return;
   $('#mbi').style.display = 'flex';
 };
 $('#mbiClose').onclick = () => { $('#mbi').style.display = 'none'; };

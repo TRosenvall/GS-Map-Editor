@@ -53,7 +53,8 @@ MAX_PATH = 400
 DENIED_EXT = {".gba", ".agb", ".elf", ".o", ".d", ".map", ".sav", ".srm", ".sgm", ".bps", ".ips",
               ".ups", ".zip", ".gz", ".7z", ".rar", ".ss0", ".ss1", ".ss2", ".ss3", ".ss4", ".ss5", ".ss6",
               ".ss7", ".ss8", ".ss9", ".pyc"}
-DENIED_PARTS = {".git", fsio.JOURNAL, "out", "__pycache__", ".DS_Store"}
+# Compared in lower case: a Mac's disk doesn't tell OUT from out.
+DENIED_PARTS = {p.lower() for p in (".git", fsio.JOURNAL, "out", "__pycache__", ".DS_Store")}
 
 # The base commit as git writes it.
 SHA = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
@@ -80,7 +81,7 @@ def _denied(rel):
     """Why `rel` (a path in the game source, with /) can't be in a shared mod, or None."""
     parts = rel.split("/")
     name = parts[-1].lower()
-    if any(p in DENIED_PARTS for p in parts):
+    if any(p.lower() in DENIED_PARTS for p in parts):
         return "build"
     if name.startswith((".tmp-", "._")) or any(name.endswith(e) for e in DENIED_EXT):
         return "build"
@@ -123,6 +124,8 @@ def _read_local(root, rel):
         st = os.lstat(path)
     except FileNotFoundError:
         return None
+    except OSError:  # a file where the path needs a folder, say
+        raise Refused(tr("{file} in your game source isn't a plain file, so the mod can't change it.", file=rel))
     if not stat.S_ISREG(st.st_mode):
         raise Refused(tr("{file} in your game source isn't a plain file, so the mod can't change it.", file=rel))
     with open(path, "rb") as f:
@@ -193,6 +196,8 @@ def export(root, base, out_path, name="", author="", description=""):
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for rel in found["files"]:
             data = _read_local(root, rel)
+            if data is None:  # gone since the list was made
+                raise Refused(tr("{file} changed while sharing: try again.", file=rel))
             total += len(data)
             if total > MAX_TOTAL or len(manifest["files"]) >= MAX_FILES:
                 raise Refused(tr("Your mod's files are too big to share in one file."))
