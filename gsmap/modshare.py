@@ -38,7 +38,7 @@ from .i18n import tr
 
 FORMAT = 1
 EDITOR = "GS Map Editor"
-EDITOR_VERSION = "0.7.0"
+EDITOR_VERSION = "0.7.1"
 MANIFEST = "gsmod.json"
 PREFIX = "files/"
 

@@ -13,7 +13,7 @@ jobs:
   setup-and-tests:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # As Install-GS-Map-Editor.cmd does inside WSL: packages, the editor at
       # this commit, and the gs-map-editor command.

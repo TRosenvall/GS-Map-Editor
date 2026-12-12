@@ -1263,7 +1263,9 @@ def game_palette(root):
 def _shown(img):
     """An indexed strip as RGBA, colour 0 transparent, as the game shows it."""
     rgba = img.convert("RGB").convert("RGBA")
-    rgba.putalpha(img.point([0] + [255] * 255).convert("L"))
+    # From the colour numbers themselves: point() on an indexed picture goes
+    # through its palette, which Pillow 10 reads differently.
+    rgba.putalpha(Image.frombytes("L", img.size, img.tobytes()).point([0] + [255] * 255))
     return rgba
 
 
